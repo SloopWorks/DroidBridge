@@ -33,7 +33,7 @@ import DroidAllyStreaming
         let out = URL(fileURLWithPath: evidence), directory = scope.root.appendingPathComponent("AnonymousUsage")
         let ledgerURL = directory.appendingPathComponent("aggregate-v1.json")
         let host = URL(fileURLWithPath: hostPath), device = AndroidDevice(serial: scope.serial, model: "QA emulator")
-        let app = AndroidApplication(packageName: "com.sloopworks.droidally.testapp20261121", name: "Telemetry Native Fixture")
+        let app = AndroidApplication(packageName: "com.sloopworks.droidally.companionfixture", name: "Companion Verification")
         DesktopUsage.shared.start(isWrapper: false)
         guard let owner = DesktopUsage.shared.meter else { throw BridgeError.message("QA meter not wired") }
         let launcher = LauncherController()

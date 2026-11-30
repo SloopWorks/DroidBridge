@@ -1,9 +1,13 @@
 #!/bin/bash
 set -euo pipefail
+if [ "$#" -ne 1 ]; then
+    echo "Usage: $0 <evidence directory>" >&2
+    exit 2
+fi
+mkdir -p "$1"
+EVIDENCE=$(cd "$1" && pwd)
 cd "$(dirname "$0")/.."
 : "${DROIDALLY_QUICK_HOST:?Set packaged shipping DroidAlly.app path}"
-EVIDENCE="$PWD/verification/quick-open-2026-11-21"
-mkdir -p "$EVIDENCE"
 QA_ROOT=$(mktemp -d /private/tmp/droidally-quick-open.XXXXXX)
 chmod 700 "$QA_ROOT"
 QA_RESULT=failed

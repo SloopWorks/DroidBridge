@@ -42,7 +42,7 @@ import DroidAllyStreaming
         let output = URL(fileURLWithPath: evidencePath), host = URL(fileURLWithPath: hostPath)
         let launcher = LauncherController(), quick = launcher.quickAccess
         let device = AndroidDevice(serial: scope.serial, model: "Dedicated Android 15 emulator")
-        let fixture = AndroidApplication(packageName: "com.sloopworks.droidally.testapp20261121", name: "Quick Open Test")
+        let fixture = AndroidApplication(packageName: "com.sloopworks.droidally.companionfixture", name: "Companion Verification")
         var observations: [String: Any] = [:], commands: [[String: Any]] = []
         var ownedApps: [NSRunningApplication] = []
         func adb(_ arguments: [String]) async throws -> String {

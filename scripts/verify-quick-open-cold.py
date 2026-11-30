@@ -96,7 +96,7 @@ try:
     observed = wait("automatic exact-host launch", owned_pids, seconds=120)
     opened_seconds = time.monotonic() - began
     assert len(observed) == 1, "Duplicated automatic host launch"
-    run([adb, "-s", "emulator-5580", "shell", "am", "start", "-n", "com.sloopworks.droidally.testapp20261121/.MainActivity"])
+    run([adb, "-s", "emulator-5580", "shell", "am", "start", "-n", "com.sloopworks.droidally.companionfixture/.MainActivity"])
     video_log = wait("real current-screen decoded video", running_video, seconds=45)
     time.sleep(3)
     assert owned_pids() == observed, "Repeated polling launched another main app"
