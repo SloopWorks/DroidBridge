@@ -9,7 +9,7 @@ import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 SDK = Path(os.environ.get('ANDROID_HOME', str(Path.home()/'Library/Android/sdk')))
-JDK = Path(os.environ.get('DROIDBRIDGE_JAVA_HOME', '/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home'))
+JDK = Path(os.environ.get('DROIDALLY_JAVA_HOME', '/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home'))
 BT = SDK/'build-tools/35.0.0'
 PLATFORM = SDK/'platforms/android-35/android.jar'
 OUT = ROOT/'.build/desktop-input-probe'
@@ -23,9 +23,9 @@ def main():
     OUT.mkdir(parents=True, exist_ok=True)
     key = OUT/'debug.jks'
     if not key.exists():
-        run(JDK/'bin/keytool', '-genkeypair', '-keystore', key, '-storepass', 'android', '-keypass', 'android', '-alias', 'androiddebugkey', '-dname', 'CN=DroidBridge Desktop Input Verification', '-keyalg', 'RSA', '-validity', '3650')
+        run(JDK/'bin/keytool', '-genkeypair', '-keystore', key, '-storepass', 'android', '-keypass', 'android', '-alias', 'androiddebugkey', '-dname', 'CN=DroidAlly Desktop Input Verification', '-keyalg', 'RSA', '-validity', '3650')
     variants = [
-        ('InputProbe-v1', 'dev.droidbridge.inputprobe', 'Input Probe', 'Probe', '1', '30,100,210', '#1E64D2', 'M12,12L52,12L52,52L12,52Z'),
+        ('InputProbe-v1', 'com.sloopworks.droidally.inputprobe', 'Input Probe', 'Probe', '1', '30,100,210', '#1E64D2', 'M12,12L52,12L52,52L12,52Z'),
     ]
     results = []
     for name, package, label, short, version, rgb, color, shape in variants:

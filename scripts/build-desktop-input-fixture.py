@@ -9,7 +9,7 @@ import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 SDK = Path(os.environ.get('ANDROID_HOME', str(Path.home()/'Library/Android/sdk')))
-JDK = Path(os.environ.get('DROIDBRIDGE_JAVA_HOME', '/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home'))
+JDK = Path(os.environ.get('DROIDALLY_JAVA_HOME', '/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home'))
 BT = SDK/'build-tools/35.0.0'
 PLATFORM = SDK/'platforms/android-35/android.jar'
 OUT = ROOT/'.build/desktop-input-fixture'
@@ -23,11 +23,11 @@ def main():
     OUT.mkdir(parents=True, exist_ok=True)
     key = OUT/'debug.jks'
     if not key.exists():
-        run(JDK/'bin/keytool', '-genkeypair', '-keystore', key, '-storepass', 'android', '-keypass', 'android', '-alias', 'androiddebugkey', '-dname', 'CN=DroidBridge Desktop Input Verification', '-keyalg', 'RSA', '-validity', '3650')
+        run(JDK/'bin/keytool', '-genkeypair', '-keystore', key, '-storepass', 'android', '-keypass', 'android', '-alias', 'androiddebugkey', '-dname', 'CN=DroidAlly Desktop Input Verification', '-keyalg', 'RSA', '-validity', '3650')
     variants = [
-        ('InputAlpha-v1', 'dev.droidbridge.inputalpha', 'Input Alpha', 'Alpha', '1', '30,100,210', '#1E64D2', 'M12,12L52,12L52,52L12,52Z'),
-        ('InputAlpha-v2', 'dev.droidbridge.inputalpha', 'Input Alpha Updated', 'Alpha', '2', '20,150,70', '#149646', 'M32,8L58,54L6,54Z'),
-        ('InputBeta-v1', 'dev.droidbridge.inputbeta', 'Input Beta', 'Beta', '1', '190,40,60', '#BE283C', 'M32,8A24,24 0,1 1,31.99,8Z'),
+        ('InputAlpha-v1', 'com.sloopworks.droidally.inputalpha', 'Input Alpha', 'Alpha', '1', '30,100,210', '#1E64D2', 'M12,12L52,12L52,52L12,52Z'),
+        ('InputAlpha-v2', 'com.sloopworks.droidally.inputalpha', 'Input Alpha Updated', 'Alpha', '2', '20,150,70', '#149646', 'M32,8L58,54L6,54Z'),
+        ('InputBeta-v1', 'com.sloopworks.droidally.inputbeta', 'Input Beta', 'Beta', '1', '190,40,60', '#BE283C', 'M32,8A24,24 0,1 1,31.99,8Z'),
     ]
     results = []
     for name, package, label, short, version, rgb, color, shape in variants:

@@ -35,7 +35,7 @@ __attribute__((constructor)) static void install_player_event_test(void) {
                     click(window,225);
                     later(0.5,^{click(window,295);});
                     later(1.2,^{
-                        NSString *word=NSProcessInfo.processInfo.environment[@"DROIDBRIDGE_QA_WORD"]?:@"CocoaInput";
+                        NSString *word=NSProcessInfo.processInfo.environment[@"DROIDALLY_QA_WORD"]?:@"CocoaInput";
                         for(NSNumber *kind in @[@(NSEventTypeKeyDown),@(NSEventTypeKeyUp)]) {
                             NSEvent *event=[NSEvent keyEventWithType:kind.unsignedIntegerValue location:NSZeroPoint modifierFlags:0 timestamp:NSProcessInfo.processInfo.systemUptime windowNumber:window.windowNumber context:nil characters:word charactersIgnoringModifiers:word isARepeat:NO keyCode:0];
                             [NSApp postEvent:event atStart:NO];

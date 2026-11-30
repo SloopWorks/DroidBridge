@@ -32,10 +32,10 @@ android('logcat','-c')
 processes=[]; results=[]
 try:
     for index,word in enumerate(('1SDLFirst','2SDLSecond')):
-        pkg='dev.droidbridge.testapp'+('2' if index else '')
+        pkg='com.sloopworks.droidally.testapp'+('2' if index else '')
         environment=os.environ.copy(); environment['PATH']='/usr/bin:/bin'
         environment['ADB']=str(adb); environment['SCRCPY_SERVER_PATH']=str(runtime/'share/scrcpy/scrcpy-server')
-        environment['DYLD_INSERT_LIBRARIES']=str(shim); environment['DROIDBRIDGE_SDL_WORD']=word
+        environment['DYLD_INSERT_LIBRARIES']=str(shim); environment['DROIDALLY_SDL_WORD']=word
         log=(out/f'player-{index}.log').open('w')
         command=[str(player),'--serial','emulator-5580','--new-display=720x1080/240','--window-width=480','--window-height=720','--no-audio','--start-app=+'+pkg,'--window-title=SDL client event QA '+str(index),'--time-limit=14','--record='+str(out/f'player-{index}.mkv')]
         process=subprocess.Popen(command,env=environment,stdout=log,stderr=log)
@@ -54,7 +54,7 @@ finally:
     while time.monotonic()-cleanup_started<5:
         if android('forward','--list')==baseline_forward and android('reverse','--list')==baseline_reverse and display_count()==baseline_display: break
         time.sleep(.2)
-    receipt=android('logcat','-d','-s','DroidBridgeProbe:I','*:S')
+    receipt=android('logcat','-d','-s','DroidAllyProbe:I','*:S')
     (out/'android-input.log').write_text(receipt)
     cleanup={'forward_restored':android('forward','--list')==baseline_forward,'reverse_restored':android('reverse','--list')==baseline_reverse,'display_restored':display_count()==baseline_display}
     (out/'cleanup.json').write_text(json.dumps(cleanup,indent=2)+'\n')

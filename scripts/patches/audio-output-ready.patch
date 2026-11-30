@@ -1,7 +1,7 @@
 --- a/app/src/audio_player.c
 +++ b/app/src/audio_player.c
 @@ -1,3 +1,4 @@
-+/* Modified for DroidBridgeAudioClient; see scripts/patches/audio-output-ready.patch. */
++/* Modified for DroidAllyAudioClient; see scripts/patches/audio-output-ready.patch. */
  #include "audio_player.h"
  
  #include "util/log.h"
@@ -9,9 +9,9 @@
          return false;
      }
  
-+    // DroidBridge needs a positive output-initialization receipt. Decoder
++    // DroidAlly needs a positive output-initialization receipt. Decoder
 +    // creation alone occurs before SDL opens or resumes an output device.
-+    LOGI("DROIDBRIDGE_AUDIO_OUTPUT_READY");
++    LOGI("DROIDALLY_AUDIO_OUTPUT_READY");
 +
      return true;
  }
@@ -19,7 +19,7 @@
 --- a/app/src/scrcpy.c
 +++ b/app/src/scrcpy.c
 @@ -1,3 +1,4 @@
-+/* Modified for DroidBridgeAudioClient; see scripts/patches/audio-output-ready.patch. */
++/* Modified for DroidAllyAudioClient; see scripts/patches/audio-output-ready.patch. */
  #include "scrcpy.h"
  
  #include <assert.h>
@@ -27,8 +27,8 @@
  
  enum scrcpy_exit_code
  scrcpy(struct scrcpy_options *options) {
-+    // DroidBridge's independent supervisor owns the exact forward identity.
-+    const char *owned_scid = getenv("DROIDBRIDGE_AUDIO_SCID");
++    // DroidAlly's independent supervisor owns the exact forward identity.
++    const char *owned_scid = getenv("DROIDALLY_AUDIO_SCID");
 +    uint32_t audio_scid = 0;
 +    if (owned_scid) {
 +        if (options->video || !options->audio || options->control
@@ -61,7 +61,7 @@
 --- a/app/src/adb/adb_tunnel.c
 +++ b/app/src/adb/adb_tunnel.c
 @@ -1,7 +1,9 @@
-+/* Modified for DroidBridgeAudioClient; see scripts/patches/audio-output-ready.patch. */
++/* Modified for DroidAllyAudioClient; see scripts/patches/audio-output-ready.patch. */
  #include "adb_tunnel.h"
  
  #include <assert.h>
@@ -78,7 +78,7 @@
 -                                    SC_ADB_NO_STDOUT);
 +        // Supervised audio delegates cleanup to its crash-independent owner,
 +        // which checks both the local port and the exact remote session ID.
-+        ret = getenv("DROIDBRIDGE_AUDIO_SCID") ? true
++        ret = getenv("DROIDALLY_AUDIO_SCID") ? true
 +            : sc_adb_forward_remove(intr, serial, tunnel->local_port,
 +                                     SC_ADB_NO_STDOUT);
      } else {
@@ -87,7 +87,7 @@
 --- a/app/src/adb/adb.c
 +++ b/app/src/adb/adb.c
 @@ -1,3 +1,4 @@
-+/* Modified for DroidBridgeAudioClient; see scripts/patches/audio-output-ready.patch. */
++/* Modified for DroidAllyAudioClient; see scripts/patches/audio-output-ready.patch. */
  #include "adb.h"
  
  #include <assert.h>
@@ -103,7 +103,7 @@
 --- a/app/src/server.c
 +++ b/app/src/server.c
 @@ -1,3 +1,4 @@
-+/* Modified for DroidBridgeAudioClient; see scripts/patches/audio-output-ready.patch. */
++/* Modified for DroidAllyAudioClient; see scripts/patches/audio-output-ready.patch. */
  #include "server.h"
  
  #include <assert.h>
@@ -112,7 +112,7 @@
  
  #define SC_SERVER_PATH_DEFAULT PREFIX "/share/scrcpy/" SC_SERVER_FILENAME
 -#define SC_DEVICE_SERVER_PATH "/data/local/tmp/scrcpy-server.jar"
-+#define SC_DEVICE_SERVER_PATH "/data/local/tmp/droidbridge-audio-%08x.jar"
++#define SC_DEVICE_SERVER_PATH "/data/local/tmp/droidally-audio-%08x.jar"
  
  #define SC_ADB_PORT_DEFAULT 5555
  #define SC_SOCKET_NAME_PREFIX "scrcpy_"

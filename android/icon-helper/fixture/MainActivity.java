@@ -1,4 +1,4 @@
-package dev.droidbridge.iconfixture;
+package com.sloopworks.droidally.iconfixture;
 import android.app.Activity;
 import android.os.Bundle;
 import android.widget.TextView;

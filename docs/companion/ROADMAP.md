@@ -1,4 +1,4 @@
-# DroidBridge companion program
+# DroidAlly companion program
 
 Status: active development. This is the full program roadmap, not a claim that
 the companion features already work. The starting production revision is

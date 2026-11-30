@@ -6,9 +6,9 @@ control; HIDE acceptance uses display/window state plus display-bound input.
 """
 import argparse,hashlib,importlib.util,json,os,pathlib,plistlib,re,subprocess,time
 repo=pathlib.Path(__file__).resolve().parents[1]
-p=argparse.ArgumentParser();p.add_argument('--app',type=pathlib.Path,default=pathlib.Path.home()/'Applications/DroidBridge.app');p.add_argument('--serial',choices=['emulator-5580','emulator-5582'],default='emulator-5580');p.add_argument('--policy',choices=['local','hide'],required=True);p.add_argument('--decorations',choices=['on','off'],default='on');p.add_argument('--output',type=pathlib.Path,required=True);args=p.parse_args()
+p=argparse.ArgumentParser();p.add_argument('--app',type=pathlib.Path,default=pathlib.Path.home()/'Applications/DroidAlly.app');p.add_argument('--serial',choices=['emulator-5580','emulator-5582'],default='emulator-5580');p.add_argument('--policy',choices=['local','hide'],required=True);p.add_argument('--decorations',choices=['on','off'],default='on');p.add_argument('--output',type=pathlib.Path,required=True);args=p.parse_args()
 app=args.app.resolve();out=args.output.resolve();out.mkdir(parents=True,exist_ok=True);(out/'result.json').unlink(missing_ok=True);(out/'command.json').unlink(missing_ok=True)
-adb=app/'Contents/Resources/Runtime/bin/adb';binary=app/'Contents/MacOS/DroidBridge';metadata=plistlib.loads((app/'Contents/Info.plist').read_bytes());package='dev.droidbridge.testapp';logs=pathlib.Path.home()/'Library/Logs/DroidBridge'
+adb=app/'Contents/Resources/Runtime/bin/adb';binary=app/'Contents/MacOS/DroidAlly';metadata=plistlib.loads((app/'Contents/Info.plist').read_bytes());package='com.sloopworks.droidally.testapp';logs=pathlib.Path.home()/'Library/Logs/DroidAlly'
 def run(*argv):return subprocess.check_output(list(map(str,argv)),text=True,stderr=subprocess.STDOUT,timeout=20)
 def android(*argv):return run(adb,'-s',args.serial,*argv)
 def resources():return {'display_count':android('shell','cmd','display','get-displays').count('Display id '),'forwards':[l for l in run(adb,'forward','--list').splitlines() if l.startswith(args.serial+' ')],'reverses':android('reverse','--list')}
@@ -19,7 +19,7 @@ def wait(label,predicate,seconds=30):
   if value:return value
   time.sleep(.12)
  raise AssertionError('Timeout '+label)
-support=pathlib.Path.home()/'Library/Application Support/DroidBridge';state=support/('sessions-'+metadata['CFBundleIdentifier']+'.json');prior=(state.read_bytes(),state.stat().st_mode&0o777) if state.exists() else None
+support=pathlib.Path.home()/'Library/Application Support/DroidAlly';state=support/('sessions-'+metadata['CFBundleIdentifier']+'.json');prior=(state.read_bytes(),state.stat().st_mode&0o777) if state.exists() else None
 prefs=support/'preferences.json';prior_prefs=(prefs.read_bytes(),prefs.stat().st_mode&0o777) if prefs.exists() else None
 key='NSWindow Frame AndroidApp.'+hashlib.sha256((args.serial+':'+package).encode()).hexdigest()
 try:geometry=run('defaults','read',metadata['CFBundleIdentifier'],key).strip()
@@ -58,7 +58,7 @@ try:
  if not ocr.exists() or ocr.stat().st_mtime<ocr_source.stat().st_mtime:run('swiftc',ocr_source,'-o',ocr)
  shim=repo/'.build/hidden-ime-native-actions.dylib';run('clang','-dynamiclib','-fobjc-arc','-framework','AppKit',repo/'verification/hidden-ime/qa/native-actions.m','-o',shim)
  android('shell','am','force-stop',package);android('logcat','-c')
- env=os.environ.copy();env.update(PATH='/usr/bin:/bin',DYLD_INSERT_LIBRARIES=str(shim),DROIDBRIDGE_LAUNCHER_QA_ROOT=str(out))
+ env=os.environ.copy();env.update(PATH='/usr/bin:/bin',DYLD_INSERT_LIBRARIES=str(shim),DROIDALLY_LAUNCHER_QA_ROOT=str(out))
  with (out/'host.log').open('w') as log:
   child=subprocess.Popen([str(binary),'--wrapper','--serial',args.serial,'--launch',package,'--backend','native','--name','Hidden IME QA'],env=env,stdout=log,stderr=log)
   running=wait('real native decoded frame',lambda:next((e for e in events() if e.get('state')=='running'),None),45);session=running['session']
@@ -86,15 +86,15 @@ try:
    command('input',window=window,**frame['editorPoint'])
    command('raw_key',window=window,keycode=0,characters='a',command=True)
    command('raw_key',window=window,keycode=0,characters=word)
-   text=wait('Mac text reached exact display',lambda:(t if f'text={word} display={display}' in (t:=android('logcat','-d','-s','DroidBridgeProbe:I','*:S')) else None),15)
+   text=wait('Mac text reached exact display',lambda:(t if f'text={word} display={display}' in (t:=android('logcat','-d','-s','DroidAllyProbe:I','*:S')) else None),15)
    short_marker=f'text={word[:-1]} display={display}';full_marker=f'text={word} display={display}'
    prior_short=text.count(short_marker);prior_full=text.count(full_marker)
    command('raw_key',window=window,keycode=51,characters='\x7f')
-   wait('NEW Mac raw Backspace receipt on exact display',lambda:android('logcat','-d','-s','DroidBridgeProbe:I','*:S').count(short_marker)>prior_short,15)
+   wait('NEW Mac raw Backspace receipt on exact display',lambda:android('logcat','-d','-s','DroidAllyProbe:I','*:S').count(short_marker)>prior_short,15)
    command('raw_key',window=window,keycode=0,characters=word[-1])
-   text=wait('NEW Mac text restored receipt',lambda:(t if (t:=android('logcat','-d','-s','DroidBridgeProbe:I','*:S')).count(full_marker)>prior_full else None),15);(out/(phase+'-input.log')).write_text(text)
+   text=wait('NEW Mac text restored receipt',lambda:(t if (t:=android('logcat','-d','-s','DroidAllyProbe:I','*:S')).count(full_marker)>prior_full else None),15);(out/(phase+'-input.log')).write_text(text)
    paste='Paste'+phase.replace('-','');command('paste',window=window,text=paste)
-   text=wait('Mac CmdV paste reached exact display',lambda:(t if f'text={word+paste} display={display}' in (t:=android('logcat','-d','-s','DroidBridgeProbe:I','*:S')) else None),15);(out/(phase+'-paste-input.log')).write_text(text)
+   text=wait('Mac CmdV paste reached exact display',lambda:(t if f'text={word+paste} display={display}' in (t:=android('logcat','-d','-s','DroidAllyProbe:I','*:S')) else None),15);(out/(phase+'-paste-input.log')).write_text(text)
    phase_samples=[]
    for index in range(8):
     displays=android('shell','dumpsys','window','displays');windows=android('shell','dumpsys','window','windows');ime=android('shell','dumpsys','input_method')
@@ -113,7 +113,7 @@ try:
   report.update(passed=True,display=display,session=session,snapshots=snapshots,phases=phases,text_delivery=True,raw_backspace_delivery=True,clipboard_paste_delivery=True,positive_local_keyboard_observed=args.policy=='local',sampled_hide_check=args.policy=='hide')
 except Exception as error:
  report['failure']=str(error)
- for name,args_ in [('displays',['shell','dumpsys','window','displays']),('windows',['shell','dumpsys','window','windows']),('input-method',['shell','dumpsys','input_method']),('input-log',['logcat','-d','-s','DroidBridgeProbe:I','*:S'])]:
+ for name,args_ in [('displays',['shell','dumpsys','window','displays']),('windows',['shell','dumpsys','window','windows']),('input-method',['shell','dumpsys','input_method']),('input-log',['logcat','-d','-s','DroidAllyProbe:I','*:S'])]:
   try:(out/('failed-'+name+'.txt')).write_text(android(*args_))
   except Exception:pass
  if child and child.poll() is None:

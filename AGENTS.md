@@ -1,6 +1,6 @@
-# DroidBridge agent guide
+# DroidAlly agent guide
 
-The architecture and ownership contracts live in ARCHITECTURE.md. Preserve concurrent changes and coordinate API changes. Source modules are Core (discovery/process), Streaming (scrcpy/native transport), and DroidBridge (AppKit UI). Android applications execute on Android. Native means actual decoded video inside an AppKit NSView; an empty window or screenshot stream does not qualify.
+The architecture and ownership contracts live in ARCHITECTURE.md. Preserve concurrent changes and coordinate API changes. Source modules are Core (discovery/process), Streaming (scrcpy/native transport), and DroidAlly (AppKit UI). Android applications execute on Android. Native means actual decoded video inside an AppKit NSView; an empty window or screenshot stream does not qualify.
 
 Use argument arrays, validate package names and serials, keep I/O off MainActor, fence late session callbacks, and clean up exact owned forwards/processes/displays. Never kill a shared ADB server or unrelated emulator. Dedicated test AVD is DroidBridge_API35 on port 5580. User's emulator-5554 must remain untouched.
 
@@ -19,7 +19,7 @@ verification; certificate installation alone is not release acceptance. Initial
 codesign probes timed out despite valid certificate trust and an unlocked
 Keychain. Read-back found only `apple-tool:` in this new key's partition list;
 `apple:` is also required for codesign. An owner-run
-`Authorize DroidBridge Signing.command` in the same local folder targets this
+`Authorize DroidAlly Signing.command` in the same local folder targets this
 certificate/key and preserves its application ACLs. Owner authorization is
 pending; computer control cannot access SecurityAgent. Verify a real signing
 operation before claiming the identity usable.

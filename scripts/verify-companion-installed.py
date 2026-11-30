@@ -20,8 +20,8 @@ import time
 import xml.etree.ElementTree as ET
 
 REPO = Path(__file__).resolve().parents[1]
-PACKAGE = 'dev.droidbridge.companion'
-FIXTURE = 'dev.droidbridge.companionfixture'
+PACKAGE = 'com.sloopworks.droidally'
+FIXTURE = 'com.sloopworks.droidally.companionfixture'
 
 class InstalledFlow:
     def __init__(self, args):
@@ -42,8 +42,15 @@ class InstalledFlow:
         result = subprocess.run([str(self.args.adb), '-s', self.args.serial, *parts], check=True, capture_output=True, timeout=timeout)
         return result.stdout if binary else result.stdout.decode('utf-8', 'strict')
     def nodes(self):
-        self.adb('shell', 'uiautomator', 'dump', '--display-id', '0', '/sdcard/droidbridge-installed-flow.xml')
-        xml = self.adb('shell', 'cat', '/sdcard/droidbridge-installed-flow.xml')
+        for attempt in range(3):
+            try:
+                self.adb('shell', 'uiautomator', 'dump', '--display-id', '0', '/sdcard/droidally-installed-flow.xml')
+                break
+            except subprocess.CalledProcessError as error:
+                if error.returncode != 137 or attempt == 2:
+                    raise
+                time.sleep(.3)
+        xml = self.adb('shell', 'cat', '/sdcard/droidally-installed-flow.xml')
         # The QR screen has an ImageView, not a textual secret. Still retain no
         # raw hierarchy: only exact matching nodes are consumed in memory.
         return list(ET.fromstring(xml).iter('node'))
@@ -159,19 +166,19 @@ class InstalledFlow:
         return hashlib.sha256(data).hexdigest()
     def start(self):
         app = self.args.app.resolve(strict=True)
-        executable = app / 'Contents/MacOS/DroidBridge'
+        executable = app / 'Contents/MacOS/DroidAlly'
         subprocess.run(['/usr/bin/codesign', '--verify', '--deep', '--strict', str(app)], check=True, capture_output=True)
         helper = self.root / 'actions.dylib'
         subprocess.run(['clang', '-dynamiclib', '-fobjc-arc', '-framework', 'AppKit', str(REPO/'scripts/verify-companion-actions.m'), '-o', str(helper)], check=True, capture_output=True)
         environment = os.environ.copy()
-        environment.update(DYLD_INSERT_LIBRARIES=str(helper), DROIDBRIDGE_COMPANION_ACTIONS=str(self.root))
+        environment.update(DYLD_INSERT_LIBRARIES=str(helper), DROIDALLY_COMPANION_ACTIONS=str(self.root))
         for path in [self.root/'command.json', self.root/'receipt.json']:
             path.unlink(missing_ok=True)
         self.log = (self.root/'installed-host.log').open('wb')
         self.process = subprocess.Popen([str(executable), '--companion-qa-root', str(self.root), '--serial', self.args.serial] + (['--companion-launch-trace'] if self.args.trace else []), env=environment, stdout=self.log, stderr=subprocess.STDOUT)
         (self.root/'installed-host.pid').write_text(str(self.process.pid))
         self.events.append({'kind': 'installed_host_started', 'pid': self.process.pid, 'executable_sha256': hashlib.sha256(executable.read_bytes()).hexdigest(), 'qa_scope': True})
-        self.action('status', window='DroidBridge')
+        self.action('status', window='DroidAlly')
         self.action('show_companion')
         deadline = time.monotonic() + 20
         while time.monotonic() < deadline:
@@ -187,7 +194,7 @@ class InstalledFlow:
     def require_workspace(self, state):
         hosts = [w for w in state['windows'] if w.get('workspace_host')]
         assert len(hosts) == 1, 'Expected one unified workspace host'
-        assert not any(w['title'] == 'DroidBridge Companion' for w in state['windows']), 'A separate Companion window was created'
+        assert not any(w['title'] == 'DroidAlly Companion' for w in state['windows']), 'A separate Companion window was created'
         number = hosts[0]['number']
         if hasattr(self, 'workspace_window_number'):
             assert number == self.workspace_window_number, 'Navigation replaced the workspace host'
@@ -197,7 +204,7 @@ class InstalledFlow:
         self.action('navigate', section=section)
         self.require_workspace(self.action('status'))
     def prepare_phone(self):
-        apk = self.args.app.resolve(strict=True) / 'Contents/Resources/Companion/DroidBridgeCompanion.apk'
+        apk = self.args.app.resolve(strict=True) / 'Contents/Resources/Companion/DroidAllyCompanion.apk'
         assert apk.is_file(), 'The installed candidate must bundle its Android companion APK'
         self.action('click', title='Install / Update Android Companion')
         self.wait_text('Android companion installed.', timeout=100)
@@ -232,7 +239,7 @@ import Vision
 let request = VNDetectBarcodesRequest()
 request.symbologies = [.qr]
 try VNImageRequestHandler(url: URL(fileURLWithPath: CommandLine.arguments[1])).perform([request])
-guard let link = request.results?.compactMap({ $0.payloadStringValue }).first(where: { $0.hasPrefix("droidbridge://pair?") }) else { exit(2) }
+guard let link = request.results?.compactMap({ $0.payloadStringValue }).first(where: { $0.hasPrefix("droidally://pair?") }) else { exit(2) }
 try Data(link.utf8).write(to: URL(fileURLWithPath: CommandLine.arguments[2]), options: .atomic)
 ''')
                 private_link = self.root/'pairing-link.txt'
@@ -283,37 +290,62 @@ try Data(link.utf8).write(to: URL(fileURLWithPath: CommandLine.arguments[2]), op
         self.action('click', title='Launch App')
         deadline = time.monotonic() + 35
         while time.monotonic() < deadline:
-            receipt = self.action('status')
-            if any(w['visible'] and w['title'] == 'Companion Verification' for w in receipt['windows']):
-                break
-            time.sleep(.2)
-        else:
-            raise RuntimeError('Real Android native app window did not appear')
-        deadline = time.monotonic() + 25
-        running = None
-        while time.monotonic() < deadline:
             for event_file in (self.root/'Logs').glob('session-*.log.jsonl'):
                 if event_file.stat().st_mtime < self.launch_started_at:
                     continue
-                for line in event_file.read_text().splitlines():
-                    event = json.loads(line)
-                    if event.get('package') == FIXTURE and event.get('device') == self.args.serial and event.get('backend') == 'native' and event.get('state') == 'running':
-                        running = event_file
-                        break
-            if running:
-                break
-            time.sleep(.1)
-        assert running, 'The native backend did not confirm a decoded first frame'
-        # First-frame readiness can precede Android activity drawing. Retain a
-        # settled screenshot separately; a reviewer still verifies its content.
-        time.sleep(2)
-        self.capture('native-android-fixture.png', window='Companion Verification')
-        (self.output/'native-session.log.jsonl').write_bytes(running.read_bytes())
-        (self.output/'native-session.log').write_bytes(running.with_suffix('').read_bytes()[:262144])
-        self.events.append({'kind': 'actual_native_android_window', 'package': FIXTURE, 'first_decoded_frame_confirmed': True, 'visible_window_elapsed_ms': round((time.monotonic()-start)*1000, 2)})
+                # The wrapper may still be appending its last record.
+                complete_rows = event_file.read_text().rsplit('\n', 1)[0]
+                rows = [json.loads(line) for line in complete_rows.splitlines()]
+                rows = [event for event in rows
+                        if event.get('package') == FIXTURE and event.get('device') == self.args.serial
+                        and event.get('backend') == 'native']
+                presented = next((event['details'] for event in rows
+                                  if event.get('event') == 'native_window_presented'
+                                  and event['details'].get('visible') == 'true'), None)
+                content = next((event['details'] for event in rows
+                                if event.get('event') == 'native_content_presented'), None)
+                if (presented and content and presented['window_number'] == content['window_number']
+                        and int(presented['window_number']) > 0
+                        and any(event.get('state') == 'running' for event in rows)):
+                    break
+            else:
+                time.sleep(.2)
+                continue
+            break
+        else:
+            raise RuntimeError('The independent wrapper never presented decoded Android content')
+
+        self.wrapper_pid = int(presented['pid'])
+        assert self.process and self.wrapper_pid != self.process.pid, 'Expected independent window owner'
+        assert presented['bundle_id'].startswith('com.sloopworks.droidally.launcher.')
+        self.wrapper_executable = Path(subprocess.check_output(
+            ['/bin/ps', '-p', str(self.wrapper_pid), '-o', 'comm='], text=True).strip()).resolve()
+        assert self.wrapper_executable.is_relative_to(self.root/'Launchers.noindex')
+        assert self.wrapper_executable.name == 'DroidAlly'
+        (self.output/'native-session.log.jsonl').write_bytes(event_file.read_bytes())
+        (self.output/'native-session.log').write_bytes(event_file.with_suffix('').read_bytes()[:262144])
+        self.events.append({'kind': 'actual_native_android_window', 'package': FIXTURE,
+                            'first_decoded_frame_confirmed': True, 'visible_window': True,
+                            'independent_wrapper_pid': self.wrapper_pid,
+                            'window_number': int(presented['window_number']),
+                            'wrapper_bundle_id': presented['bundle_id'],
+                            'visible_window_elapsed_ms': round((time.monotonic()-start)*1000, 2)})
         self.navigate('sessions')
         self.wait_text('Companion Verification', timeout=12)
         self.capture('registered-native-session.png')
+
+    def close_fixture(self):
+        self.action('click', title='Close App')
+        deadline = time.monotonic() + 15
+        while time.monotonic() < deadline:
+            process = subprocess.run(['/bin/ps', '-p', str(self.wrapper_pid), '-o', 'comm='],
+                                     text=True, capture_output=True)
+            if process.returncode or Path(process.stdout.strip()).resolve() != self.wrapper_executable:
+                self.events.append({'kind': 'wrapper_closed', 'pid': self.wrapper_pid})
+                return
+            time.sleep(.2)
+        raise RuntimeError('The exact independent wrapper did not close')
+
     def finish(self, passed, error=None):
         value = {'passed': passed, 'scope': 'Installed Mac app + real Android companion TLS/GUI flow; isolated QA paths; signing acceptance separate', 'serial': self.args.serial, 'physical_focus_verified': False, 'events': self.events}
         if error: value['error'] = error
@@ -324,7 +356,7 @@ try Data(link.utf8).write(to: URL(fileURLWithPath: CommandLine.arguments[2]), op
             try: self.process.wait(timeout=35)
             except subprocess.TimeoutExpired: self.process.kill(); self.process.wait()
         if hasattr(self, 'log'): self.log.close()
-        try: self.adb('shell', 'rm', '-f', '/sdcard/droidbridge-installed-flow.xml')
+        try: self.adb('shell', 'rm', '-f', '/sdcard/droidally-installed-flow.xml')
         except Exception: pass
     def hold(self):
         if not self.args.leave_running or self.process is None:
@@ -365,7 +397,7 @@ def main():
             return
         if args.reuse_pairing: flow.reconnect()
         else: flow.pair_by_import()
-        flow.launch_fixture(); flow.finish(True)
+        flow.launch_fixture(); flow.close_fixture(); flow.finish(True)
         print('PASS: installed native pairing/catalog/session flow; see structured evidence', flush=True)
         flow.hold()
     except Exception as error:

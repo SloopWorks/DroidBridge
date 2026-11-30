@@ -1,5 +1,5 @@
 import Foundation
-import DroidBridgeCore
+import DroidAllyCore
 
 /// Test-only scoped public IPC driver. A bounded JSON-line protocol retains the
 /// same NSXPC connection for exact request-ID replay tests. It never reads the

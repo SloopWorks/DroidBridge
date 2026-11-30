@@ -11,13 +11,13 @@ from release_signing import configuration, preflight, run, sign, source_revision
 
 class ReleaseSigningTests(unittest.TestCase):
     def test_source_identity_requires_a_committed_candidate(self):
-        with tempfile.TemporaryDirectory(prefix='droidbridge-source-identity-') as directory:
+        with tempfile.TemporaryDirectory(prefix='droidally-source-identity-') as directory:
             root = Path(directory)
             run(['/usr/bin/git', '-C', root, 'init', '-q'])
             source = root / 'source.swift'
             source.write_text('// exact candidate\n')
             run(['/usr/bin/git', '-C', root, 'add', 'source.swift'])
-            run(['/usr/bin/git', '-C', root, '-c', 'user.name=DroidBridge Test',
+            run(['/usr/bin/git', '-C', root, '-c', 'user.name=DroidAlly Test',
                  '-c', 'user.email=test@example.invalid', '-c', 'commit.gpgsign=false',
                  '-c', 'core.hooksPath=/dev/null', 'commit', '-qm', 'Candidate'])
             expected = run(['/usr/bin/git', '-C', root, 'rev-parse', 'HEAD']).strip()
@@ -34,22 +34,22 @@ class ReleaseSigningTests(unittest.TestCase):
 
     def test_release_cannot_fall_back_to_development_identity(self):
         for values in [
-            {'DROIDBRIDGE_SIGNING_MODE': 'release'},
-            {'DROIDBRIDGE_SIGNING_MODE': 'developer-id'},
-            {'DROIDBRIDGE_SIGNING_MODE': 'developer-id', 'DROIDBRIDGE_SIGNING_IDENTITY': '-'},
-            {'DROIDBRIDGE_SIGNING_MODE': 'developer-id', 'DROIDBRIDGE_SIGNING_IDENTITY': 'a' * 40,
-             'DROIDBRIDGE_DEVELOPMENT_TEAM': 'AAAAAAAAAA', 'DROIDBRIDGE_NOTARY_PROFILE': '../unsafe'},
+            {'DROIDALLY_SIGNING_MODE': 'release'},
+            {'DROIDALLY_SIGNING_MODE': 'developer-id'},
+            {'DROIDALLY_SIGNING_MODE': 'developer-id', 'DROIDALLY_SIGNING_IDENTITY': '-'},
+            {'DROIDALLY_SIGNING_MODE': 'developer-id', 'DROIDALLY_SIGNING_IDENTITY': 'a' * 40,
+             'DROIDALLY_DEVELOPMENT_TEAM': 'AAAAAAAAAA', 'DROIDALLY_NOTARY_PROFILE': '../unsafe'},
         ]:
             with self.subTest(values=values), self.assertRaises(ValueError):
                 configuration(values)
-        config = configuration({'DROIDBRIDGE_SIGNING_MODE': 'developer-id',
-            'DROIDBRIDGE_SIGNING_IDENTITY': '0' * 40, 'DROIDBRIDGE_DEVELOPMENT_TEAM': 'AAAAAAAAAA',
-            'DROIDBRIDGE_NOTARY_PROFILE': 'not-a-real-release-profile'})
+        config = configuration({'DROIDALLY_SIGNING_MODE': 'developer-id',
+            'DROIDALLY_SIGNING_IDENTITY': '0' * 40, 'DROIDALLY_DEVELOPMENT_TEAM': 'AAAAAAAAAA',
+            'DROIDALLY_NOTARY_PROFILE': 'not-a-real-release-profile'})
         with self.assertRaises(ValueError):
             preflight(config)
 
     def test_real_adhoc_code_is_not_a_developer_id_release(self):
-        with tempfile.TemporaryDirectory(prefix='droidbridge-signing-test-') as directory:
+        with tempfile.TemporaryDirectory(prefix='droidally-signing-test-') as directory:
             root = Path(directory)
             source, executable = root / 'main.c', root / 'probe'
             source.write_text('int main(void) { return 0; }\n')
@@ -60,10 +60,10 @@ class ReleaseSigningTests(unittest.TestCase):
                 verify(executable, 'AAAAAAAAAA')
 
     def test_package_fails_before_output_on_missing_release_credentials(self):
-        with tempfile.TemporaryDirectory(prefix='droidbridge-package-refusal-') as directory:
+        with tempfile.TemporaryDirectory(prefix='droidally-package-refusal-') as directory:
             output = Path(directory) / 'candidate'
-            env = {k: v for k, v in os.environ.items() if not k.startswith('DROIDBRIDGE_')}
-            env.update(DROIDBRIDGE_SIGNING_MODE='developer-id', DROIDBRIDGE_OUTPUT_DIR=str(output))
+            env = {k: v for k, v in os.environ.items() if not k.startswith('DROIDALLY_')}
+            env.update(DROIDALLY_SIGNING_MODE='developer-id', DROIDALLY_OUTPUT_DIR=str(output))
             result = subprocess.run(['/bin/bash', str(Path(__file__).with_name('package.sh'))],
                 env=env, capture_output=True, text=True, timeout=30)
             self.assertNotEqual(result.returncode, 0)

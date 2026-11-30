@@ -119,7 +119,7 @@ unrelated features. Its navigation is:
 7. **Diagnostics**: connection phases, capability compatibility and export of a
    bounded redacted report. File contents, clipboard, bearer credentials,
    notification bodies and raw device screenshots are excluded by default.
-8. **Get DroidBridge for Mac** on the phone: official release download and
+8. **Get DroidAlly for Mac** on the phone: official release download and
    installation/pairing instructions; optional exact local artifact transfer.
 
 Every long action has progress, cancellation, a terminal receipt and an explicit
@@ -220,7 +220,7 @@ acceptance remains the owner's last manual stage.
 
 ## Installed API37 checkpoint (2026-10-30)
 
-`~/Applications/DroidBridge Companion QA.app` version 0.2.0/build 2 was run outside
+`~/Applications/DroidAlly Companion QA.app` version 0.2.0/build 2 was run outside
 its build directory against the exclusively owned `emulator-5582`. The explicit
 private QA root isolates catalog, preferences, sessions, audio, receipts, broker
 namespace and Keychain service. No physical Pixel or user emulator was operated.

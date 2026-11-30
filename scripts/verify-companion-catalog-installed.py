@@ -45,11 +45,11 @@ def main():
     report = {'passed': False, 'boundary': 'Android package operation and public cached broker status -> actual shipping AppKit row state in both visible windows', 'refresh_clicked': False, 'mutations': []}
     try:
         first = phone(); device = first['device_id']; trust = first['trust_id']
-        f.action('set_field', window='DroidBridge', label='Search Android apps', value='Input')
+        f.action('set_field', window='DroidAlly', label='Search Android apps', value='Input')
         f.action('click', label='Companion section Apps')
         f.action('set_field', label='Companion app search', value='Input')
         for _ in range(80):
-            if state('DroidBridge').get('Input Beta') and state('DroidBridge Companion').get('Input Beta'): break
+            if state('DroidAlly').get('Input Beta') and state('DroidAlly Companion').get('Input Beta'): break
             time.sleep(.05)
         else: raise RuntimeError('Initial automatic catalog was not visible')
         fixtures = Path(__file__).resolve().parents[1]/'.build/desktop-input-fixture'
@@ -58,16 +58,16 @@ def main():
             row = next(r for r in manifest if r['name'] == name)
             assert hashlib.sha256((fixtures/(name+'.apk')).read_bytes()).hexdigest() == row['sha256']
         operations = [
-            ('remove_beta', ['uninstall', 'dev.droidbridge.inputbeta'], {'Input Alpha Updated': True, 'Input Beta': False}),
+            ('remove_beta', ['uninstall', 'com.sloopworks.droidally.inputbeta'], {'Input Alpha Updated': True, 'Input Beta': False}),
             ('install_beta', ['install', '-r', str(fixtures/'InputBeta-v1.apk')], {'Input Alpha Updated': True, 'Input Beta': True}),
-            ('remove_alpha', ['uninstall', 'dev.droidbridge.inputalpha'], {'Input Alpha Updated': False, 'Input Alpha': False, 'Input Beta': True}),
+            ('remove_alpha', ['uninstall', 'com.sloopworks.droidally.inputalpha'], {'Input Alpha Updated': False, 'Input Alpha': False, 'Input Beta': True}),
             ('install_alpha_v1', ['install', '-r', str(fixtures/'InputAlpha-v1.apk')], {'Input Alpha': True, 'Input Alpha Updated': False, 'Input Beta': True}),
             ('rename_icon_alpha_v2', ['install', '-r', str(fixtures/'InputAlpha-v2.apk')], {'Input Alpha': False, 'Input Alpha Updated': True, 'Input Beta': True}),
         ]
         for name, parts, expected in operations:
             before = phone(); token = before['catalog_change_token']
             before_catalog = request('catalog', {'device_id': device, 'expected_trust_id': trust})
-            initial_main, initial_companion = state('DroidBridge'), state('DroidBridge Companion')
+            initial_main, initial_companion = state('DroidAlly'), state('DroidAlly Companion')
             main_needs_change = not all(initial_main[k] == v for k, v in expected.items())
             companion_needs_change = not all(initial_companion[k] == v for k, v in expected.items())
             start = time.monotonic(); child = subprocess.Popen([str(args.adb), '-s', args.serial, *parts], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
@@ -83,8 +83,8 @@ def main():
                 if completion is None and finished: completion = finished[0][0]
                 current = phone()
                 if token_at is None and current['catalog_change_token'] != token: token_at = time.monotonic()
-                main_state = state('DroidBridge'); main_time = time.monotonic()
-                companion_state = state('DroidBridge Companion'); companion_time = time.monotonic()
+                main_state = state('DroidAlly'); main_time = time.monotonic()
+                companion_state = state('DroidAlly Companion'); companion_time = time.monotonic()
                 if main_needs_change and main_at is None and all(main_state[k] == v for k, v in expected.items()): main_at = main_time
                 if companion_needs_change and companion_at is None and all(companion_state[k] == v for k, v in expected.items()): companion_at = companion_time
                 observations.append({'from_start_ms': round((now-start)*1000, 2), 'token_changed': token_at is not None, 'main': main_state, 'companion': companion_state})
@@ -105,7 +105,7 @@ def main():
             row['passed'] = all(t is not None for t in [token_at, main_at, companion_at]) and all(row[k] <= 2000 for k in ['main_from_android_completion_ms', 'companion_from_android_completion_ms', 'main_from_broker_token_ms', 'companion_from_broker_token_ms'])
             report['mutations'].append(row); save()
         report['passed'] = all(row['passed'] for row in report['mutations'])
-        f.capture('automatic-companion-catalog.png'); f.capture('automatic-main-catalog.png', window='DroidBridge')
+        f.capture('automatic-companion-catalog.png'); f.capture('automatic-main-catalog.png', window='DroidAlly')
     finally:
         rpc.stdin.close()
         try: rpc.wait(timeout=3)

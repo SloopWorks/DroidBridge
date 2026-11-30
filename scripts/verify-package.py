@@ -188,33 +188,33 @@ def main():
         report = {'app': str(app), 'player_bundle': verify_player_bundle(app)}
     elif args.signatures_only:
         report = {'app': str(app), 'codesign': run('/usr/bin/codesign', '--verify', '--deep', '--strict', str(app)),
-                  'dependencies': verify_machos(app, app/'Contents/MacOS/DroidBridge'),
+                  'dependencies': verify_machos(app, app/'Contents/MacOS/DroidAlly'),
                   'player_bundle': verify_player_bundle(app/'Contents/Resources/Runtime/Player.app')}
     else:
         report = {'app': str(app), 'codesign': run('/usr/bin/codesign', '--verify', '--deep', '--strict', str(app)),
-                  'dependencies': verify_machos(app, app/'Contents/MacOS/DroidBridge')}
+                  'dependencies': verify_machos(app, app/'Contents/MacOS/DroidAlly')}
         runtime=app/'Contents/Resources/Runtime'
         report['adb_portable_inventory']=subprocess.check_output(['python3',str(pathlib.Path(__file__).with_name('stage-adb-runtime.py')),'--adb',str(runtime/'bin/adb')],text=True,stderr=subprocess.STDOUT,timeout=30)
         for binary in ('adb','scrcpy'):
             environment=os.environ.copy(); environment['PATH']='/usr/bin:/bin'; environment['HOME']=str(pathlib.Path.home())
             report[binary]=subprocess.check_output([str(runtime/'bin'/binary),'--version' if binary=='scrcpy' else 'version'],env=environment,text=True,stderr=subprocess.STDOUT)
         assert 'scrcpy 5.0.1' in report['scrcpy']
-        audio=runtime/'bin/DroidBridgeAudioClient'
+        audio=runtime/'bin/DroidAllyAudioClient'
         assert audio.is_file() and os.access(audio,os.X_OK), 'missing audio client'
         report['audio_client']=subprocess.check_output([str(audio),'--version'],env=environment,text=True,stderr=subprocess.STDOUT,timeout=5)
         assert 'scrcpy 5.0.1' in report['audio_client']
         audio_strings=run('/usr/bin/strings',str(audio))
-        assert 'DROIDBRIDGE_AUDIO_OUTPUT_READY' in audio_strings and 'DROIDBRIDGE_AUDIO_SCID' in audio_strings
-        helper=runtime/'bin/DroidBridgeAvailability'
+        assert 'DROIDALLY_AUDIO_OUTPUT_READY' in audio_strings and 'DROIDALLY_AUDIO_SCID' in audio_strings
+        helper=runtime/'bin/DroidAllyAvailability'
         assert helper.is_file() and os.access(helper,os.X_OK), 'missing device availability helper'
         report['availability_helper']=subprocess.check_output([str(helper),'--version'],env=environment,text=True,stderr=subprocess.STDOUT,timeout=5)
-        assert 'DroidBridgeAvailability' in report['availability_helper']
-        assert (runtime/'bin/DroidBridgeSupervisor').is_file(), 'missing session supervisor'
-        broker=runtime/'bin/DroidBridgeCompanionBroker'
+        assert 'DroidAllyAvailability' in report['availability_helper']
+        assert (runtime/'bin/DroidAllySupervisor').is_file(), 'missing session supervisor'
+        broker=runtime/'bin/DroidAllyCompanionBroker'
         assert broker.is_file() and os.access(broker,os.X_OK), 'missing companion broker'
         report['companion_broker']=subprocess.check_output([str(broker),'--version'],env=environment,text=True,stderr=subprocess.STDOUT,timeout=5)
-        assert 'DroidBridgeCompanionBroker protocol 1' in report['companion_broker']
-        apk=app/'Contents/Resources/Companion/DroidBridgeCompanion.apk'
+        assert 'DroidAllyCompanionBroker protocol 1' in report['companion_broker']
+        apk=app/'Contents/Resources/Companion/DroidAllyCompanion.apk'
         assert apk.is_file() and 0 < apk.stat().st_size <= 32*1024*1024, 'missing/oversized companion APK'
         report['companion_apk_sha256']=hashlib.sha256(apk.read_bytes()).hexdigest()
         assert (apk.parent/'APK-SHA256.txt').read_text().split()[0] == report['companion_apk_sha256'], 'companion APK hash mismatch'

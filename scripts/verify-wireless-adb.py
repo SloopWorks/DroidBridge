@@ -35,7 +35,7 @@ shared_adb = sdk / "platform-tools/adb"
 serial = "emulator-5580"
 out = a.output.resolve()
 out.mkdir(parents=True, exist_ok=True)
-env_base = {k: v for k, v in os.environ.items() if not k.startswith(("ADB_", "DROIDBRIDGE_", "DYLD_"))}
+env_base = {k: v for k, v in os.environ.items() if not k.startswith(("ADB_", "DROIDALLY_", "DYLD_"))}
 evidence = []
 
 
@@ -128,7 +128,7 @@ def safe_quit(process):
 assert device("emu", "avd", "name").splitlines()[0] == "DroidBridge_API35"
 before_listener = run(["/usr/sbin/lsof", "-nP", "-iTCP:5037", "-sTCP:LISTEN"])
 start_wireless = device("shell", "settings", "get", "global", "adb_wifi_enabled").strip() == "1"
-with tempfile.TemporaryDirectory(prefix="droidbridge-wireless-qa-", dir="/private/tmp") as td:
+with tempfile.TemporaryDirectory(prefix="droidally-wireless-qa-", dir="/private/tmp") as td:
     root = pathlib.Path(td)
     home = root / "adb-home"
     home.mkdir(mode=0o700)
@@ -137,9 +137,9 @@ with tempfile.TemporaryDirectory(prefix="droidbridge-wireless-qa-", dir="/privat
         server_port = probe.getsockname()[1]
     env = dict(env_base, ADB_SERVER_SOCKET=f"tcp:{server_port}", ADB_USB="0", ADB_EMU="0", ADB_MDNS="0",
                ADB_LOCAL_TRANSPORT_MAX_PORT="0", ANDROID_USER_HOME=str(home),
-               DROIDBRIDGE_ADB=str(adb), DROIDBRIDGE_SCRCPY=str(runtime / "Player.app/Contents/MacOS/scrcpy"),
-               DROIDBRIDGE_SERVER=str(runtime / "share/scrcpy/scrcpy-server"), DROIDBRIDGE_SUPERVISOR=str(runtime / "bin/DroidBridgeSupervisor"),
-               DROIDBRIDGE_WIRELESS_EVIDENCE=str(out))
+               DROIDALLY_ADB=str(adb), DROIDALLY_SCRCPY=str(runtime / "Player.app/Contents/MacOS/scrcpy"),
+               DROIDALLY_SERVER=str(runtime / "share/scrcpy/scrcpy-server"), DROIDALLY_SUPERVISOR=str(runtime / "bin/DroidAllySupervisor"),
+               DROIDALLY_WIRELESS_EVIDENCE=str(out))
     log = (root / "server.log").open("w")
     server = subprocess.Popen([str(adb), "-L", f"tcp:{server_port}", "nodaemon", "server"], env=env, stdout=log, stderr=log)
     forwards = {}
@@ -161,7 +161,7 @@ with tempfile.TemporaryDirectory(prefix="droidbridge-wireless-qa-", dir="/privat
         assert re.fullmatch(r"[A-Za-z0-9_-]{4,63}(?: \([1-9][0-9]{0,2}\))?", instance)
         host_port = relay(guest_port)
         proc = subprocess.Popen(["/usr/bin/dns-sd", "-P", instance, kind, "local", str(host_port),
-                                 f"droidbridge-qa-{uuid.uuid4().hex[:12]}.local.", "127.0.0.1"],
+                                 f"droidally-qa-{uuid.uuid4().hex[:12]}.local.", "127.0.0.1"],
                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         ads.append(proc)
         return host_port, proc

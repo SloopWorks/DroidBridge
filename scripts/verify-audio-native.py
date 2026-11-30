@@ -21,7 +21,7 @@ import sys
 import time
 
 REPO = pathlib.Path(__file__).resolve().parents[1]
-PACKAGES = ('dev.droidbridge.testapp', 'dev.droidbridge.testapp2')
+PACKAGES = ('com.sloopworks.droidally.testapp', 'com.sloopworks.droidally.testapp2')
 PHONE_CHECKBOX = 'Keep phone screen off during Mac sessions'
 
 
@@ -81,7 +81,7 @@ def restore(path, prior):
 
 
 def prepare_instruments(app, output):
-    """Offline compilation only; does not run DroidBridge, ADB or preferences."""
+    """Offline compilation only; does not run DroidAlly, ADB or preferences."""
     shim = output / 'actions.dylib'
     run('clang', '-dynamiclib', '-fobjc-arc', '-Wall', '-Wextra', '-framework',
         'AppKit', REPO / 'scripts/verify-audio-actions.m', '-o', shim)
@@ -109,7 +109,7 @@ FileHandle.standardOutput.write(try JSONSerialization.data(withJSONObject:rows,o
 ''')
     ocr = output / 'recognize'
     run('swiftc', ocr_source, '-o', ocr)
-    client = runtime / 'bin/DroidBridgeAudioClient'
+    client = runtime / 'bin/DroidAllyAudioClient'
     assert client.is_file(), 'Bundled audio client missing'
     proxy = output / 'audio-client-proxy'
     # Fixed trusted paths are serialized into Python literals, never shell code.
@@ -119,7 +119,7 @@ FileHandle.standardOutput.write(try JSONSerialization.data(withJSONObject:rows,o
 client=config["client"]
 with open(config["argv_log"],"a") as log:
  log.write(json.dumps(dict(pid=os.getpid(),client=client,argv=sys.argv[1:],time=time.time()))+"\\n")
-env=dict(os.environ,DYLD_INSERT_LIBRARIES=config["observer"],DYLD_LIBRARY_PATH=config["library_path"],DROIDBRIDGE_AUDIO_PROBE_OUTPUT=config["metrics"])
+env=dict(os.environ,DYLD_INSERT_LIBRARIES=config["observer"],DYLD_LIBRARY_PATH=config["library_path"],DROIDALLY_AUDIO_PROBE_OUTPUT=config["metrics"])
 os.execve(client,[client]+sys.argv[1:],env)
 ''')
     proxy.chmod(0o700)
@@ -135,11 +135,11 @@ class NativeAudioTest:
             archived = self.out.with_name(self.out.name + '-before-' + str(time.time_ns()))
             self.out.rename(archived)  # Preserve every failed run.
         self.out.mkdir(parents=True, exist_ok=True)
-        self.binary = self.app / 'Contents/MacOS/DroidBridge'
+        self.binary = self.app / 'Contents/MacOS/DroidAlly'
         self.adb = self.app / 'Contents/Resources/Runtime/bin/adb'
         self.metadata = plistlib.loads((self.app / 'Contents/Info.plist').read_bytes())
-        self.logs = pathlib.Path.home() / 'Library/Logs/DroidBridge'
-        self.support = pathlib.Path.home() / 'Library/Application Support/DroidBridge'
+        self.logs = pathlib.Path.home() / 'Library/Logs/DroidAlly'
+        self.support = pathlib.Path.home() / 'Library/Application Support/DroidAlly'
         self.sessions = self.support / 'sessions.json'
         self.prefs = self.support / 'preferences.json'
         self.audio_prefs = self.support / 'audio-preferences.json'
@@ -222,18 +222,18 @@ class NativeAudioTest:
             rows = self.capture(window, label)
             return next((r for r in rows if phrase.casefold() in r['text'].casefold()), None)
         point = wait('OCR ' + phrase, recognized, 20)
-        before = self.android('logcat', '-d', '-s', 'DroidBridgeProbe:I', '*:S')
+        before = self.android('logcat', '-d', '-s', 'DroidAllyProbe:I', '*:S')
         self.command('input', window=window, x=point['x'], y=point['y'])
         if phrase == 'Play test tone':
             frequency = 1499 if package.endswith('2') else 997
             marker = 'tone_started frequency=' + str(frequency) + ' display=' + str(self.windows[package]['display'])
             count = before.count(marker)
-            wait('NEW tone receipt on exact Android display', lambda: self.android('logcat', '-d', '-s', 'DroidBridgeProbe:I', '*:S').count(marker) > count, 8)
+            wait('NEW tone receipt on exact Android display', lambda: self.android('logcat', '-d', '-s', 'DroidAllyProbe:I', '*:S').count(marker) > count, 8)
         self.assert_no_tone_failure()
         return point
 
     def assert_no_tone_failure(self):
-        text = self.android('logcat', '-d', '-s', 'DroidBridgeProbe:I', '*:S')
+        text = self.android('logcat', '-d', '-s', 'DroidAllyProbe:I', '*:S')
         fresh = [line for line in text.splitlines() if line not in self.input_before_lines]
         assert not any('tone_failed' in line for line in fresh), 'Android AudioTrack tone failed'
         (self.out / 'android-input-current.log').write_text(text)
@@ -371,7 +371,7 @@ class NativeAudioTest:
         self.before = self.resources()
         self.report['before'] = self.before
         self.original_panel = self.panel()
-        self.input_before_lines = set(self.android('logcat', '-d', '-s', 'DroidBridgeProbe:I', '*:S').splitlines())
+        self.input_before_lines = set(self.android('logcat', '-d', '-s', 'DroidAllyProbe:I', '*:S').splitlines())
         self.settings_before = self.global_settings()
         self.system_server_before = self.android('shell', 'pidof', 'system_server').strip()
         self.report['system_server_pid_before'] = self.system_server_before
@@ -398,7 +398,7 @@ class NativeAudioTest:
         try:
             self.sessions.write_text('[]')
             env = dict(os.environ, PATH='/usr/bin:/bin', DYLD_INSERT_LIBRARIES=str(self.shim),
-                       DROIDBRIDGE_LAUNCHER_QA_ROOT=str(self.out), DROIDBRIDGE_AUDIO_CLIENT=str(self.proxy))
+                       DROIDALLY_LAUNCHER_QA_ROOT=str(self.out), DROIDALLY_AUDIO_CLIENT=str(self.proxy))
             with (self.out / 'host.log').open('w') as log:
                 self.child = subprocess.Popen([str(self.binary), '--serial', self.args.serial], env=env, stdout=log, stderr=log)
                 wait('device catalog', lambda: ((s if self.args.serial in s['device'] and s['rows'] > 0 else None)
@@ -597,7 +597,7 @@ class NativeAudioTest:
             redactions[host_log.name] = count
         self.report['unrelated_adb_inventory_rows_redacted'] = redactions
         try:
-            (self.out / 'android-input.log').write_text(self.android('logcat', '-d', '-s', 'DroidBridgeProbe:I', '*:S'))
+            (self.out / 'android-input.log').write_text(self.android('logcat', '-d', '-s', 'DroidAllyProbe:I', '*:S'))
         except Exception as error:
             cleanup_errors.append('Input log: ' + str(error))
         self.report['cleanup_errors'] = cleanup_errors
@@ -608,7 +608,7 @@ class NativeAudioTest:
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--app', type=pathlib.Path, default=pathlib.Path.home() / 'Applications/DroidBridge.app')
+    parser.add_argument('--app', type=pathlib.Path, default=pathlib.Path.home() / 'Applications/DroidAlly.app')
     parser.add_argument('--serial', choices=['emulator-5580', 'emulator-5582'], default='emulator-5580')
     parser.add_argument('--output', type=pathlib.Path, required=True)
     parser.add_argument('--prepare-only', action='store_true', help='compile instrumentation only; no device or preferences access')

@@ -1,4 +1,4 @@
-# Testing DroidBridge
+# Testing DroidAlly
 
 Use the dedicated `DroidBridge_API35` emulator on port 5580. The user's existing emulator-5554 is outside the test boundary and must never be stopped or reset. Physical Pixel 10 Pro acceptance is the only manual device stage; see PIXEL_VERIFICATION.md.
 
@@ -11,20 +11,20 @@ scripts/build-icon-helper.sh
 android/icon-helper/fixture/build.sh
 swift test
 scripts/verify-wrapper-failure.sh # no-device shipping launcher/video fixture, failure retention and presentation
-DROIDBRIDGE_TEST_ICONS=1 DROIDBRIDGE_TEST_SERIAL=emulator-5580 swift test --filter AndroidIconProviderTests
-DROIDBRIDGE_TEST_HOST="$HOME/Applications/DroidBridge.app" scripts/test-macos-wrappers.sh # actual creator, live signed wrappers, Android icons and update safety
+DROIDALLY_TEST_ICONS=1 DROIDALLY_TEST_SERIAL=emulator-5580 swift test --filter AndroidIconProviderTests
+DROIDALLY_TEST_HOST="$HOME/Applications/DroidAlly.app" scripts/test-macos-wrappers.sh # actual creator, live signed wrappers, Android icons and update safety
 scripts/verify-launch-race.sh # deterministic no-device startup cancellation race
-DROIDBRIDGE_INTEGRATION=1 DROIDBRIDGE_TEST_SERIAL=emulator-5580 swift test --filter StreamingTests
-DROIDBRIDGE_QA_LIFECYCLE=1 DROIDBRIDGE_TEST_SERIAL=emulator-5580 swift test --filter QALifecycleTests
+DROIDALLY_INTEGRATION=1 DROIDALLY_TEST_SERIAL=emulator-5580 swift test --filter StreamingTests
+DROIDALLY_QA_LIFECYCLE=1 DROIDALLY_TEST_SERIAL=emulator-5580 swift test --filter QALifecycleTests
 scripts/verify-appkit.sh
-python3 scripts/verify-sdl-input.py "$HOME/Applications/DroidBridge.app" # test-only client events; no locked-host OS-focus claim
-python3 scripts/verify-package.py "$HOME/Applications/DroidBridge.app"
-python3 scripts/verify-installed.py "$HOME/Applications/DroidBridge.app" # exclusive DroidBridge GUI/emulator sessions
-python3 scripts/verify-wrapper-close.py "$HOME/Applications/DroidBridge.app"
-python3 scripts/verify-reconnect.py "$HOME/Applications/DroidBridge.app" # restarts only DroidBridge_API35/5580
+python3 scripts/verify-sdl-input.py "$HOME/Applications/DroidAlly.app" # test-only client events; no locked-host OS-focus claim
+python3 scripts/verify-package.py "$HOME/Applications/DroidAlly.app"
+python3 scripts/verify-installed.py "$HOME/Applications/DroidAlly.app" # exclusive DroidAlly GUI/emulator sessions
+python3 scripts/verify-wrapper-close.py "$HOME/Applications/DroidAlly.app"
+python3 scripts/verify-reconnect.py "$HOME/Applications/DroidAlly.app" # restarts only DroidBridge_API35/5580
 ```
 
-Run emulator-dependent tests serially. Probe apps have single Android package identities; simultaneous independent test runners launching the same package can move the task to a different display. Close GUI probe sessions before running integration tests. Lifecycle tests compare forward/display baseline snapshots and therefore require exclusive ownership of DroidBridge sessions on the dedicated emulator, while retaining unrelated baseline sessions. Never globally remove ADB forwards or kill the ADB server.
+Run emulator-dependent tests serially. Probe apps have single Android package identities; simultaneous independent test runners launching the same package can move the task to a different display. Close GUI probe sessions before running integration tests. Lifecycle tests compare forward/display baseline snapshots and therefore require exclusive ownership of DroidAlly sessions on the dedicated emulator, while retaining unrelated baseline sessions. Never globally remove ADB forwards or kill the ADB server.
 
 `scripts/android-verify.py` verifies the actual scrcpy virtual-display path and stores Android display/task/input evidence. Read its command-line help before invoking it. `StreamingTests` verifies scrcpy's pinned binary protocol, actual VideoToolbox frame decode, changing pixels, input receipts, concurrent displays, resize and forward cleanup. Default `swift test` explicitly skips hardware-dependent tests; a green unit suite alone does not certify streaming.
 
@@ -46,7 +46,7 @@ See [the onboarding report](verification/onboarding/REPORT.md) and [Android disp
 
 `scripts/verify-device-onboarding.sh` exercises the shipping bounded coordinator against the entire real dedicated-emulator catalog, including Android icon extraction and current-record resume. It installs the real per-user helper, so coordinate exclusive ownership and preserve prior shared preferences/catalog state. Tests must distinguish the harness process exiting from main GUI and wrapper lifetime checks.
 
-Run `verification/desktop-mode/run-native.sh` and `run-external.sh` sequentially with `DROIDBRIDGE_TEST_SERIAL=emulator-5580` or the dedicated API 37 serial `emulator-5582`. They verify both decoration values, actual changing frames, Android input, activity transitions, resize and exact selected-device cleanup. Never overlap clients using the same Android package on one device: task affinity can move a task and invalidate input/frame results. Wait for observed frame/input conditions rather than treating a fixed delay as evidence of navigation failure.
+Run `scripts/fixtures/desktop-mode/run-native.sh` and `scripts/fixtures/desktop-mode/run-external.sh` sequentially with `DROIDALLY_TEST_SERIAL=emulator-5580` or the dedicated API 37 serial `emulator-5582`. They verify both decoration values, actual changing frames, Android input, activity transitions, resize and exact selected-device cleanup. Never overlap clients using the same Android package on one device: task affinity can move a task and invalidate input/frame results. Wait for observed frame/input conditions rather than treating a fixed delay as evidence of navigation failure.
 
 The focused launch-race harness compiles the shipping launcher and delays a fake ADB resolve command, then checks that polling interruption survives the late startup catch. It complements actual emulator reboot tests. The SDL test injects only public client events into two unchanged bundled Players, validates separate Android mouse/text/raw-key receipts, inspects real recorded frames, and verifies cleanup; it does not establish OS focus under a locked desktop.
 
@@ -64,7 +64,7 @@ The 0.1.1 wrapper report is [verification/launcher-fix/REPORT.md](verification/l
 
 ## Launch presentation
 
-`scripts/verify-launch-ux.sh` verifies immediate branded loading, prior geometry, same-window frame handoff, input gating, close cancellation and reopen using shipping UI and an actual decoded fixture frame. `verification/launch-ux/` separately records actual emulator and exact installed-bundle loading-to-video evidence. Public AppKit instrumentation under a locked desktop does not prove an interactive Spotlight/Dock click or OS focus. Android splash pixels are app-controlled; DroidBridge manufactures only the local loading screen from the saved Android launcher icon.
+`scripts/verify-launch-ux.sh` verifies immediate branded loading, prior geometry, same-window frame handoff, input gating, close cancellation and reopen using shipping UI and an actual decoded fixture frame. `verification/launch-ux/` separately records actual emulator and exact installed-bundle loading-to-video evidence. Public AppKit instrumentation under a locked desktop does not prove an interactive Spotlight/Dock click or OS focus. Android splash pixels are app-controlled; DroidAlly manufactures only the local loading screen from the saved Android launcher icon.
 
 ## Launcher redesign
 
@@ -117,9 +117,9 @@ executes shipping UI and injected permission callbacks. None substitutes for
 actual Android, OS permission delivery, Spotlight activation or OS-routed input.
 
 For signed Android instrumentation, build the release and release-test APKs with
-one persistent signer and `DROIDBRIDGE_TEST_BUILD_TYPE=release`, install only on
+one persistent signer and `DROIDALLY_TEST_BUILD_TYPE=release`, install only on
 the explicitly handed-off serial, then invoke
-`dev.droidbridge.companion.test/androidx.test.runner.AndroidJUnitRunner` through
+`com.sloopworks.droidally.test/androidx.test.runner.AndroidJUnitRunner` through
 that exact device's ADB. Do not run broad device-discovery Gradle tests while
 other emulators or a physical phone are attached. Preserve font/density,
 permissions, service state and exact resource baseline; restore only owned

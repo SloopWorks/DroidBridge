@@ -1,4 +1,4 @@
-# DroidBridge product and release review
+# DroidAlly product and release review
 
 Reviewed November 3, 2026; commercial recommendation updated after the owner's preference for a free trial followed by a paid tier. Recommendation: use a small free technical beta to complete verification, then a signed and notarized direct-download release with a time-limited full trial and one paid unlock. Keep spending on distribution trust and effort on setup/reliability. Feature breadth already exceeds what the first launch needs.
 
@@ -20,20 +20,20 @@ The advantage is the coherent Mac experience: app discovery, native windows, lau
 
 ## Trial and paid unlock feasibility
 
-**Manageable: yes. Enforceable against ordinary casual misuse: yes, with limits. Tamper-proof on a customer-controlled Mac: no.** An application can be patched, local state can be erased, and a determined user can use upstream scrcpy separately. Charge for DroidBridge's integrated Mac experience; do not make expensive DRM a prerequisite for this budget.
+**Manageable: yes. Enforceable against ordinary casual misuse: yes, with limits. Tamper-proof on a customer-controlled Mac: no.** An application can be patched, local state can be erased, and a determined user can use upstream scrcpy separately. Charge for DroidAlly's integrated Mac experience; do not make expensive DRM a prerequisite for this budget.
 
 Proposed product policy:
 
 | State | Behavior |
 |---|---|
 | Not started | Download, inspect compatibility and complete connection setup without consuming the trial. Begin the trial on the first genuinely decoded app frame, rather than on installer download or a failed launch. |
-| Trial | All supported DroidBridge features for 14 calendar days, no payment card required. Display the remaining time in the launcher/settings. The companion is included. |
+| Trial | All supported DroidAlly features for 14 calendar days, no payment card required. Display the remaining time in the launcher/settings. The companion is included. |
 | Paid | One-time unlock, proposed US$29 and two personal Mac activations. Include fixes for the purchased major version; state future-major-upgrade terms before purchase. Provide deactivate/transfer and purchase recovery. |
 | Trial expired or license explicitly invalid | Refuse new paid sessions/actions with a clear purchase/activation path. Let existing work finish; retain controls for Stop, phone audio/screen restoration, saving already-received content, Forget/Revoke, settings and uninstall. Do not destroy windows or data as a timer expires. |
 
 **Lowest-maintenance payment/licensing candidate: Lemon Squeezy, subject to store approval and seller eligibility.** It offers hosted checkout, merchant-of-record handling of payments/sales tax, generated license keys and client activation/validation/deactivation. Its published ecommerce pricing is **5% + US$0.50 per transaction, no monthly ecommerce fee**, with additional fees for some payments. At US$29 that base fee is US$1.95; US$27.05 remains before additional fees, tax effects, refunds and other business costs. This is not a margin forecast. See [pricing](https://www.lemonsqueezy.com/pricing), [fees](https://docs.lemonsqueezy.com/help/getting-started/fees), [license API](https://docs.lemonsqueezy.com/api/license-api) and [store approval](https://docs.lemonsqueezy.com/help/getting-started/activate-your-store). Seller bookkeeping/income-tax responsibilities and product support remain the owner's work.
 
-Use the provider's public client License API for paid activation; do not embed merchant administration credentials in either app. Validate the exact store/product/variant and activation-instance identity, not just a successful HTTP response. Keep license keys/instance state in Keychain, omit them from diagnostics, and send licensing requests without phone serials, app catalogs, clipboard data or screen content. A random installation identifier is sufficient; avoid collecting hardware serial numbers. The provider API supports these client operations, but this review has not tested a configured DroidBridge product. See [activation](https://docs.lemonsqueezy.com/api/license-api/activate-license-key) and [validation](https://docs.lemonsqueezy.com/api/license-api/validate-license-key).
+Use the provider's public client License API for paid activation; do not embed merchant administration credentials in either app. Validate the exact store/product/variant and activation-instance identity, not just a successful HTTP response. Keep license keys/instance state in Keychain, omit them from diagnostics, and send licensing requests without phone serials, app catalogs, clipboard data or screen content. A random installation identifier is sufficient; avoid collecting hardware serial numbers. The provider API supports these client operations, but this review has not tested a configured DroidAlly product. See [activation](https://docs.lemonsqueezy.com/api/license-api/activate-license-key) and [validation](https://docs.lemonsqueezy.com/api/license-api/validate-license-key).
 
 **Proposed initial enforcement:** persist trial start and last-observed time in Keychain, shared across main app/wrapper launch paths for the current Mac user. App replacement or ordinary app deletion should not restart it. Detect obvious clock rollback without treating normal small clock corrections as fraud. This is a local trial: deliberate Keychain deletion, a new OS user, OS reinstall or patching can defeat it. A strict one-trial-per-person/device guarantee needs online trial issuance and a recovery/identity policy; a random identifier alone cannot prevent repeat trial registrations.
 
@@ -51,7 +51,7 @@ The project has a credible technical foundation: Core/Streaming/AppKit boundarie
 
 Current product code is approximately 11,832 lines across 75 Swift/C files plus 2,970 Kotlin/Java lines in the Android main source set. The 56 Swift test files and 116 support/build/verification scripts show substantial verification investment. These counts describe scope, not quality scores. Large, dense files such as CompanionBrokerService, Launcher, CompanionWindow, MainActivity and BridgeStore will need incremental decomposition as they change; a broad prelaunch refactor is unnecessary.
 
-The inspected `dist/DroidBridge.app` is **0.2.0 build 16, arm64, macOS 26 minimum, ad-hoc signed, with no TeamIdentifier**. The current DMG is approximately **50.6 MiB**. Fresh offline checks passed the bundle's individual Mach-O/nested Player signatures and dependency closure; this does not establish Developer ID trust, notarization or downloaded-copy behavior. See [release inspection](../verification/product-review-2026-11-03/release-inspection.log) and [package checks](../verification/product-review-2026-11-03/package-checks.json).
+The inspected `dist/DroidAlly.app` is **0.2.0 build 16, arm64, macOS 26 minimum, ad-hoc signed, with no TeamIdentifier**. The current DMG is approximately **50.6 MiB**. Fresh offline checks passed the bundle's individual Mach-O/nested Player signatures and dependency closure; this does not establish Developer ID trust, notarization or downloaded-copy behavior. See [release inspection](../verification/product-review-2026-11-03/release-inspection.log) and [package checks](../verification/product-review-2026-11-03/package-checks.json).
 
 Existing [build-16 evidence](../verification/companion-improvements/REPORT.md) includes installed emulator pairing, pinned TLS, decoded native video, explicit Mac clipboard/link actions, presets, verified file transfers and a completed real system Save/Finder flow. The final [Save/Finder run](../verification/companion-improvements/installed-system-save-final/results.json) passes. Earlier unsuccessful runs remain superseded evidence, not current failures of that flow. The [Pixel receipt](../verification/companion-improvements/pixel/installation.json) establishes companion installation/hash/launch only; physical end-to-end acceptance remains with the owner.
 
@@ -85,8 +85,8 @@ Offer the companion through the Mac app's explicit Install/Update action first, 
 
 Proposed release assets, using the final selected version rather than assuming 0.2.0 is ready:
 
-- `DroidBridge-<version>-arm64.dmg` and `.zip`.
-- Matching `DroidBridge-Companion-<version>.apk`, with package/versionCode/signer information.
+- `DroidAlly-<version>-arm64.dmg` and `.zip`.
+- Matching `DroidAlly-Companion-<version>.apk`, with package/versionCode/signer information.
 - `SHA256SUMS`, versioned `release-manifest.json`, release notes and compatibility limits.
 - Exact corresponding-source archive(s), build recipes/patches and notices, with their own checksums and a manifest binding them to the binary cohort.
 
@@ -124,7 +124,7 @@ Use a real **30–45 second demo**: connect an authorized phone, open two verifi
 Launch sequence and proposed success criteria (targets, not measured results):
 
 1. **Recruit 5–10 technical testers personally.** Ask each for their OS/device/app combination and watch the download → setup → first usable window path. Track failure reason and time to that first window. Aim for at least 8 of the first 10 supported setups without developer intervention before widening reach.
-2. **Publish a useful README/release page.** Place demo, one-sentence benefit, exact requirements, Download, three setup steps, limitations, privacy and support in that order. Explain “Apps run on your connected Android device” near the download. A short “DroidBridge and scrcpy” comparison should credit upstream and show the Mac workflow benefit.
+2. **Publish a useful README/release page.** Place demo, one-sentence benefit, exact requirements, Download, three setup steps, limitations, privacy and support in that order. Explain “Apps run on your connected Android device” near the download. A short “DroidAlly and scrcpy” comparison should credit upstream and show the Mac workflow benefit.
 3. **Share one evidence-backed launch post per relevant community.** Android-on-Mac, scrcpy and Mac utility communities are plausible audiences; check each community's current self-promotion rules first. Show HN is appropriate if the technical story and installation are ready. These are proposed outreach channels, not posts made by this review.
 4. **Measure usefulness, then widen.** Ask whether testers return and use at least two work sessions the following week. Record voluntary feedback in one issue tracker, keep a small tested-app/device compatibility table, and answer common failures in one troubleshooting page. Download counts are acquisition signals, not active-user or retention counts. No account or background product telemetry is necessary for this first cohort.
 

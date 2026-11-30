@@ -4,7 +4,7 @@
 
 At the owner's explicit request, the verified release companion was installed in
 the active personal profile (user 0) on the USB-authorized Pixel 10 Pro, API 37.
-Package `dev.droidbridge.companion` version 0.2.0/code 12 launched successfully;
+Package `com.sloopworks.droidally` version 0.2.0/code 12 launched successfully;
 the installed APK was pulled back and its SHA-256 exactly matched the verified
 `b6277fb903e99bb46e9bb93553de12cda6094f8d00b1abf4b700794a11254abd`
 artifact. No companion was previously installed in that personal profile. No
@@ -13,7 +13,7 @@ was performed. See [installation evidence](verification/companion-improvements/p
 
 The phone subsequently disconnected from USB before a focused physical UI smoke
 or pairing could be completed. Those checks remain unverified and require the
-owner to reconnect the phone and leave DroidBridge open. This checkpoint is
+owner to reconnect the phone and leave DroidAlly open. This checkpoint is
 installation/startup evidence, not acceptance of all hardware cases below.
 The original emulator-only automation boundary remains in effect for regression
 suites; the physical install was a specific user-authorized exception.
@@ -26,13 +26,13 @@ from automated evidence. Use disposable content and two apps such as Settings
 and a browser; secure/incognito/DRM pages can intentionally be blank.
 
 1. **Install/update Mac.** Verify the installer checksum/signing status, copy
-   DroidBridge to Applications and follow normal macOS Open/Privacy & Security
+   DroidAlly to Applications and follow normal macOS Open/Privacy & Security
    approval if needed. Current candidates are ad-hoc signed and not notarized.
    Quit old main apps, wrappers and audio hosts first. Open the new main app once
    and finish managed-wrapper maintenance; update manual wrappers explicitly.
 2. **Authorize USB.** On Pixel Settings → About phone tap Build number seven
    times; enable System → Developer options → USB debugging. Use a data cable,
-   unlock and approve this Mac's RSA prompt. Root is unnecessary. In DroidBridge
+   unlock and approve this Mac's RSA prompt. Root is unnecessary. In DroidAlly
    select the Pixel; unauthorized/booting/offline must not permit app launches.
 3. **Two real app windows, both backends.** Select Native AppKit and launch two
    different apps. Move/minimize/restore/focus/resize each; click, drag, scroll,
@@ -100,7 +100,7 @@ and a browser; secure/incognito/DRM pages can intentionally be blank.
 For failures export Companion → Diagnostics → **Export Report…** and/or phone
 Settings → **Export redacted diagnostics…**. Include Mac/Android release/build,
 connection type, package/backend, time, actual/expected behavior and minimal steps.
-Video logs are under `~/Library/Logs/DroidBridge`; review logs/screenshots before
+Video logs are under `~/Library/Logs/DroidAlly`; review logs/screenshots before
 sharing. Exclude device serials, QR/full links, credentials, private clipboard,
 notification bodies and personal files. An initialized audio label is not proof
 of listening; emulator evidence is not USB/Wi-Fi/thermal/hardware acceptance.

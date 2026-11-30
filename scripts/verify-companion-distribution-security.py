@@ -13,7 +13,7 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 STAGE = ROOT / 'scripts/stage-adb-runtime.py'
 RUNTIME = ROOT / '.build/adb-runtime'
-APP = ROOT / 'dist/DroidBridge.app'
+APP = ROOT / 'dist/DroidAlly.app'
 PACKAGER = ROOT / 'scripts/package-corresponding-source.py'
 GUARDED = ('stage-adb-runtime.py', 'package-corresponding-source.py',
            'create-release-manifest.py', 'collect-companion-notices.py',
@@ -29,11 +29,11 @@ class DistributionSecurityTests(unittest.TestCase):
     def test_source_commit_claim_must_match_requested_archive(self):
         with tempfile.TemporaryDirectory(prefix='distribution-commit-security-') as directory:
             target = Path(directory)
-            app = target / 'DroidBridge.app'
+            app = target / 'DroidAlly.app'
             shutil.copytree(APP, app, symlinks=True)
             plist = app / 'Contents/Info.plist'
             info = plistlib.loads(plist.read_bytes())
-            info['DroidBridgeSourceCommit'] = '0' * 40
+            info['DroidAllySourceCommit'] = '0' * 40
             plist.write_bytes(plistlib.dumps(info))
             subprocess.run(['/usr/bin/codesign', '--force', '--sign', '-', str(app)],
                            check=True, capture_output=True)
@@ -93,14 +93,14 @@ class DistributionSecurityTests(unittest.TestCase):
     def test_signed_replacement_adb_cannot_be_bound_by_old_manifest(self):
         with tempfile.TemporaryDirectory(prefix='distribution-app-security-') as directory:
             target = Path(directory)
-            app = target / 'DroidBridge.app'
+            app = target / 'DroidAlly.app'
             shutil.copytree(APP, app, symlinks=True)
             adb = app / 'Contents/Resources/Runtime/bin/adb'
             # A new valid ad-hoc signature changes the file identity without
             # changing adb-runtime.json. Deep app signature validation must pass;
             # exact inventory validation must still refuse this different cohort.
             subprocess.run(['/usr/bin/codesign', '--force', '--sign', '-', '--identifier',
-                            'dev.droidbridge.security.changed-adb', str(adb)], check=True, capture_output=True)
+                            'com.sloopworks.droidally.security.changed-adb', str(adb)], check=True, capture_output=True)
             subprocess.run(['/usr/bin/codesign', '--force', '--sign', '-', str(app)], check=True, capture_output=True)
             subprocess.run(['/usr/bin/codesign', '--verify', '--deep', '--strict', str(app)], check=True, capture_output=True)
             output = target / 'source.tar.gz'

@@ -6,13 +6,13 @@ import UniformTypeIdentifiers
 
 @main struct ProbeCompanionSpotlight {
     static func main() async throws {
-        guard CommandLine.arguments.count == 2, Bundle.main.bundleIdentifier?.hasPrefix("dev.droidbridge.qa.spotlight.") == true else { throw NSError(domain: "Distinct QA application bundle required", code: 1) }
+        guard CommandLine.arguments.count == 2, Bundle.main.bundleIdentifier?.hasPrefix("com.sloopworks.droidally.qa.spotlight.") == true else { throw NSError(domain: "Distinct QA application bundle required", code: 1) }
         let output = URL(fileURLWithPath: CommandLine.arguments[1])
         guard !FileManager.default.fileExists(atPath: output.path) else { throw NSError(domain: "Fresh evidence required", code: 2) }
-        let identity = UUID().uuidString.lowercased(), name = "DroidBridgeQA-" + identity
+        let identity = UUID().uuidString.lowercased(), name = "DroidAllyQA-" + identity
         let index = CSSearchableIndex(name: name)
         let attributes = CSSearchableItemAttributeSet(contentType: .text)
-        attributes.title = "DroidBridge synthetic Spotlight probe " + identity
+        attributes.title = "DroidAlly synthetic Spotlight probe " + identity
         attributes.contentDescription = "Disposable test item; no received or personal content."
         let item = CSSearchableItem(uniqueIdentifier: identity, domainIdentifier: name, attributeSet: attributes)
         item.expirationDate = Date().addingTimeInterval(120)

@@ -20,11 +20,11 @@ def main():
     parser.add_argument("--manifest", type=Path, required=True)
     args = parser.parse_args()
     repo = Path(__file__).resolve().parents[1]
-    files = sorted((repo / "Sources/DroidBridgeCore").glob("*.swift")) + [repo / "Package.swift", repo / "scripts/verify-companion-client.swift", Path(__file__).resolve()]
+    files = sorted((repo / "Sources/DroidAllyCore").glob("*.swift")) + [repo / "Package.swift", repo / "scripts/verify-companion-client.swift", Path(__file__).resolve()]
     before = {str(p.relative_to(repo)): digest(p) for p in files}
-    subprocess.run(["swift", "build", "--target", "DroidBridgeCore"], cwd=repo, check=True)
+    subprocess.run(["swift", "build", "--target", "DroidAllyCore"], cwd=repo, check=True)
     binary_dir = Path(subprocess.check_output(["swift", "build", "--show-bin-path"], cwd=repo, text=True).strip())
-    objects = sorted((binary_dir / "DroidBridgeCore.build").glob("*.swift.o"))
+    objects = sorted((binary_dir / "DroidAllyCore.build").glob("*.swift.o"))
     assert objects and all(p.stat().st_size > 0 for p in objects)
     target = args.output.resolve()
     target.parent.mkdir(parents=True, exist_ok=True)
@@ -32,7 +32,7 @@ def main():
                     str(repo / "scripts/verify-companion-client.swift"), *map(str, objects), "-o", str(target)], cwd=repo, check=True)
     after = {str(p.relative_to(repo)): digest(p) for p in files}
     assert before == after, "Core source changed during probe build; discard candidate and rebuild"
-    manifest = {"scope": "Actual production DroidBridgeCore objects linked with stdin-only verification driver",
+    manifest = {"scope": "Actual production DroidAllyCore objects linked with stdin-only verification driver",
                 "source_sha256": after, "object_sha256": {p.name: digest(p) for p in objects},
                 "probe_path": str(target.relative_to(repo)), "probe_sha256": digest(target)}
     args.manifest.parent.mkdir(parents=True, exist_ok=True)

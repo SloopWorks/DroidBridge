@@ -58,7 +58,7 @@ static void finish(void){
 }
 __attribute__((constructor)) static void begin_observer(void){
  unsetenv("DYLD_INSERT_LIBRARIES");unsetenv("DYLD_LIBRARY_PATH");
- const char *path=getenv("DROIDBRIDGE_AUDIO_PROBE_OUTPUT");
+ const char *path=getenv("DROIDALLY_AUDIO_PROBE_OUTPUT");
  if(path){output_path=strdup(path);worker_started=pthread_create(&worker,NULL,consume,NULL)==0;atexit(finish);}
 }
 static bool observe_put(SDL_AudioStream *stream,const void *buffer,int length){

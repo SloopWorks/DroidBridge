@@ -1,7 +1,7 @@
 import Foundation
 import Security
 import LocalAuthentication
-import DroidBridgeCore
+import DroidAllyCore
 
 /// Isolated ad-hoc update experiment. Never admitted without a random QA scope.
 @main struct CompanionKeychainUpdateVerification {
@@ -25,7 +25,7 @@ import DroidBridgeCore
             _ = try CompanionCredentialStore.load(deviceID: UUID().uuidString)
             let context = LAContext(); context.interactionNotAllowed = true
             let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
-                kSecAttrService as String: "dev.sloopworks.DroidBridge.companion.v1" + scope.keychainServiceSuffix,
+                kSecAttrService as String: "com.sloopworks.droidally.companion.v1" + scope.keychainServiceSuffix,
                 kSecAttrAccount as String: value.record.deviceID.lowercased(), kSecReturnData as String: true,
                 kSecMatchLimit as String: kSecMatchLimitOne, kSecUseAuthenticationContext as String: context]
             var raw: CFTypeRef?

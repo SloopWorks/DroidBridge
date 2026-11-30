@@ -1,6 +1,6 @@
 import AppKit
-import DroidBridgeCore
-import DroidBridgeStreaming
+import DroidAllyCore
+import DroidAllyStreaming
 
 /// This executes shipping AppKit composition against an anonymous NSXPC peer.
 /// It deliberately makes no claim about physical input, live Android video,
@@ -44,7 +44,7 @@ private final class UnifiedFixtureBroker: NSObject, NSXPCListenerDelegate, Compa
             case "catalog":
                 let start = Int(payload["cursor"]?.string ?? "0") ?? 0, end = min(start + 64, 1000)
                 data = ["generation": .string("fixture-generation-\(index)"), "items": .array((start..<end).map { n in .object([
-                    "package_name": .string("dev.droidbridge.fixture.phone\(index).app\(n)"),
+                    "package_name": .string("com.sloopworks.droidally.fixture.phone\(index).app\(n)"),
                     "label": .string(n == 17 ? "Distinct Unified Search \(index)" : "Phone \(index) Android App \(n)"), "launchable": .bool(true), "export_to_mac": .bool(false)
                 ]) }), "next_cursor": end < 1000 ? .string(String(end)) : .null]
             case "export_selection_get": data = ["selection": .object([:])]
@@ -58,7 +58,7 @@ private final class UnifiedFixtureBroker: NSObject, NSXPCListenerDelegate, Compa
             case "command_status": data = ["status": .string("applied"), "result": .object(["phase": .string("fixture_effect")])]
             case "trust_list": data = ["items": .array([.object(["trust_id": .string(Self.trusts[index]), "mac_name": .string("Fixture Mac")])])]
             case "diagnostics": data = ["connected": .bool(true), "battery_percent": .number(75)]
-            case "delivery": data = ["version": .string("fixture"), "architecture": .string("arm64"), "minimum_macos": .string("14"), "size_bytes": .number(1024), "sha256": .string(String(repeating: "a", count: 64)), "download_url": .string("https://github.com/SloopWorks/DroidBridge/releases/download/fixture/DroidBridge.dmg"), "signing": .string("Fixture metadata; no signing claim")]
+            case "delivery": data = ["version": .string("fixture"), "architecture": .string("arm64"), "minimum_macos": .string("14"), "size_bytes": .number(1024), "sha256": .string(String(repeating: "a", count: 64)), "download_url": .string("https://github.com/SloopWorks/DroidBridge/releases/download/fixture/DroidAlly.dmg"), "signing": .string("Fixture metadata; no signing claim")]
             default: break
             }
             reply(try JSONEncoder().encode(CompanionBrokerReply(requestID: request.requestID, data: data)))
@@ -107,14 +107,14 @@ private final class UnifiedFixtureBroker: NSObject, NSXPCListenerDelegate, Compa
     }
     @MainActor static func run() async throws {
         let scope = try unwrap(CompanionQAScope.current, "Refusing fixture without explicit private CompanionQAScope")
-        try require(scope.serial == "emulator-5580" && DroidBridgePreferences.defaultURL == scope.preferencesURL, "Fixture storage not isolated")
-        let defaults = UserDefaults(suiteName: "dev.droidbridge.companion.qa.\(scope.serviceSuffix)")!
+        try require(scope.serial == "emulator-5580" && DroidAllyPreferences.defaultURL == scope.preferencesURL, "Fixture storage not isolated")
+        let defaults = UserDefaults(suiteName: "com.sloopworks.droidally.qa.\(scope.serviceSuffix)")!
         defer {
-            defaults.removePersistentDomain(forName: "dev.droidbridge.companion.qa.\(scope.serviceSuffix)")
-            UserDefaults(suiteName: "dev.droidbridge.desktop.qa.\(scope.serviceSuffix)")?.removePersistentDomain(forName: "dev.droidbridge.desktop.qa.\(scope.serviceSuffix)")
+            defaults.removePersistentDomain(forName: "com.sloopworks.droidally.qa.\(scope.serviceSuffix)")
+            UserDefaults(suiteName: "com.sloopworks.droidally.desktop.qa.\(scope.serviceSuffix)")?.removePersistentDomain(forName: "com.sloopworks.droidally.desktop.qa.\(scope.serviceSuffix)")
         }
-        try DroidBridgePreferences.update { $0.bulkWrapperOnboardingEnabled = false; $0.screenOffDeviceSerials = ["emulator-5582"]; $0.deviceAudioRoutes = ["emulator-5580": .phone, "emulator-5582": .macAndPhone] }
-        let output = URL(fileURLWithPath: ProcessInfo.processInfo.environment["DROIDBRIDGE_GUI_EVIDENCE"] ?? "verification/unified-desktop/fixture")
+        try DroidAllyPreferences.update { $0.bulkWrapperOnboardingEnabled = false; $0.screenOffDeviceSerials = ["emulator-5582"]; $0.deviceAudioRoutes = ["emulator-5580": .phone, "emulator-5582": .macAndPhone] }
+        let output = URL(fileURLWithPath: ProcessInfo.processInfo.environment["DROIDALLY_GUI_EVIDENCE"] ?? "verification/unified-desktop/fixture")
         try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
         let peer = UnifiedFixtureBroker(), listener = NSXPCListener.anonymous(); listener.delegate = peer; listener.resume(); defer { listener.invalidate() }
         let launcher = LauncherController(); launcher.onboardingPending = true; launcher.timer?.invalidate(); launcher.pending = []
@@ -127,8 +127,8 @@ private final class UnifiedFixtureBroker: NSObject, NSXPCListenerDelegate, Compa
         launcher.devicePicker.removeAllItems(); launcher.devicePicker.addItems(withTitles: [primary.model, other.model]); launcher.devicePicker.selectItem(at: 0)
         launcher.showWorkspace(.apps); window.orderFrontRegardless(); try await adapter.refreshStatus()
         try await wait("primary catalog") { launcher.applications.count == 1000 && launcher.appsDeviceSerial == primary.serial }
-        let primaryIntent = SessionDescriptor(device: primary, application: AndroidApplication(packageName: "dev.droidbridge.fixture.restore0", name: "Restore primary"), configuration: SessionConfiguration(backend: .native))
-        let otherIntent = SessionDescriptor(device: other, application: AndroidApplication(packageName: "dev.droidbridge.fixture.restore1", name: "Restore other"), configuration: SessionConfiguration(backend: .native))
+        let primaryIntent = SessionDescriptor(device: primary, application: AndroidApplication(packageName: "com.sloopworks.droidally.fixture.restore0", name: "Restore primary"), configuration: SessionConfiguration(backend: .native))
+        let otherIntent = SessionDescriptor(device: other, application: AndroidApplication(packageName: "com.sloopworks.droidally.fixture.restore1", name: "Restore other"), configuration: SessionConfiguration(backend: .native))
         launcher.pending = [primaryIntent, otherIntent]
         try require(launcher.restorableSessions.map(\.id) == [primaryIntent.id], "Restore includes another phone's saved intent")
         launcher.devicePicker.selectItem(at: -1)
@@ -136,9 +136,9 @@ private final class UnifiedFixtureBroker: NSObject, NSXPCListenerDelegate, Compa
         launcher.devicePicker.selectItem(at: 0)
         let search = launcher.search, table = launcher.table
         search.stringValue = "dIsTiNcT uNiFiEd"; launcher.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification, object: search))
-        try require(launcher.filtered.count == 1 && launcher.filtered[0].packageName == "dev.droidbridge.fixture.phone0.app17", "Unified label search failed")
-        search.stringValue = "dev.droidbridge.fixture.phone0.app42"; launcher.filterApps()
-        try require(!launcher.filtered.isEmpty && launcher.filtered.allSatisfy { $0.packageName.contains(search.stringValue) } && launcher.filtered.contains { $0.packageName == "dev.droidbridge.fixture.phone0.app42" }, "Unified package substring search failed")
+        try require(launcher.filtered.count == 1 && launcher.filtered[0].packageName == "com.sloopworks.droidally.fixture.phone0.app17", "Unified label search failed")
+        search.stringValue = "com.sloopworks.droidally.fixture.phone0.app42"; launcher.filterApps()
+        try require(!launcher.filtered.isEmpty && launcher.filtered.allSatisfy { $0.packageName.contains(search.stringValue) } && launcher.filtered.contains { $0.packageName == "com.sloopworks.droidally.fixture.phone0.app42" }, "Unified package substring search failed")
         search.stringValue = "Distinct Unified"; launcher.filterApps(); table.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false)
         let selection = launcher.selectedApp?.packageName
         let sections: [DesktopWorkspaceSection] = [.apps, .sessions, .handoff, .notifications, .devices, .deviceSettings, .diagnostics, .delivery]
@@ -153,7 +153,7 @@ private final class UnifiedFixtureBroker: NSObject, NSXPCListenerDelegate, Compa
                 for (index, section) in sections.enumerated() {
                     launcher.showWorkspace(section); content.layoutSubtreeIfNeeded(); try await Task.sleep(for: .milliseconds(60))
                     try require(launcher.window === window && launcher.launcherUI?.currentSection == section, "Route changed host or destination: \(sectionNames[index])")
-                    try require(!NSApp.windows.contains { $0.title == "DroidBridge Companion" }, "Production route allocated standalone Companion window")
+                    try require(!NSApp.windows.contains { $0.title == "DroidAlly Companion" }, "Production route allocated standalone Companion window")
                     try require(launcher.search === search && launcher.table === table && search.stringValue == "Distinct Unified" && launcher.selectedApp?.packageName == selection, "Route lost unified catalog/search/selection")
                     for title in expectedActions[index] {
                         let action = try button(title, in: content)
@@ -230,7 +230,7 @@ private final class UnifiedFixtureBroker: NSObject, NSXPCListenerDelegate, Compa
         try require(peer.last("profile_set")?.payload["device_id"]?.string == UnifiedFixtureBroker.phones[0], "Profile targeted wrong phone")
         launcher.showWorkspace(.notifications)
         let filters = try unwrap(visible(content).compactMap { $0 as? NSTextField }.first { $0.accessibilityLabel() == "Advanced notification package allowlist" }, "Notification filters missing")
-        filters.stringValue = "dev.droidbridge.fixture.phone0.app17"
+        filters.stringValue = "com.sloopworks.droidally.fixture.phone0.app17"
         // Mirroring stays off: no system authorization prompt or OS notification is allowed.
         let mirror = try button("Mirror permitted phone notifications", in: content); mirror.state = .off
         try button("Apply Notification Filters", in: content).performClick(nil)
@@ -239,7 +239,7 @@ private final class UnifiedFixtureBroker: NSObject, NSXPCListenerDelegate, Compa
         let responder = window.firstResponder
         let catalogReads = peer.count("catalog")
         for _ in 0..<3 { try await adapter.refreshStatus(); launcher.updateLauncherPresentation() }
-        try require(filters.stringValue == "dev.droidbridge.fixture.phone0.app17" && window.firstResponder === responder, "Unchanged polling replaced notification filter/focus")
+        try require(filters.stringValue == "com.sloopworks.droidally.fixture.phone0.app17" && window.firstResponder === responder, "Unchanged polling replaced notification filter/focus")
         launcher.showWorkspace(.handoff)
         try require(outgoing.string == "Isolated unified desktop fixture text", "Hidden handoff page lost draft")
         window.makeFirstResponder(outgoing)
@@ -258,7 +258,7 @@ private final class UnifiedFixtureBroker: NSObject, NSXPCListenerDelegate, Compa
         profile.selectItem(at: 0); try button("Apply to New App Windows", in: content).performClick(nil)
         try await wait("other profile receipt") { peer.count("profile_set") == 2 && actionResult(in: content).contains("New app windows only") }
         try require(peer.last("profile_set")?.payload["device_id"]?.string == UnifiedFixtureBroker.phones[1], "Changed selected device did not scope profile action")
-        launcher.showWorkspace(.notifications); filters.stringValue = "dev.droidbridge.fixture.phone1.app17"; mirror.state = .off
+        launcher.showWorkspace(.notifications); filters.stringValue = "com.sloopworks.droidally.fixture.phone1.app17"; mirror.state = .off
         try button("Apply Notification Filters", in: content).performClick(nil)
         try await wait("other notification receipt") { peer.count("notification_preferences") == 2 && actionResult(in: content).contains("Notification preference receipt:") }
         try require(peer.last("notification_preferences")?.payload["device_id"]?.string == UnifiedFixtureBroker.phones[1] && peer.last("notification_preferences")?.payload["expected_trust_id"]?.string == UnifiedFixtureBroker.trusts[1], "Changed selected device did not scope notifications")
@@ -285,10 +285,10 @@ private final class UnifiedFixtureBroker: NSObject, NSXPCListenerDelegate, Compa
         try require(launcher.bulkPreference.window === settings, "Spotlight default does not live in Integration Settings")
         settingsTabs.selectedTabViewItemIndex = 0; settingsContent.layoutSubtreeIfNeeded()
         try require(launcher.phoneScreenPreference.window === window && launcher.audioRoutePicker.window === window, "Per-device policies moved into global Settings")
-        let previous = try DroidBridgePreferences.load()
+        let previous = try DroidAllyPreferences.load()
         launcher.decorationsPreference.performClick(nil)
-        try await wait("private preference write") { (try? DroidBridgePreferences.load().showAndroidSystemDecorations) != previous.showAndroidSystemDecorations }
-        let persisted = try DroidBridgePreferences.load()
+        try await wait("private preference write") { (try? DroidAllyPreferences.load().showAndroidSystemDecorations) != previous.showAndroidSystemDecorations }
+        let persisted = try DroidAllyPreferences.load()
         try require(persisted.screenOffDeviceSerials == previous.screenOffDeviceSerials && persisted.deviceAudioRoutes == previous.deviceAudioRoutes, "Global preference action overwrote per-device policy")
         for appearance in [NSAppearance.Name.aqua, .darkAqua] {
             settings.appearance = NSAppearance(named: appearance)

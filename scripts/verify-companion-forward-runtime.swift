@@ -1,5 +1,5 @@
 import Foundation
-import DroidBridgeCore
+import DroidAllyCore
 import Darwin
 
 /// Actual ADB allocation/teardown probe; only an explicitly owned QA emulator.

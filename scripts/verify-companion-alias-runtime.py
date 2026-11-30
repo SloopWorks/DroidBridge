@@ -13,7 +13,7 @@ A=[shutil.which('adb'),'-s','emulator-5580']
 def adb(*p,binary=False):
  r=subprocess.run(A+list(p),capture_output=True,check=True,timeout=25);return r.stdout if binary else r.stdout.decode()
 def nodes():
- adb('shell','uiautomator','dump','/sdcard/droidbridge-systems-flow.xml');return list(E.fromstring(adb('shell','cat','/sdcard/droidbridge-systems-flow.xml')).iter('node'))
+ adb('shell','uiautomator','dump','/sdcard/droidally-systems-flow.xml');return list(E.fromstring(adb('shell','cat','/sdcard/droidally-systems-flow.xml')).iter('node'))
 def click(text):
  for _ in range(8):
   for n in nodes():
@@ -23,16 +23,16 @@ def click(text):
  raise RuntimeError('Missing actual phone control '+text)
 def display_ids():return sorted(set(re.findall(r'mDisplayId=(\d+)',adb('shell','dumpsys','display'))))
 for marker in ['engine-pending.json','crash-ready','private-link']:(root/marker).unlink(missing_ok=True)
-before=display_ids();log=(root/'runtime.log').open('wb');env=os.environ.copy();env['DROIDBRIDGE_ADB']=str(pathlib.Path.home()/'.local/bin/adb');env['DROIDBRIDGE_SUPERVISOR']=str(pathlib.Path('.build/debug/DroidBridgeSupervisor').resolve())
+before=display_ids();log=(root/'runtime.log').open('wb');env=os.environ.copy();env['DROIDALLY_ADB']=str(pathlib.Path.home()/'.local/bin/adb');env['DROIDALLY_SUPERVISOR']=str(pathlib.Path('.build/debug/DroidAllySupervisor').resolve())
 p=subprocess.Popen([str(root/'runtime'),'--companion-qa-root',str(root),'--serial','emulator-5580'],env=env,stdout=log,stderr=subprocess.STDOUT)
 (root/'runtime.pid').write_text(str(p.pid));reader=root/'read-private-qr.swift';qr=root/'private-qr.png';link=root/'private-link'
 try:
- adb('shell','am','start','-W','-n','dev.droidbridge.companion/.MainActivity');click('Pair a new Mac');time.sleep(.4)
+ adb('shell','am','start','-W','-n','com.sloopworks.droidally/.MainActivity');click('Pair a new Mac');time.sleep(.4)
  reader.write_text('''import Foundation
 import Vision
 let r=VNDetectBarcodesRequest();r.symbologies=[.qr]
 try VNImageRequestHandler(url:URL(fileURLWithPath:CommandLine.arguments[1])).perform([r])
-guard let link=r.results?.compactMap({$0.payloadStringValue}).first(where:{$0.hasPrefix("droidbridge://pair?")}) else {exit(2)}
+guard let link=r.results?.compactMap({$0.payloadStringValue}).first(where:{$0.hasPrefix("droidally://pair?")}) else {exit(2)}
 try Data(link.utf8).write(to:URL(fileURLWithPath:CommandLine.arguments[2]),options:.atomic)
 ''');os.chmod(reader,0o600)
  for _ in range(5):

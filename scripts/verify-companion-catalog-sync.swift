@@ -1,12 +1,12 @@
 import Foundation
-import DroidBridgeCore
+import DroidAllyCore
 
 /// Shipping catalog engine with deterministic bounded peer responses. No AppKit
 /// window, ADB, user state, credential, notification permission or network use.
 @MainActor private final class CatalogPeer {
     let id = UUID().uuidString.lowercased()
     var trust = UUID().uuidString.lowercased(), token = UUID().uuidString.lowercased(), generation = "g1"
-    var apps: [[String: CompanionJSON]] = (0..<1000).map { ["package_name": .string("dev.droidbridge.fixture.app\($0)"), "label": .string("App \($0)"), "icon_sha256": .string(String(repeating: "a", count: 64))] }
+    var apps: [[String: CompanionJSON]] = (0..<1000).map { ["package_name": .string("com.sloopworks.droidally.fixture.app\($0)"), "label": .string("App \($0)"), "icon_sha256": .string(String(repeating: "a", count: 64))] }
     var operations: [String] = [], deltaItems: [[String: CompanionJSON]] = [], deleted: [String] = []
     var stale = false, duplicate = false, pause = false
     var gate: CheckedContinuation<Void, Never>?
@@ -17,7 +17,7 @@ import DroidBridgeCore
     func request(_ op: String, _ payload: [String: CompanionJSON]) async throws -> [String: CompanionJSON] {
         operations.append(op)
         guard payload["device_id"]?.string == id, payload["expected_trust_id"]?.string == trust else { throw CompanionBoundaryError("wrong_trust", "Every catalog read must pin its exact original trust") }
-        if op == "export_selection_get" { return ["selection": .object(["dev.droidbridge.fixture.app0": .bool(false)])] }
+        if op == "export_selection_get" { return ["selection": .object(["com.sloopworks.droidally.fixture.app0": .bool(false)])] }
         let response: [String: CompanionJSON]
         if op == "catalog_changes" {
             if stale { throw CompanionBoundaryError("stale_cursor", "Generation no longer retained") }
@@ -43,15 +43,15 @@ import DroidBridgeCore
         let sync = CompanionCatalogSync(request: peer.request, deliver: { demand, snapshot in delivered.append((demand.phone.trustID!, snapshot)) }, report: { _, text in errors.append(text) }, progress: { _, snapshot in progress.append(snapshot.apps.count) }, now: { tick })
         sync.reconcile([peer.demand(), peer.demand("launcher")]); try await wait { delivered.count == 2 }
         try require(peer.count("catalog") == 16 && progress.first == 64 && progress.last == 960 && delivered.last?.1.apps.count == 1000, "First-page progress or shared bounded full load failed")
-        try require(delivered.last?.1.apps.first(where: { $0.packageName == "dev.droidbridge.fixture.app0" })?.label == cjkLabel && delivered.last?.1.apps.first(where: { $0.packageName == "dev.droidbridge.fixture.app1" })?.label == emojiLabel, "A valid non-ASCII label rejected or changed the shared full catalog")
+        try require(delivered.last?.1.apps.first(where: { $0.packageName == "com.sloopworks.droidally.fixture.app0" })?.label == cjkLabel && delivered.last?.1.apps.first(where: { $0.packageName == "com.sloopworks.droidally.fixture.app1" })?.label == emojiLabel, "A valid non-ASCII label rejected or changed the shared full catalog")
         let idle = peer.operations.count; for _ in 0..<100 { sync.reconcile([peer.demand(), peer.demand("launcher")]) }
         try require(peer.operations.count == idle && delivered.count == 2, "Unchanged local token caused catalog traffic or UI churn")
-        peer.generation = "g2"; peer.token = UUID().uuidString.lowercased(); peer.deltaItems = [["package_name": .string("dev.droidbridge.fixture.app0"), "label": .string("Renamed App"), "icon_sha256": .string(String(repeating: "b", count: 64))], ["package_name": .string("dev.droidbridge.fixture.newapp"), "label": .string(emojiLabel)]]; peer.deleted = ["dev.droidbridge.fixture.app1"]
+        peer.generation = "g2"; peer.token = UUID().uuidString.lowercased(); peer.deltaItems = [["package_name": .string("com.sloopworks.droidally.fixture.app0"), "label": .string("Renamed App"), "icon_sha256": .string(String(repeating: "b", count: 64))], ["package_name": .string("com.sloopworks.droidally.fixture.newapp"), "label": .string(emojiLabel)]]; peer.deleted = ["com.sloopworks.droidally.fixture.app1"]
         sync.reconcile([peer.demand(), peer.demand("launcher")]); try await wait { delivered.count == 4 }
         let changed = delivered.last!.1
-        try require(peer.count("catalog_changes") == 1 && peer.count("catalog") == 16 && changed.apps.count == 1000 && changed.apps.contains { $0.label == "Renamed App" } && !changed.apps.contains { $0.packageName == "dev.droidbridge.fixture.app1" }, "Atomic rename/add/delete delta failed")
-        try require(changed.apps.first(where: { $0.packageName == "dev.droidbridge.fixture.newapp" })?.label == emojiLabel, "A valid supplementary label rejected or changed the shared catalog delta")
-        try require(changed.apps.first(where: { $0.packageName == "dev.droidbridge.fixture.app2" })?.iconSha256 == String(repeating: "a", count: 64), "Unchanged icon identity was discarded")
+        try require(peer.count("catalog_changes") == 1 && peer.count("catalog") == 16 && changed.apps.count == 1000 && changed.apps.contains { $0.label == "Renamed App" } && !changed.apps.contains { $0.packageName == "com.sloopworks.droidally.fixture.app1" }, "Atomic rename/add/delete delta failed")
+        try require(changed.apps.first(where: { $0.packageName == "com.sloopworks.droidally.fixture.newapp" })?.label == emojiLabel, "A valid supplementary label rejected or changed the shared catalog delta")
+        try require(changed.apps.first(where: { $0.packageName == "com.sloopworks.droidally.fixture.app2" })?.iconSha256 == String(repeating: "a", count: 64), "Unchanged icon identity was discarded")
         peer.stale = true; peer.generation = "g3"; peer.token = UUID().uuidString.lowercased()
         sync.reconcile([peer.demand()]); try await wait { delivered.last?.1.generation == "g3" }
         try require(peer.count("catalog") == 32 && peer.count("catalog_changes") == 2, "Stale delta did not use exactly one bounded full fallback")
@@ -80,7 +80,7 @@ import DroidBridgeCore
         for _ in 0..<100 { stormPeer.token = UUID().uuidString.lowercased(); storm.reconcile([stormPeer.demand()]) }
         try await Task.sleep(nanoseconds: 30_000_000)
         try require(stormPeer.count("catalog") == 1 && stormPeer.count("export_selection_get") == 1, "Catalog hints restarted or overlapped the blocked pass")
-        stormPeer.generation = "storm-successor"; stormPeer.deltaItems = [["package_name": .string("dev.droidbridge.fixture.app0"), "label": .string("Newest storm app")]]
+        stormPeer.generation = "storm-successor"; stormPeer.deltaItems = [["package_name": .string("com.sloopworks.droidally.fixture.app0"), "label": .string("Newest storm app")]]
         stormPeer.gate?.resume(); stormPeer.gate = nil
         try await wait { stormDeliveries.last == "storm-successor" }
         try require(stormDeliveries == ["g1", "storm-successor"] && stormPeer.count("catalog") == 1 && stormPeer.count("catalog_changes") == 1, "Token storm did not finish exactly one newest successor")

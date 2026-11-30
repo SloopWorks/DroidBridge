@@ -77,11 +77,11 @@ def main():
             observation = root/'preview-observation.json'
             observation.unlink(missing_ok=True)
             environment = os.environ.copy()
-            environment.update(DYLD_INSERT_LIBRARIES=str(observer), DROIDBRIDGE_PREVIEW_OBSERVATIONS=str(observation), DROIDBRIDGE_PREVIEW_TITLE=name)
+            environment.update(DYLD_INSERT_LIBRARIES=str(observer), DROIDALLY_PREVIEW_OBSERVATIONS=str(observation), DROIDALLY_PREVIEW_TITLE=name)
             log = (root/'preview-child.log').open('wb')
             prior_logs = set((root/'Logs').glob('session-*.log'))
             began = time.monotonic()
-            child = subprocess.Popen([str(args.app/'Contents/MacOS/DroidBridge'), '--wrapper', '--launch', 'com.android.settings', '--name', name, '--backend', 'native', '--serial', args.serial, '--companion-qa-root', str(root)] + (['--companion-launch-trace'] if args.trace else []), env=environment, stdout=log, stderr=subprocess.STDOUT)
+            child = subprocess.Popen([str(args.app/'Contents/MacOS/DroidAlly'), '--wrapper', '--launch', 'com.android.settings', '--name', name, '--backend', 'native', '--serial', args.serial, '--companion-qa-root', str(root)] + (['--companion-launch-trace'] if args.trace else []), env=environment, stdout=log, stderr=subprocess.STDOUT)
             try:
                 deadline = time.monotonic() + 25
                 while time.monotonic() < deadline:

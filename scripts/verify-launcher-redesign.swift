@@ -1,7 +1,7 @@
 import AppKit
 import Foundation
-import DroidBridgeCore
-import DroidBridgeStreaming
+import DroidAllyCore
+import DroidAllyStreaming
 
 /// Shipping AppKit composition, deterministic catalogs and inert session objects.
 /// Explicit false tools prohibit Android access. This is not physical focus proof.
@@ -42,12 +42,12 @@ import DroidBridgeStreaming
         launcher.devices=[d,AndroidDevice(serial:"qa-unauthorized",model:"Unauthorized fixture",state:"unauthorized")]
         launcher.devicePicker.removeAllItems();launcher.devicePicker.addItems(withTitles:[d.model,"Unauthorized fixture"]);launcher.devicePicker.selectItem(at:0)
         launcher.readySerials=[d.serial];launcher.appsDeviceSerial=d.serial
-        launcher.applications=(0..<1000).map {AndroidApplication(packageName:"dev.droidbridge.fixture.app\($0)",name:$0 == 17 ? "Distinct Search Label" : "Android Application \($0)")}
+        launcher.applications=(0..<1000).map {AndroidApplication(packageName:"com.sloopworks.droidally.fixture.app\($0)",name:$0 == 17 ? "Distinct Search Label" : "Android Application \($0)")}
         launcher.filterApps()
         try require(launcher.filtered.count==1000 && launcher.table.numberOfRows==1000,"1000-app catalog not represented")
         launcher.search.stringValue="dIsTiNcT sEaRcH";launcher.controlTextDidChange(Notification(name:NSControl.textDidChangeNotification,object:launcher.search))
-        try require(launcher.filtered.count==1 && launcher.filtered.first?.packageName=="dev.droidbridge.fixture.app17","Case-insensitive label search regressed")
-        launcher.search.stringValue="dev.droidbridge.fixture.app42";launcher.filterApps()
+        try require(launcher.filtered.count==1 && launcher.filtered.first?.packageName=="com.sloopworks.droidally.fixture.app17","Case-insensitive label search regressed")
+        launcher.search.stringValue="com.sloopworks.droidally.fixture.app42";launcher.filterApps()
         try require(!launcher.filtered.isEmpty && launcher.filtered.allSatisfy {$0.packageName.contains("app42")},"Package-name search regressed")
         launcher.search.stringValue="no-match-qa";launcher.filterApps()
         try require(launcher.filtered.isEmpty && launcher.selectedApp == nil,"No-match query retained a launch selection")
@@ -57,7 +57,7 @@ import DroidBridgeStreaming
         var ownedLogs:[URL]=[]
         defer {for url in ownedLogs {try? FileManager.default.removeItem(at:url)};window.orderOut(nil)}
         for i in 0..<40 {
-            let descriptor=SessionDescriptor(device:d,application:AndroidApplication(packageName:"dev.droidbridge.session.app\(i)",name:i == 0 ? String(repeating:"Long Android App Name ",count:12) : "Session \(i)"),configuration:SessionConfiguration(backend:i%2 == 0 ? .native : .scrcpy))
+            let descriptor=SessionDescriptor(device:d,application:AndroidApplication(packageName:"com.sloopworks.droidally.session.app\(i)",name:i == 0 ? String(repeating:"Long Android App Name ",count:12) : "Session \(i)"),configuration:SessionConfiguration(backend:i%2 == 0 ? .native : .scrcpy))
             let session=BridgeSession(descriptor:descriptor,toolchain:launcher.toolchain)
             launcher.sessions[descriptor.id]=session;launcher.sessionStates[descriptor.id]=i%3 == 0 ? "disconnected" : "starting"
             ownedLogs += [session.logURL,URL(fileURLWithPath:session.logURL.path+".jsonl")]
@@ -183,7 +183,7 @@ import DroidBridgeStreaming
         try require(abs(sessionScroll.contentView.bounds.origin.y-sessionOffset.y)<1,"Session refresh resets recovery scroll position")
         try require(abs(launcher.table.enclosingScrollView!.contentView.bounds.origin.y-appOffset.y)<1,"Presentation refresh resets application scroll position")
         try require(launcher.selectedApp?.packageName==selection,"Session refresh resets selected app")
-        let restored=SessionDescriptor(device:d,application:AndroidApplication(packageName:"dev.droidbridge.restoreqa",name:"Restore QA"),configuration:SessionConfiguration(backend:.native,showSystemDecorations:false))
+        let restored=SessionDescriptor(device:d,application:AndroidApplication(packageName:"com.sloopworks.droidally.restoreqa",name:"Restore QA"),configuration:SessionConfiguration(backend:.native,showSystemDecorations:false))
         launcher.pending=[restored];launcher.updateLauncherPresentation()
         try require(ui.restore.isEnabled,"Saved-session restore action not enabled")
         ui.restore.performClick(nil)

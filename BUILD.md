@@ -12,19 +12,19 @@ scripts/build-adb-runtime.sh
 scripts/build-audio-client.sh
 scripts/build-icon-helper.sh
 swift test
-DROIDBRIDGE_VERSION=0.2.0 DROIDBRIDGE_BUILD_NUMBER=10 scripts/package.sh
+DROIDALLY_VERSION=0.2.0 DROIDALLY_BUILD_NUMBER=10 scripts/package.sh
 ```
 
 Build numbers identify a cohort; increment the example for a new release candidate.
-The packaging script builds/signs the Android release with the persistent local signing identity (or verifies an explicit DROIDBRIDGE_COMPANION_APK), builds release Swift sources and the original DEX icon helper, assembles an app bundle, builds the pinned source ADB runtime and copies it with scrcpy, the exact server JAR, the dedicated audio client and their dynamic library dependencies, rewrites library paths in private build staging before app assembly, ad-hoc signs, and creates a DMG and checksums. Android SDK platform 35/build-tools 35.0.0 and JDK 17 must be present during packaging; AndroidCompanion/build.sh uses the checked-in Gradle wrapper. The icon helper uses the same pinned Android build tools as the integration fixture. No Homebrew or SDK dependency should be required by an installed bundle.
+The packaging script builds/signs the Android release with the persistent local signing identity (or verifies an explicit DROIDALLY_COMPANION_APK), builds release Swift sources and the original DEX icon helper, assembles an app bundle, builds the pinned source ADB runtime and copies it with scrcpy, the exact server JAR, the dedicated audio client and their dynamic library dependencies, rewrites library paths in private build staging before app assembly, ad-hoc signs, and creates a DMG and checksums. Android SDK platform 35/build-tools 35.0.0 and JDK 17 must be present during packaging; AndroidCompanion/build.sh uses the checked-in Gradle wrapper. The icon helper uses the same pinned Android build tools as the integration fixture. No Homebrew or SDK dependency should be required by an installed bundle.
 
 The nested fallback Player owns a bounded, hash-inventoried copy of its transitive libraries in `Player.app/Contents/lib`. Packaging verifies the Player independently and every Mach-O signature before publishing the bundle; an outer `codesign --deep` result alone is insufficient. `scripts/verify-package.py <app> --signatures-only` repeats these checks without executing bundled code.
 
 Packaging preserves the caller's Python 3 interpreter ahead of Homebrew tools and checks its required standard-library imports before building. Use a working Python installation with `plistlib`/XML support; a broken Homebrew Python must not silently replace the caller's interpreter.
 
-For an update, quit the old DroidBridge main application before replacing it. Open the new main app once to repair existing managed app names automatically, even with the phone disconnected. Running wrappers wait until they quit; do not run old and new main app versions concurrently during migration. Progress and retry errors appear in the onboarding area and Onboarding Details.
+For an update, quit the old DroidAlly main application before replacing it. Open the new main app once to repair existing managed app names automatically, even with the phone disconnected. Running wrappers wait until they quit; do not run old and new main app versions concurrently during migration. Progress and retry errors appear in the onboarding area and Onboarding Details.
 
-Install by dragging `DroidBridge.app` from the DMG to `/Applications` or `~/Applications`. Launch it, refresh devices, select an authorized Android device or emulator, choose a backend, and launch an app. USB authorization is an Android security prompt and must be accepted on the device.
+Install by dragging `DroidAlly.app` from the DMG to `/Applications` or `~/Applications`. Launch it, refresh devices, select an authorized Android device or emulator, choose a backend, and launch an app. USB authorization is an Android security prompt and must be accepted on the device.
 
 ## Signing
 
@@ -38,12 +38,12 @@ a working notarization credential stored with `notarytool store-credentials` in
 the local Keychain. Keep credentials and private signing keys outside Git.
 
 ```sh
-export DROIDBRIDGE_SIGNING_MODE=developer-id
-export DROIDBRIDGE_SIGNING_IDENTITY='<40-character identity SHA-1 fingerprint>'
-export DROIDBRIDGE_DEVELOPMENT_TEAM=2XAXFD3872
-export DROIDBRIDGE_NOTARY_PROFILE='<local Keychain profile name>'
-export DROIDBRIDGE_VERSION=0.2.0
-export DROIDBRIDGE_BUILD_NUMBER='<positive build number>'
+export DROIDALLY_SIGNING_MODE=developer-id
+export DROIDALLY_SIGNING_IDENTITY='<40-character identity SHA-1 fingerprint>'
+export DROIDALLY_DEVELOPMENT_TEAM=2XAXFD3872
+export DROIDALLY_NOTARY_PROFILE='<local Keychain profile name>'
+export DROIDALLY_VERSION=0.2.0
+export DROIDALLY_BUILD_NUMBER='<positive build number>'
 scripts/package.sh
 ```
 
@@ -55,7 +55,7 @@ The app embeds the frozen source commit before signing. Packaging refuses a
 changed source tree or revision, and release metadata/source archives must match
 that signed identity.
 Successful local checks publish artifacts to `dist/`; they do not upload them.
-`DROIDBRIDGE_OUTPUT_DIR` can isolate a candidate in another local directory.
+`DROIDALLY_OUTPUT_DIR` can isolate a candidate in another local directory.
 
 The release lane clones the source-built ADB cohort before signing it and updates
 its hashes and provenance. Use the exact `adb` parent directory recorded in
@@ -69,19 +69,32 @@ the retained submission ID and Apple's status before submitting again. A positiv
 Developer ID run, installed runtime tests and source review are separate gates;
 an ad-hoc regression does not establish any of them.
 
+## Moving from DroidBridge development builds
+
+Stop the old companion service before starting DroidAlly's service. If you are
+retiring the old installation, use its Forget Pairing controls on both devices
+and quit its Mac app and wrappers. The old local services use
+`dev.droidbridge.companion.broker` and `app.droidbridge.availability`. Use the
+old build's uninstall instructions to unload its exact jobs and remove its files.
+
+Install DroidAlly on both devices and approve a new pairing. The Android package
+change creates a separate installation, and the Mac bundle change uses separate
+settings and permissions. Recreate saved app launchers in DroidAlly. Files you
+saved outside either app's private storage remain at their saved destinations.
+
 ## Uninstall
 
 First use **Devices → Forget Pairing on This Mac** in the main window for
 each saved phone, then remove this Mac from the phone's Trusted Macs. Stop the
-phone connection service. Quit DroidBridge, all wrappers and audio hosts. The
+phone connection service. Quit DroidAlly, all wrappers and audio hosts. The
 broker can outlive the GUI, so unload **both** owned per-user services before
 removing shared data:
 
 ```sh
-launchctl bootout "gui/$(id -u)/dev.droidbridge.companion.broker"
-launchctl bootout "gui/$(id -u)/app.droidbridge.availability"
-rm "$HOME/Library/LaunchAgents/dev.droidbridge.companion.broker.plist"
-rm "$HOME/Library/LaunchAgents/app.droidbridge.availability.plist"
+launchctl bootout "gui/$(id -u)/com.sloopworks.droidally.broker"
+launchctl bootout "gui/$(id -u)/com.sloopworks.droidally.availability"
+rm "$HOME/Library/LaunchAgents/com.sloopworks.droidally.broker.plist"
+rm "$HOME/Library/LaunchAgents/com.sloopworks.droidally.availability.plist"
 ```
 
 Ignore an absent job/plist; investigate any other failure before deleting its
@@ -89,10 +102,10 @@ runtime. These are production labels. QA scopes have distinct labels/storage and
 must remove only their own jobs. Do not stop a shared ADB server.
 
 Remove the host application and generated wrappers under
-`~/Applications/DroidBridge Apps`. Back up wrappers/settings you want to keep.
-Removing `~/Library/Application Support/DroidBridge` deletes inactive managed
+`~/Applications/DroidAlly Apps`. Back up wrappers/settings you want to keep.
+Removing `~/Library/Application Support/DroidAlly` deletes inactive managed
 apps, helper/broker runtime generations, shared settings, companion staging and
-saved intent/recovery data. Remove `~/Library/Logs/DroidBridge` for video logs.
+saved intent/recovery data. Remove `~/Library/Logs/DroidAlly` for video logs.
 User-saved files outside these locations remain. Pairing credentials should have
 been removed by Forget before deleting support data.
 
@@ -113,7 +126,7 @@ The audio client builds pinned scrcpy commit
 readiness and fenced supervised transport identity/cleanup; the video Player is
 unchanged. Build cache is `.build/audio-client`; package versions and bundled
 notices bind the source and patch. Developer overrides use
-`DROIDBRIDGE_AUDIO_CLIENT`. Installed applications use only bundled tools.
+`DROIDALLY_AUDIO_CLIENT`. Installed applications use only bundled tools.
 
 
 ## Companion service and release source
@@ -142,13 +155,13 @@ packaging script does not replace independent distribution review.
 
 ```sh
 AndroidCompanion/build.sh :app:testDebugUnitTest :app:assembleDebug
-DROIDBRIDGE_ANDROID_SIGNING="$(AndroidCompanion/prepare-local-signing.py)" \
+DROIDALLY_ANDROID_SIGNING="$(AndroidCompanion/prepare-local-signing.py)" \
   AndroidCompanion/build.sh :app:assembleRelease
 ```
 
 The installable release is
 `AndroidCompanion/app/build/outputs/apk/release/app-release.apk`. Packaging can
-instead accept an already verified signed APK via `DROIDBRIDGE_COMPANION_APK`;
+instead accept an already verified signed APK via `DROIDALLY_COMPANION_APK`;
 it checks that signature and records the exact bytes. The private local Android
 signing material lives outside Git under
 `~/Library/Application Support/DroidBridge/AndroidSigning`. Back it up securely:

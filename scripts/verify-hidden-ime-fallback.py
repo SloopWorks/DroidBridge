@@ -9,7 +9,7 @@ claim of mathematical continuous invisibility. No global Android settings change
 import argparse,fcntl,hashlib,importlib.util,json,os,pathlib,plistlib,re,shutil,subprocess,time,uuid
 repo=pathlib.Path(__file__).resolve().parents[1]
 p=argparse.ArgumentParser(description=__doc__)
-p.add_argument('--app',type=pathlib.Path,default=pathlib.Path.home()/'Applications/DroidBridge.app')
+p.add_argument('--app',type=pathlib.Path,default=pathlib.Path.home()/'Applications/DroidAlly.app')
 p.add_argument('--serial',choices=['emulator-5580','emulator-5582'],default='emulator-5580')
 p.add_argument('--output',type=pathlib.Path,required=True)
 p.add_argument('--version',default='0.1.7');p.add_argument('--build',default='12')
@@ -18,7 +18,7 @@ app=args.app.resolve();out=args.output.resolve()
 assert not out.exists() or not any(out.iterdir()),'Use a fresh evidence directory; prior commands/results must not be replayed or overwritten'
 out.mkdir(parents=True,exist_ok=True)
 info=plistlib.loads((app/'Contents/Info.plist').read_bytes());assert info['CFBundleShortVersionString']==args.version and info['CFBundleVersion']==args.build,info
-runtime=app/'Contents/Resources/Runtime';adb=runtime/'bin/adb';binary=app/'Contents/MacOS/DroidBridge';player=runtime/'Player.app/Contents/MacOS/scrcpy';package='dev.droidbridge.testapp';logs=pathlib.Path.home()/'Library/Logs/DroidBridge'
+runtime=app/'Contents/Resources/Runtime';adb=runtime/'bin/adb';binary=app/'Contents/MacOS/DroidAlly';player=runtime/'Player.app/Contents/MacOS/scrcpy';package='com.sloopworks.droidally.testapp';logs=pathlib.Path.home()/'Library/Logs/DroidAlly'
 def run(*cmd,timeout=20):return subprocess.check_output(list(map(str,cmd)),text=True,stderr=subprocess.STDOUT,timeout=timeout)
 def android(*cmd):return run(adb,'-s',args.serial,*cmd)
 def wait(label,predicate,seconds=30):
@@ -39,7 +39,7 @@ def restore_file(path,prior):
  if prior:
   temp=path.with_name(path.name+'.restore-'+uuid.uuid4().hex);temp.write_bytes(prior[0]);temp.chmod(prior[1]);temp.replace(path)
  else:path.unlink(missing_ok=True)
-support=pathlib.Path.home()/'Library/Application Support/DroidBridge';prefs=support/'preferences.json';state=support/('sessions-'+info['CFBundleIdentifier']+'.json');prior_prefs=snapshot_file(prefs);prior_state=snapshot_file(state)
+support=pathlib.Path.home()/'Library/Application Support/DroidAlly';prefs=support/'preferences.json';state=support/('sessions-'+info['CFBundleIdentifier']+'.json');prior_prefs=snapshot_file(prefs);prior_state=snapshot_file(state)
 geometry_key='NSWindow Frame AndroidApp.'+hashlib.sha256((args.serial+':'+package).encode()).hexdigest()
 try:prior_geometry=run('defaults','read',info['CFBundleIdentifier'],geometry_key).strip()
 except subprocess.CalledProcessError:prior_geometry=None
@@ -63,7 +63,7 @@ def events():
    except json.JSONDecodeError:continue
    if value.get('device')==args.serial and value.get('package')==package and value.get('backend')=='scrcpy':records.append(value)
  return records
-def input_log():return android('logcat','-d','-s','DroidBridgeProbe:I','*:S')
+def input_log():return android('logcat','-d','-s','DroidAllyProbe:I','*:S')
 def wait_text(display,word):
  def received():
   text=input_log()
@@ -103,7 +103,7 @@ try:
   case=out/('decorations-on' if decorations else 'decorations-off');case.mkdir(exist_ok=True);print('START decorations='+str(decorations)+' input='+args.input_method,flush=True)
   preference_change(decorations);android('shell','am','force-stop',package);android('logcat','-c')
   proxy=case/'record-player';proxy.write_text('#!/usr/bin/python3\nimport json,os,pathlib,sys\nreal='+repr(str(player))+'\nargs=sys.argv[1:]\nif any(arg.startswith("--start-app=") for arg in args):\n pathlib.Path('+repr(str(case/'production-argv.json'))+').write_text(json.dumps(args,indent=2))\n args.append('+repr('--record='+str(case/'player.mkv'))+')\n'+(' args.append("--no-mouse-hover")\n' if args.diagnostic_no_mouse_hover else '')+' pathlib.Path('+repr(str(case/'launched-argv.json'))+').write_text(json.dumps(args,indent=2))\nenv=os.environ.copy();env.pop("DYLD_INSERT_LIBRARIES",None)\nif any(arg.startswith("--start-app=") for arg in args):env["DYLD_INSERT_LIBRARIES"]='+repr(injected)+'\nos.execve(real,[real,*args],env)\n');proxy.chmod(0o755)
-  env=os.environ.copy();env.update(PATH='/usr/bin:/bin',DYLD_INSERT_LIBRARIES=str(shim),DROIDBRIDGE_HIDDEN_IME_QA=str(case),DROIDBRIDGE_HIDDEN_INPUT=args.input_method,DROIDBRIDGE_SCRCPY=str(proxy),DROIDBRIDGE_ADB=str(adb),DROIDBRIDGE_SERVER=str(runtime/'share/scrcpy/scrcpy-server'),DROIDBRIDGE_SUPERVISOR=str(runtime/'bin/DroidBridgeSupervisor'))
+  env=os.environ.copy();env.update(PATH='/usr/bin:/bin',DYLD_INSERT_LIBRARIES=str(shim),DROIDALLY_HIDDEN_IME_QA=str(case),DROIDALLY_HIDDEN_INPUT=args.input_method,DROIDALLY_SCRCPY=str(proxy),DROIDALLY_ADB=str(adb),DROIDALLY_SERVER=str(runtime/'share/scrcpy/scrcpy-server'),DROIDALLY_SUPERVISOR=str(runtime/'bin/DroidAllySupervisor'))
   initial_session_ids={event.get('session') for event in events()}
   with (case/'host.log').open('w') as output:
    child=subprocess.Popen([str(binary),'--wrapper','--launch',package,'--serial',args.serial,'--backend','scrcpy'],env=env,stdout=output,stderr=output)

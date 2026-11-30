@@ -2,21 +2,23 @@
 import PackageDescription
 
 let package = Package(
-    name: "DroidBridge",
+    name: "DroidAlly",
     platforms: [.macOS(.v13)],
     products: [
-        .executable(name: "DroidBridge", targets: ["DroidBridge"]),
-        .executable(name: "DroidBridgeSupervisor", targets: ["DroidBridgeSupervisor"]),
-        .executable(name: "DroidBridgeAvailability", targets: ["DroidBridgeAvailability"]),
-        .executable(name: "DroidBridgeCompanionBroker", targets: ["DroidBridgeCompanionBroker"]),
+        .executable(name: "DroidAlly", targets: ["DroidAlly"]),
+        .executable(name: "DroidAllySupervisor", targets: ["DroidAllySupervisor"]),
+        .executable(name: "DroidAllyAvailability", targets: ["DroidAllyAvailability"]),
+        .executable(name: "DroidAllyCompanionBroker", targets: ["DroidAllyCompanionBroker"]),
     ],
     targets: [
-        .executableTarget(name: "DroidBridgeSupervisor"),
-        .target(name: "DroidBridgeCore"),
-        .executableTarget(name: "DroidBridgeAvailability", dependencies: ["DroidBridgeCore"]),
-        .executableTarget(name: "DroidBridgeCompanionBroker", dependencies: ["DroidBridgeCore"]),
-        .target(name: "DroidBridgeStreaming", dependencies: ["DroidBridgeCore"]),
-        .executableTarget(name: "DroidBridge", dependencies: ["DroidBridgeCore", "DroidBridgeStreaming"]),
-        .testTarget(name: "DroidBridgeCoreTests", dependencies: ["DroidBridgeCore", "DroidBridgeStreaming"]),
+        .executableTarget(name: "DroidAllySupervisor"),
+        .target(name: "DroidAllyCore"),
+        .target(name: "AnonymousUsage"),
+        .executableTarget(name: "DroidAllyAvailability", dependencies: ["DroidAllyCore"]),
+        .executableTarget(name: "DroidAllyCompanionBroker", dependencies: ["DroidAllyCore"]),
+        .target(name: "DroidAllyStreaming", dependencies: ["DroidAllyCore"]),
+        .executableTarget(name: "DroidAlly", dependencies: ["DroidAllyCore", "DroidAllyStreaming", "AnonymousUsage"]),
+        .testTarget(name: "AnonymousUsageTests", dependencies: ["AnonymousUsage"]),
+        .testTarget(name: "DroidAllyCoreTests", dependencies: ["DroidAllyCore", "DroidAllyStreaming"]),
     ]
 )

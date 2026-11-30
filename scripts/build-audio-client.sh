@@ -27,6 +27,6 @@ if [ ! -f "$OUT/build/build.ninja" ]; then
   meson setup "$OUT/build" "$OUT/source" --buildtype=release -Dcompile_server=false -Dusb=false
 fi
 meson compile -C "$OUT/build"
-cp "$OUT/build/app/scrcpy" "$OUT/DroidBridgeAudioClient"
-"$OUT/DroidBridgeAudioClient" --version
+cp "$OUT/build/app/scrcpy" "$OUT/DroidAllyAudioClient"
+"$OUT/DroidAllyAudioClient" --version
 printf 'Pinned source %s; audio readiness patch %s\n' "$PIN" "$STAMP"

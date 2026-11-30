@@ -7,9 +7,9 @@ from pathlib import Path
 ROOT=Path(__file__).resolve().parent.parent
 OUTPUT=ROOT/'verification/onboarding/final-agent.json'
 STATUS=ROOT/'.build/verify-managed-availability'
-SERVICE=f'gui/{os.getuid()}/app.droidbridge.availability'
-PREFERENCES=Path.home()/'Library/Application Support/DroidBridge/preferences.json'
-LOG=Path.home()/'Library/Application Support/DroidBridge/ManagedApps.noindex/availability/availability.jsonl'
+SERVICE=f'gui/{os.getuid()}/com.sloopworks.droidally.availability'
+PREFERENCES=Path.home()/'Library/Application Support/DroidAlly/preferences.json'
+LOG=Path.home()/'Library/Application Support/DroidAlly/ManagedApps.noindex/availability/availability.jsonl'
 
 def call(*args):return subprocess.check_output(args,text=True,stderr=subprocess.STDOUT)
 class TransientBusy(Exception):pass

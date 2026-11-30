@@ -35,8 +35,8 @@ def main():
     seen = threading.Event()
     class Handler(http.server.BaseHTTPRequestHandler):
         def do_GET(self):
-            if self.path == "/droidbridge-e2e": seen.set()
-            self.send_response(200); self.end_headers(); self.wfile.write(b"DroidBridge local verification")
+            if self.path == "/droidally-e2e": seen.set()
+            self.send_response(200); self.end_headers(); self.wfile.write(b"DroidAlly local verification")
         def log_message(self, *_): pass
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     threading.Thread(target=server.serve_forever, daemon=True).start()
@@ -47,7 +47,7 @@ def main():
         flow.launch_fixture()
         binary = args.qa_root / "broker-rpc"
         modules = ROOT / ".build/debug/Modules"
-        objects = sorted((ROOT / ".build/debug/DroidBridgeCore.build").glob("*.swift.o"))
+        objects = sorted((ROOT / ".build/debug/DroidAllyCore.build").glob("*.swift.o"))
         subprocess.run(["swiftc", "-parse-as-library", "-I", str(modules), str(ROOT / "scripts/verify-companion-broker-rpc.swift"), *map(str, objects), "-o", str(binary)], check=True, capture_output=True)
         driver = subprocess.Popen([str(binary), "--companion-qa-root", str(args.qa_root), "--serial", args.serial], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
         def rpc(operation, payload=None):
@@ -66,10 +66,10 @@ def main():
             (flow.output / "connection-check.json").write_text(json.dumps([{k: d.get(k) for k in ("serial", "aliases", "paired", "connected", "connection_error")} for d in devices], indent=2))
         assert phone, "The exact paired companion did not become connected for desktop commands"
         trust = phone["trust_id"]
-        clipboard = "DroidBridge explicit E2E clipboard probe"
+        clipboard = "DroidAlly explicit E2E clipboard probe"
         flow.action("clipboard_save", expected=clipboard)
         try:
-            command = [str(args.adb), "-s", args.serial, "shell", "am", "instrument", "-w", "-r", "-e", "class", "dev.droidbridge.companion.CompanionDesktopE2EDeviceTest#actualMacAppliesPhoneCommandsAndDesktopPreset", "-e", "real_desktop", "1", "-e", "e2e_trust", trust, "-e", "e2e_url", f"http://127.0.0.1:{server.server_port}/droidbridge-e2e", "dev.droidbridge.companion.test/androidx.test.runner.AndroidJUnitRunner"]
+            command = [str(args.adb), "-s", args.serial, "shell", "am", "instrument", "-w", "-r", "-e", "class", "com.sloopworks.droidally.CompanionDesktopE2EDeviceTest#actualMacAppliesPhoneCommandsAndDesktopPreset", "-e", "real_desktop", "1", "-e", "e2e_trust", trust, "-e", "e2e_url", f"http://127.0.0.1:{server.server_port}/droidally-e2e", "com.sloopworks.droidally.test/androidx.test.runner.AndroidJUnitRunner"]
             result = subprocess.run(command, capture_output=True, text=True, timeout=180)
             (flow.output / "desktop-android-instrumentation.log").write_text(result.stdout + result.stderr)
             assert result.returncode == 0 and "OK (1 test)" in result.stdout and "FAILURES" not in result.stdout, "Actual desktop command instrumentation failed; inspect its log"
@@ -77,14 +77,14 @@ def main():
             assert seen.wait(10), "The browser did not load the explicit owned-loopback share URL"
         finally:
             flow.action("clipboard_restore")
-        evidence = json.loads(flow.adb("shell", "cat", "/sdcard/Android/data/dev.droidbridge.companion/files/verification/desktop-e2e.json"))
+        evidence = json.loads(flow.adb("shell", "cat", "/sdcard/Android/data/com.sloopworks.droidally/files/verification/desktop-e2e.json"))
         (flow.output / "desktop-actions.json").write_text(json.dumps(evidence, indent=2))
         assert len(evidence["actions"]) == 4 and all(a["status"] == "applied" for a in evidence["actions"])
         flow.events.append({"kind": "actual_phone_to_mac_actions", "count": 4, "clipboard_exact_match": True, "owned_url_loaded": True, "preset_completed": True})
         # Verify this independent boundary before a system dialog can suspend
         # UI automation. Static Android content needs an explicit resize to
         # produce a fresh decoded frame after companion shutdown.
-        flow.adb("shell", "am", "start", "-W", "-n", "dev.droidbridge.companion/.MainActivity")
+        flow.adb("shell", "am", "start", "-W", "-n", "com.sloopworks.droidally/.MainActivity")
         flow.phone_click("Start connection service", optional=True)
         def frame_counts():
             values = {}
@@ -111,7 +111,7 @@ def main():
         after = flow.action("status")
         assert any(w["visible"] and w["title"] == "Companion Verification" for w in after["windows"])
         flow.events.append({"kind": "companion_stop_preserves_independent_native_window", "observed": True, "new_decoded_frames_after_stop": True, "frames_before": counts_before, "frames_after": counts_after})
-        flow.adb("shell", "am", "start", "-n", "dev.droidbridge.companion/.MainActivity")
+        flow.adb("shell", "am", "start", "-n", "com.sloopworks.droidally/.MainActivity")
         flow.phone_click("Start connection service", optional=True)
         deadline = time.monotonic() + 30
         while time.monotonic() < deadline:
@@ -121,7 +121,7 @@ def main():
         records = rpc("trust_list", {"device_id": phone["device_id"]})["items"]
         receiver = next(row["mac_name"] for row in records if row["trust_id"] == trust)
         # A separate phone-display task leaves the registered Mac task intact.
-        flow.adb("shell", "am", "start", "--display", "0", "-f", "0x18000000", "-n", "dev.droidbridge.companionfixture/.MainActivity")
+        flow.adb("shell", "am", "start", "--display", "0", "-f", "0x18000000", "-n", "com.sloopworks.droidally.companionfixture/.MainActivity")
         flow.phone_click("Share deterministic 2 MiB file")
         flow.phone_choose_trusted_mac(receiver, trust)
         flow.phone_click("Send files")
@@ -181,14 +181,14 @@ def main():
         raise
     finally:
         if trust:
-            cleanup = subprocess.run([str(args.adb), "-s", args.serial, "shell", "am", "instrument", "-w", "-r", "-e", "class", "dev.droidbridge.companion.CompanionDesktopE2EDeviceTest#cleanupOwnedPairing", "-e", "real_desktop", "1", "-e", "cleanup_pairing", "1", "-e", "e2e_trust", trust, "dev.droidbridge.companion.test/androidx.test.runner.AndroidJUnitRunner"], capture_output=True, text=True, timeout=45)
+            cleanup = subprocess.run([str(args.adb), "-s", args.serial, "shell", "am", "instrument", "-w", "-r", "-e", "class", "com.sloopworks.droidally.CompanionDesktopE2EDeviceTest#cleanupOwnedPairing", "-e", "real_desktop", "1", "-e", "cleanup_pairing", "1", "-e", "e2e_trust", trust, "com.sloopworks.droidally.test/androidx.test.runner.AndroidJUnitRunner"], capture_output=True, text=True, timeout=45)
             (flow.output / "pairing-cleanup.log").write_text(cleanup.stdout + cleanup.stderr)
         if driver:
             driver.stdin.close()
             try: driver.wait(timeout=10)
             except subprocess.TimeoutExpired: driver.terminate(); driver.wait(timeout=10)
         server.shutdown(); server.server_close()
-        label = "dev.droidbridge.companion.broker.qa." + hashlib.sha256(str(args.qa_root).encode()).hexdigest()[:12]
+        label = "com.sloopworks.droidally.broker.qa." + hashlib.sha256(str(args.qa_root).encode()).hexdigest()[:12]
         subprocess.run(["launchctl", "bootout", f"gui/{os.getuid()}/{label}"], capture_output=True)
 
 

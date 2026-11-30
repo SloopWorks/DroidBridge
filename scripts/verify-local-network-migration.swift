@@ -1,5 +1,5 @@
 import AppKit
-import DroidBridgeCore
+import DroidAllyCore
 
 /// Run the shipping retirement APIs against the user's already-owned backups.
 /// This does not reserve/update current apps or change ADB or privacy settings.
@@ -30,7 +30,7 @@ import DroidBridgeCore
                     print("Retired and unregistered \(completed) managed backups")
                 }
                 let home = FileManager.default.homeDirectoryForCurrentUser
-                let discovery = WrapperBackup.legacyDirectories(manualRoot: home.appendingPathComponent("Applications/DroidBridge Apps"), cacheRoot: home.appendingPathComponent("Library/Application Support/DroidBridge/Launchers.noindex"))
+                let discovery = WrapperBackup.legacyDirectories(manualRoot: home.appendingPathComponent("Applications/DroidAlly Apps"), cacheRoot: home.appendingPathComponent("Library/Application Support/DroidAlly/Launchers.noindex"))
                 for issue in discovery.issues { print("PRESERVED: " + issue) }
                 for directory in discovery.directories {
                     for _ in 0..<200 {

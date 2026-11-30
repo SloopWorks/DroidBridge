@@ -1,6 +1,6 @@
 import Foundation
 import Darwin
-import DroidBridgeCore
+import DroidAllyCore
 
 @main struct ADBHelperPortabilityFixture {
     static func main() async {
@@ -40,7 +40,7 @@ import DroidBridgeCore
             report["installed_legacy_sdk_sha256"] = try AvailabilityRuntimeStore.digest(legacyADB)
             let parent = scope.root.appendingPathComponent("PortableAvailability/generations")
             let lease = try await AvailabilityRuntimeStore.lock(parent: parent)
-            let helper = installed.appendingPathComponent("Contents/Resources/Runtime/bin/DroidBridgeAvailability")
+            let helper = installed.appendingPathComponent("Contents/Resources/Runtime/bin/DroidAllyAvailability")
             let availability = try await AvailabilityRuntimeStore.prepare(parent: parent, helper: helper, adb: adb, preservedGeneration: nil)
             withExtendedLifetime(lease) {}
             let environment = ["PATH": "/usr/bin:/bin"]
@@ -50,14 +50,14 @@ import DroidBridgeCore
             report["availability_generation"] = availability.path
             let brokerCopy = scope.root.appendingPathComponent("PortableBrokerSource-" + UUID().uuidString)
             try FileManager.default.createDirectory(at: brokerCopy, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
-            let broker = brokerCopy.appendingPathComponent("DroidBridgeCompanionBroker")
+            let broker = brokerCopy.appendingPathComponent("DroidAllyCompanionBroker")
             try FileManager.default.copyItem(at: brokerSource, to: broker)
             _ = try await ProcessRunner.run("/usr/bin/codesign", arguments: ["--force", "--sign", "-", broker.path], timeout: 5)
             installationAttempted = true
             try await CompanionBrokerInstaller.ensureInstalled(executable: broker, adb: adb)
             let plist = try PropertyListSerialization.propertyList(from: Data(contentsOf: plistURL), format: nil) as? [String: Any]
             guard let arguments = plist?["ProgramArguments"] as? [String], let executable = arguments.first,
-                  let env = plist?["EnvironmentVariables"] as? [String: String], let stagedADB = env["DROIDBRIDGE_ADB"] else { throw BridgeError.message("The scoped broker configuration is incomplete.") }
+                  let env = plist?["EnvironmentVariables"] as? [String: String], let stagedADB = env["DROIDALLY_ADB"] else { throw BridgeError.message("The scoped broker configuration is incomplete.") }
             let generation = URL(fileURLWithPath: executable).deletingLastPathComponent()
             guard generation.deletingLastPathComponent().path == scope.brokerDirectory.appendingPathComponent("generations").path,
                   stagedADB == generation.appendingPathComponent("adb").path else { throw BridgeError.message("The scoped broker escaped its owned generation.") }
@@ -114,7 +114,7 @@ import DroidBridgeCore
                         while previousOwner?.isAlive == true && Date() < deadline { try await Task.sleep(nanoseconds: 50_000_000) }
                         guard previousOwner?.isAlive != true else { throw BridgeError.message("The owned broker did not stop for the pinned-offline upgrade.") }
                     }
-                    _ = try await ProcessRunner.run("/usr/bin/codesign", arguments: ["--force", "--sign", "-", "--identifier", "dev.droidbridge.qa.portable-upgrade." + UUID().uuidString, broker.path], timeout: 5)
+                    _ = try await ProcessRunner.run("/usr/bin/codesign", arguments: ["--force", "--sign", "-", "--identifier", "com.sloopworks.droidally.qa.portable-upgrade." + UUID().uuidString, broker.path], timeout: 5)
                     try await CompanionBrokerInstaller.ensureInstalled(executable: broker, adb: adb)
                     let next = try PropertyListSerialization.propertyList(from: Data(contentsOf: plistURL), format: nil) as? [String: Any]
                     guard let argv = next?["ProgramArguments"] as? [String], let path = argv.first else { throw BridgeError.message("Upgraded broker plist is incomplete.") }

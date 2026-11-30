@@ -1,15 +1,15 @@
 import AppKit
 import ImageIO
-import DroidBridgeCore
+import DroidAllyCore
 
 /// Production launcher/factory, Launch Services and decoded emulator video.
 /// Only a private QA scope and emulator-5580 are permitted.
 @main struct VerifyAppLaunchIcons {
-    static let device = AndroidDevice(serial: "emulator-5580", model: "DroidBridge API35")
-    static let probe = AndroidApplication(packageName: "dev.droidbridge.testapp7", name: "Android Launch Probe")
-    static let alias = AndroidApplication(packageName: "dev.droidbridge.iconfixture", name: "Android Icon Alias")
-    static let output = URL(fileURLWithPath: ProcessInfo.processInfo.environment["DROIDBRIDGE_LAUNCH_EVIDENCE"]!)
-    static let host = URL(fileURLWithPath: ProcessInfo.processInfo.environment["DROIDBRIDGE_LAUNCH_REVIEW_APP"]!)
+    static let device = AndroidDevice(serial: "emulator-5580", model: "DroidAlly API35")
+    static let probe = AndroidApplication(packageName: "com.sloopworks.droidally.testapp7", name: "Android Launch Probe")
+    static let alias = AndroidApplication(packageName: "com.sloopworks.droidally.iconfixture", name: "Android Icon Alias")
+    static let output = URL(fileURLWithPath: ProcessInfo.processInfo.environment["DROIDALLY_LAUNCH_EVIDENCE"]!)
+    static let host = URL(fileURLWithPath: ProcessInfo.processInfo.environment["DROIDALLY_LAUNCH_REVIEW_APP"]!)
     @MainActor static var reports: [[String: Any]] = []
     @MainActor static var owned: [NSRunningApplication] = []
     @MainActor static var controllers: [LauncherController] = []
@@ -125,14 +125,14 @@ import DroidBridgeCore
                 return fields.count > 1 && fields[0] == "UUID:" ? String(fields[1]) : nil
             }
         }
-        let sourceUUIDs = try await uuids(host.appendingPathComponent("Contents/MacOS/DroidBridge"))
-        let appUUIDs = try await uuids(bundle.appendingPathComponent("Contents/MacOS/DroidBridge"))
+        let sourceUUIDs = try await uuids(host.appendingPathComponent("Contents/MacOS/DroidAlly"))
+        let appUUIDs = try await uuids(bundle.appendingPathComponent("Contents/MacOS/DroidAlly"))
         let playerUUIDs = try await uuids(bundle.appendingPathComponent("Contents/Resources/Runtime/Player.app/Contents/MacOS/scrcpy"))
         let sourcePlayerUUIDs = try await uuids(host.appendingPathComponent("Contents/Resources/Runtime/Player.app/Contents/MacOS/scrcpy"))
         try require(!appUUIDs.isEmpty && Set(appUUIDs).isDisjoint(with: sourceUUIDs), "Generated app shares the host executable UUID")
         try require(!playerUUIDs.isEmpty && Set(playerUUIDs).isDisjoint(with: sourcePlayerUUIDs + appUUIDs), "Generated Player shares another app executable UUID")
         for other in launcher.launchedApps.values where other.process != current.process {
-            let otherUUIDs = try await uuids(other.process.bundleURL.appendingPathComponent("Contents/MacOS/DroidBridge"))
+            let otherUUIDs = try await uuids(other.process.bundleURL.appendingPathComponent("Contents/MacOS/DroidAlly"))
             try require(Set(appUUIDs).isDisjoint(with: otherUUIDs), "Two Android apps share an executable UUID")
         }
         _ = try await ProcessRunner.run("/usr/bin/codesign", arguments: ["--verify", "--deep", "--strict", bundle.path])
@@ -148,7 +148,7 @@ import DroidBridgeCore
         try Data(contentsOf: bundle.appendingPathComponent("Contents/Resources/AndroidApp.png")).write(to: output.appendingPathComponent("android-icon-\(app.packageName).png"))
         reports.append(["case": "open", "package": app.packageName, "backend": backend.rawValue, "passed": true, "pid": current.process.owner.pid,
                         "bundle": bundle.path, "identifier": current.process.bundleIdentifier, "seconds": Date().timeIntervalSince(start), "stages": stages.sorted(),
-                        "android_icns_pixel_error": rawError, "running_icon_pixel_error": platformError, "difference_from_droidbridge_icon": genericDifference,
+                        "android_icns_pixel_error": rawError, "running_icon_pixel_error": platformError, "difference_from_droidally_icon": genericDifference,
                         "session": session.id.uuidString, "presented_decoded_video": backend == .native])
         reports.append(["case":"isolated_executable_identities", "passed":true, "identifier":current.process.bundleIdentifier,
                         "source_uuids":sourceUUIDs, "app_uuids":appUUIDs, "source_player_uuids":sourcePlayerUUIDs, "player_uuids":playerUUIDs])
@@ -179,7 +179,7 @@ import DroidBridgeCore
         try require(launcher.sessions.isEmpty && launcher.visibleLaunchedApps.count == 2, "Main retained Android windows or omitted independent sessions")
         launcher.showWorkspace(.sessions); try capture(launcher, "two-independent-apps")
         reports.append(["case": "two_distinct_android_app_identities", "passed": true]); try save()
-        if ProcessInfo.processInfo.environment["DROIDBRIDGE_QA_HOLD"] == "1" {
+        if ProcessInfo.processInfo.environment["DROIDALLY_QA_HOLD"] == "1" {
             try Data("ready".utf8).write(to: output.appendingPathComponent("ready-for-visual-review"))
             try await Task.sleep(for: .seconds(45))
         }

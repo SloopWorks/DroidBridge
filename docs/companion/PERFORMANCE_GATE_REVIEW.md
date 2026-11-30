@@ -28,7 +28,7 @@ product changes were made during this review.
 
 `scripts/verify-appkit-startup-baseline.py` compiles two small, ad-hoc-signed,
 standalone macOS applications: Objective-C/AppKit and Swift/AppKit. They contain
-no DroidBridge modules, ADB, companion broker, Android session or product settings.
+no DroidAlly modules, ADB, companion broker, Android session or product settings.
 The explicit QA root must be canonical, owned by the current user and mode 700;
 samples and phase output stay below that root. The apps use a separate private
 bundle identity, disable window restoration and never enumerate devices. They
@@ -38,7 +38,7 @@ Compilation is the default and does not create NSApplication or show a window:
 
 ```sh
 python3 scripts/verify-appkit-startup-baseline.py \
-  --qa-root /Users/patrick/workspace/DroidBridge/.build/companion-appkit-baseline \
+  --qa-root /Users/patrick/workspace/DroidAlly/.build/companion-appkit-baseline \
   --output-name compile-final
 ```
 

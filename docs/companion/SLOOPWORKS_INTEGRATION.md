@@ -7,19 +7,19 @@ transport, discovers untrusted Macs, or carries screen/file/clipboard content.
 
 ## Dependency order and ownership
 
-1. SWIP owns `registry/products/droidbridge.yaml`,
-   `schemas/droidbridge/companion_action_finished.v1.yaml`, and generated
-   `schema-droidbridge` Kotlin/TypeScript. Generate with `pnpm swip schema gen`.
-2. DroidBridge consumes an exact copy of that generated Kotlin contract in its
+1. SWIP owns `registry/products/droidally.yaml`,
+   `schemas/droidally/companion_action_finished.v1.yaml`, and generated
+   `schema-droidally` Kotlin/TypeScript. Generate with `pnpm swip schema gen`.
+2. DroidAlly consumes an exact copy of that generated Kotlin contract in its
    debug source set. `prepare-sloopworks.py --check-generated` checks agreement.
    This is a consumer snapshot of generated code, not a second schema authority.
+   Use `--swip-root` when the generated contract is in a separate SWIP checkout.
 3. `CompanionDiagnostics` wires the generated product factory to SWIP core
    0.1.12, SWIP debug 0.1.1, and DebugDrawer/core+SWIP adapter 0.1.1. The debug
    Activity hosts the real Compose drawer; the production UI uses Material
    Components Views 1.13.0 and AndroidX Activity 1.11.0.
 4. Shipyard Deploy's Gradle plugin 0.1.0 embeds metadata into `development` only.
-   The app ID is `dev.droidbridge.companion.dev`. Release and ordinary debug IDs
-   are unchanged. `.shipyard-deploy.yaml` lives beside the Android Gradle settings.
+   The app ID is `com.sloopworks.droidally.dev`. Release and ordinary debug use `com.sloopworks.droidally`. `.shipyard-deploy.yaml` lives beside the Android Gradle settings.
 5. The Deploy CLI verifies signed APK/package/provenance and the trusted server
    before upload. Device enrollment/policy owns installation; publishing is not
    proof that a device installed it.
@@ -75,20 +75,15 @@ repository's documented `publishToMavenLocal` when absent.
 
 `shipyard-deploy doctor --json` selects an already authenticated development
 control plane, `https://shipyard-deploy-dev.patjackson52.workers.dev`. Repository
-configuration does not grant trust or hold credentials. Configured channels use NOTIFY so publication does not demand automatic
-install. The CLI onboarding implementation currently creates its initial main
-channel with AUTO_INSTALL_WHEN_ALLOWED; if administrative registration later
-succeeds, inspect and lower that ceiling to NOTIFY before publishing. `onboard --apk ... --yes` registers
-only the development package/signature; publication keeps build instance UUID,
-provenance SHA, Git commit and APK SHA separate. No public release, production
-service deployment, device enrollment, or physical-phone operation follows from
-this development configuration.
+configuration does not grant trust or hold credentials. Both channel rules use
+`NOTIFY`. Publication keeps the build instance UUID, provenance SHA, Git
+commit and APK SHA separate.
 
 ## Evidence map
 
 | Requirement | Authoritative evidence |
 |---|---|
-| Closed event fields and no private text | SWIP schema check and schema-droidbridge tests |
+| Closed event fields and no private text | SWIP schema check and schema-droidally tests |
 | Exact generated consumer contract | `prepare-sloopworks.py --check-generated` |
 | Actual library integration | Source staging logs, resolved graph and Android compilation |
 | No collectors in release | releaseRuntimeClasspath and APK DEX/manifest inspection |
@@ -101,6 +96,68 @@ this development configuration.
 Physical Pixel installation and acceptance are tracked by the delivery report;
 this integration's diagnostics evidence uses the dedicated emulator. Product
 Atlas acceptance is a different authority and is not implied by this integration.
+
+## Registration status (2026-11-30)
+
+The development APK for `com.sloopworks.droidally.dev` passed Deploy inspection.
+The development server refused creation of the `droidally` project with the
+current publisher token. A Deploy administrator must create the project and
+register the package and its inspected signer. The repository requests NOTIFY
+for both channel rules. Keep the server's main-channel ceiling at NOTIFY.
+
+See the [registration and inspection logs](../../verification/rename-2026-11-30/).
+The earlier evidence below describes DroidBridge artifacts under their original
+identities.
+
+### Administrator registration
+
+Run these commands from `AndroidCompanion` using a development APK signed with
+the certificate this project will use for updates. A per-developer debug key
+will accept updates only from builds signed with that same key. Supply
+`SHIPYARD_DROIDALLY_ADMIN_TOKEN` in the operator's shell through the approved
+credential store. The commands pass it through standard input to curl.
+
+Set the main channel to `NOTIFY` when creating it. The CLI's `onboard --yes`
+would create it with `AUTO_INSTALL_WHEN_ALLOWED` on this server version.
+
+```bash
+set -euo pipefail
+: "${SHIPYARD_DROIDALLY_ADMIN_TOKEN:?Load the development administrator credential}"
+deploy_url=${SHIPYARD_DROIDALLY_URL:-https://shipyard-deploy-dev.patjackson52.workers.dev}
+application_id=com.sloopworks.droidally.dev
+apk=app/build/outputs/apk/development/app-development.apk
+inspected=$(shipyard-deploy inspect "$apk" --json)
+signer=$(jq -er --arg app "$application_id" '
+  select(.build.application_id == $app and .build.variant == "development")
+  | .signing.cert_sha256 | select(test("^[a-f0-9]{64}$"))
+' <<< "$inspected")
+
+deploy_api() {
+    printf 'header = "Authorization: Bearer %s"\n' "$SHIPYARD_DROIDALLY_ADMIN_TOKEN" |
+        curl --config - -fsS --max-time 20 -H 'Content-Type: application/json' "$@"
+}
+
+deploy_api -X POST "$deploy_url/v1/projects" \
+  --data '{"slug":"droidally","display_name":"DroidAlly"}'
+deploy_api -X POST "$deploy_url/v1/projects/droidally/packages" \
+  --data "$(jq -nc --arg app "$application_id" --arg signer "$signer" \
+    '{application_id:$app,display_name:"DroidAlly Development",expected_signer_sha256:[$signer]}')"
+deploy_api -X POST "$deploy_url/v1/projects/droidally/packages/$application_id/channels" \
+  --data '{"name":"main","max_requested_mode":"NOTIFY"}'
+
+deploy_api "$deploy_url/v1/projects/droidally" |
+  jq -e --arg app "$application_id" --arg signer "$signer" '
+    .slug == "droidally" and .status == "active" and any(.packages[];
+      .application_id == $app and (.expected_signer_sha256 | index($signer) != null)
+      and any(.channels[]; .name == "main" and .max_requested_mode == "NOTIFY"))
+  '
+```
+
+If a create request returns HTTP 409, use the final GET to inspect the existing
+project, package, or channel. Resume with the missing requests after confirming
+that the registered signer and channel ceiling match the desired values.
+Verify with a publisher credential authorized for `droidally` using
+`shipyard-deploy status --json` and `shipyard-deploy channels list --json`.
 
 ## Current operational result (2026-10-30)
 

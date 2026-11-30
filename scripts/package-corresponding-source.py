@@ -15,11 +15,11 @@ if not __debug__:
     raise SystemExit('Corresponding-source validation requires Python assertions; remove -O/PYTHONOPTIMIZE.')
 
 parser=argparse.ArgumentParser()
-parser.add_argument('--commit', required=True, help='Exact committed DroidBridge candidate')
+parser.add_argument('--commit', required=True, help='Exact committed DroidAlly candidate')
 parser.add_argument('--dependencies', type=Path, default=Path('.build/corresponding-source'))
 parser.add_argument('--output', type=Path, required=True)
 parser.add_argument('--adb-runtime', type=Path, default=Path('.build/adb-runtime'))
-parser.add_argument('--app', type=Path, default=Path('dist/DroidBridge.app'))
+parser.add_argument('--app', type=Path, default=Path('dist/DroidAlly.app'))
 args=parser.parse_args()
 root=Path(__file__).resolve().parents[1]
 subprocess.run(['/usr/bin/codesign','--verify','--deep','--strict',str(args.app.resolve())],check=True,capture_output=True)
@@ -35,9 +35,9 @@ commit=run(['git','rev-parse',args.commit+'^{commit}'])
 app_info=plistlib.loads((args.app/'Contents/Info.plist').read_bytes())
 signature=subprocess.check_output(['/usr/bin/codesign','-d','--verbose=4',str(args.app.resolve())],stderr=subprocess.STDOUT,text=True)
 if 'Authority=Developer ID Application:' in signature:
-    assert app_info.get('DroidBridgeSourceCommit')==commit,'Signed app source identity differs from requested source archive'
-elif app_info.get('DroidBridgeSourceCommit'):
-    assert app_info['DroidBridgeSourceCommit']==commit,'App source identity differs from requested source archive'
+    assert app_info.get('DroidAllySourceCommit')==commit,'Signed app source identity differs from requested source archive'
+elif app_info.get('DroidAllySourceCommit'):
+    assert app_info['DroidAllySourceCommit']==commit,'App source identity differs from requested source archive'
 manifest=json.loads((args.dependencies/'MANIFEST.json').read_text())
 assert len(manifest)>=1,'No verified dependency source'
 origins=json.loads((args.app/'Contents/Resources/Runtime/dependencies.json').read_text())
@@ -95,11 +95,11 @@ for relative, sha in adb_inputs:
     assert path.is_relative_to(adb_root) and path.is_file() and not (adb_root/relative).is_symlink(),'Unsafe ADB source input'
     assert digest(path)==sha,'Source ADB archive/recipe/patch hash changed'
 args.output.parent.mkdir(parents=True,exist_ok=True)
-with tempfile.TemporaryDirectory(prefix='droidbridge-source-',dir=root/'.build') as temp:
-    stage=Path(temp);package=stage/'DroidBridge-Corresponding-Source';package.mkdir()
+with tempfile.TemporaryDirectory(prefix='droidally-source-',dir=root/'.build') as temp:
+    stage=Path(temp);package=stage/'DroidAlly-Corresponding-Source';package.mkdir()
     paths=[p for p in run(['git','ls-tree','--name-only',commit]).splitlines() if p not in {'verification','dist','Vendor'}]
     archive=stage/'original.tar'
-    with archive.open('wb') as out:subprocess.run(['git','archive','--format=tar','--prefix=DroidBridge/',commit,*paths],cwd=root,stdout=out,check=True)
+    with archive.open('wb') as out:subprocess.run(['git','archive','--format=tar','--prefix=DroidAlly/',commit,*paths],cwd=root,stdout=out,check=True)
     # Git's tracked tree is trusted repository input. No network archive extraction.
     with tarfile.open(archive) as tree:tree.extractall(package,filter='data')
     shutil.copytree(args.dependencies,package/'runtime-sources')
@@ -114,11 +114,11 @@ with tempfile.TemporaryDirectory(prefix='droidbridge-source-',dir=root/'.build')
     scrcpy_commit='a60891aea193d92e7e5c3942700eca63f9d19a5f'
     scrcpy=package/'scrcpy-5.0.1.tar'
     with scrcpy.open('wb') as out:subprocess.run(['git','-C',str(root/'Vendor/scrcpy'),'archive','--format=tar','--prefix=scrcpy-5.0.1/',scrcpy_commit],stdout=out,check=True)
-    build_info={'droidbridge_commit':commit,'scrcpy_commit':scrcpy_commit,'scrcpy_source_sha256':digest(scrcpy),'runtime_manifest_sha256':digest(args.dependencies/'MANIFEST.json'),'adb_source_provenance_sha256':digest(adb_provenance),'adb_runtime_manifest_sha256':digest(adb_manifest),'xcode':run(['xcodebuild','-version']),'swift':run(['swift','--version']),'homebrew':run(['brew','--version'])}
+    build_info={'droidally_commit':commit,'scrcpy_commit':scrcpy_commit,'scrcpy_source_sha256':digest(scrcpy),'runtime_manifest_sha256':digest(args.dependencies/'MANIFEST.json'),'adb_source_provenance_sha256':digest(adb_provenance),'adb_runtime_manifest_sha256':digest(adb_manifest),'xcode':run(['xcodebuild','-version']),'swift':run(['swift','--version']),'homebrew':run(['brew','--version'])}
     (package/'BUILD_IDENTITIES.json').write_text(json.dumps(build_info,indent=2)+'\n')
-    (package/'README.txt').write_text('''DroidBridge corresponding source inputs
+    (package/'README.txt').write_text('''DroidAlly corresponding source inputs
 
-DroidBridge/ contains the exact committed candidate identified in BUILD_IDENTITIES.json,
+DroidAlly/ contains the exact committed candidate identified in BUILD_IDENTITIES.json,
 including build/install scripts, original helper sources, Android sources and the
 tracked audio client patch. Verification media are excluded; they are not source.
 
@@ -129,11 +129,11 @@ inside each archive. Formula recipes contain the build configuration and inrepla
 patches; no external patch may be omitted by the collector.
 
 scrcpy-5.0.1.tar is the pinned unmodified upstream source. The original video client
-uses it unchanged. For the audio client apply DroidBridge/scripts/patches/
+uses it unchanged. For the audio client apply DroidAlly/scripts/patches/
 audio-output-ready.patch, then follow scripts/build-audio-client.sh. The packaging
 scripts describe binary relocation and ad-hoc signing, which change Mach-O bytes.
 
-Follow DroidBridge/BUILD.md for the host build and AndroidCompanion/README.md for
+Follow DroidAlly/BUILD.md for the host build and AndroidCompanion/README.md for
 the phone build. Build runtime dependencies with the enclosed exact Ruby recipes,
 not the current latest formulas; their INSTALL_RECEIPT.json records compiler and
 runtime versions. For Git-derived builds, clone the enclosed *.git.bundle and checkout the exact
@@ -143,7 +143,7 @@ adb-source-runtime/ includes the exact four verified source archives for the
 source-built ADB, static protobuf/Abseil and build-only Googletest headers, its
 three patches, build recipes, source/runtime provenance and upstream notices.
 The corresponding Android-tools archive includes vendored AOSP, BoringSSL and
-fmt source. From DroidBridge/ run:
+fmt source. From DroidAlly/ run:
     mkdir -p .build
     scripts/build-adb-runtime.sh --work ../adb-source-runtime/sources --output .build/adb-runtime
 This uses the enclosed archives with the committed recipe and patch paths;

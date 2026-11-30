@@ -9,7 +9,7 @@ static NSArray<NSView*> *allViews(NSView *v) {
  for(NSView *child in v.subviews)[result addObjectsFromArray:allViews(child)];return result;
 }
 static NSWindow *playerWindow(void) {
- for(NSWindow *window in NSApp.windows)if([window.title hasPrefix:@"DroidBridge · "])return window;return nil;
+ for(NSWindow *window in NSApp.windows)if([window.title hasPrefix:@"DroidAlly · "])return window;return nil;
 }
 static void focus(NSWindow *window) {
  [window makeKeyAndOrderFront:nil];
@@ -101,9 +101,9 @@ static NSMenuItem *menuItem(NSMenu *menu,NSString *title) {
 __attribute__((constructor)) static void install(void) {
  NSString *role=nil,*executable=NSProcessInfo.processInfo.arguments.firstObject.lastPathComponent;
  if([executable isEqual:@"scrcpy"]){role=@"player";unsetenv("DYLD_INSERT_LIBRARIES");}
- else if([executable isEqual:@"DroidBridge"])role=@"host";
- else {if(![executable isEqual:@"DroidBridgeSupervisor"])unsetenv("DYLD_INSERT_LIBRARIES");return;}
- NSString *root=NSProcessInfo.processInfo.environment[@"DROIDBRIDGE_HIDDEN_IME_QA"];
+ else if([executable isEqual:@"DroidAlly"])role=@"host";
+ else {if(![executable isEqual:@"DroidAllySupervisor"])unsetenv("DYLD_INSERT_LIBRARIES");return;}
+ NSString *root=NSProcessInfo.processInfo.environment[@"DROIDALLY_HIDDEN_IME_QA"];
  if(!root.length)return;
  dispatch_async(dispatch_get_main_queue(),^{
   __block NSInteger previous=-1;
@@ -119,7 +119,7 @@ __attribute__((constructor)) static void install(void) {
    else if([action isEqual:@"restore_clipboard"])ok=restoreClipboard();
    else if(window) {
     focus(window);modifiers(window,0,NO);
-    BOOL sdl=[NSProcessInfo.processInfo.environment[@"DROIDBRIDGE_HIDDEN_INPUT"] isEqual:@"sdl"];
+    BOOL sdl=[NSProcessInfo.processInfo.environment[@"DROIDALLY_HIDDEN_INPUT"] isEqual:@"sdl"];
     if(sdl&&[@[@"click",@"text",@"raw_key",@"paste"] containsObject:action]){ok=publicSDL(action,command);receipt[@"input_path"]=@"public SDL event queue";}
     else if([action isEqual:@"resize"]){[window setContentSize:NSMakeSize([command[@"width"] doubleValue],[command[@"height"] doubleValue])];ok=YES;}
     else if([action isEqual:@"click"])ok=click(window,command);

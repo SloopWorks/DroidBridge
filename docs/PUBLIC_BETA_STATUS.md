@@ -1,5 +1,10 @@
 # Public beta candidate status
 
+The public beta uses DroidAlly. November 3 packaging and runtime evidence below
+was collected under the earlier DroidBridge identity. See the
+[DroidAlly identity decision](decisions/001-droidally-product-identity.md) and
+[rename verification](../verification/rename-2026-11-30/) for the new cohort.
+
 November 3, 2026. This is a local preparation ledger, not publication approval.
 The candidate has not been uploaded or notarized. Earlier product evidence is
 retained separately; it does not automatically accept changed artifacts.

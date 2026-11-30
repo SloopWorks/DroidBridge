@@ -3,7 +3,7 @@
 import argparse,json,pathlib,re,subprocess,time
 p=argparse.ArgumentParser();p.add_argument('--serial',choices=['emulator-5580','emulator-5582'],required=True);a=p.parse_args()
 root=pathlib.Path.cwd();adb=str(pathlib.Path.home()/'Library/Android/sdk/platform-tools/adb');out=root/'verification/screen-off/core-real'/a.serial;out.mkdir(parents=True,exist_ok=True)
-state_root=pathlib.Path.home()/'Library/Application Support/DroidBridge'/('PowerTest-'+a.serial+'.noindex')
+state_root=pathlib.Path.home()/'Library/Application Support/DroidAlly'/('PowerTest-'+a.serial+'.noindex')
 binary=root/'.build/verify-phone-power'
 def shell(*args):return subprocess.check_output([adb,'-s',a.serial,'shell',*args],text=True,stderr=subprocess.STDOUT,timeout=15)
 def state():

@@ -28,7 +28,7 @@ signing key preserves app data and the TLS identity.
 Phone UI pairing links contain exactly four fields:
 
 ```
-droidbridge://pair?secret=<43-base64url>&expires=<unix-seconds>&device_id=<UUID>&server_pin=<64-lowercase-hex-SHA256-DER-leaf>
+droidally://pair?secret=<43-base64url>&expires=<unix-seconds>&device_id=<UUID>&server_pin=<64-lowercase-hex-SHA256-DER-leaf>
 ```
 
 The fingerprint hashes the entire exact DER leaf certificate. It is conveyed by

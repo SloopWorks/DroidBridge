@@ -1,6 +1,6 @@
 import AppKit
-import DroidBridgeCore
-import DroidBridgeStreaming
+import DroidAllyCore
+import DroidAllyStreaming
 
 @main struct VerifyIntentReplacement {
  @MainActor static func main() {
@@ -15,7 +15,7 @@ import DroidBridgeStreaming
   let launcher=LauncherController()
   let device=AndroidDevice(serial:"qa-no-device",model:"Delayed fixture")
   let application=AndroidApplication(packageName:"dev.example.test",name:"Intent")
-  let marker=URL(fileURLWithPath:ProcessInfo.processInfo.environment["DROIDBRIDGE_QA_MARKER"]!)
+  let marker=URL(fileURLWithPath:ProcessInfo.processInfo.environment["DROIDALLY_QA_MARKER"]!)
   func original() ->BridgeSession {
    let session=BridgeSession(descriptor:SessionDescriptor(device:device,application:application,configuration:SessionConfiguration()),toolchain:launcher.toolchain)
    launcher.sessions[session.descriptor.id]=session;launcher.sessionStates[session.descriptor.id]="disconnected";launcher.reconnectRetries[session.descriptor.id]=ReconnectRetry()

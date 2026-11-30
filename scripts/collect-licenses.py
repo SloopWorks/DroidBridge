@@ -7,7 +7,7 @@ import subprocess
 import sys
 
 repo = pathlib.Path(__file__).resolve().parents[1]
-runtime = pathlib.Path(sys.argv[1]) if len(sys.argv) > 1 else repo / 'dist/DroidBridge.app/Contents/Resources/Runtime'
+runtime = pathlib.Path(sys.argv[1]) if len(sys.argv) > 1 else repo / 'dist/DroidAlly.app/Contents/Resources/Runtime'
 manifest = json.loads((runtime / 'dependencies.json').read_text())
 output = repo / 'Resources/licenses'
 output.mkdir(parents=True, exist_ok=True)

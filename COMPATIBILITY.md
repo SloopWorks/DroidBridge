@@ -6,11 +6,11 @@ The pinned transport is scrcpy **5.0.1** (client and server must match). The nat
 
 - Apple Silicon macOS host, Swift/AppKit; exact host/build versions are in verification/environment/.
 - Dedicated AVD `DroidBridge_API35`, serial `emulator-5580`, Android 15 / API 35 AOSP arm64-v8a image; configuration in `verification/android/avd-config.ini`.
-- Dedicated AVD `DroidBridge_API37`, serial `emulator-5582`, Android 17/API 37 arm64 image: actual installed companion pairing, native sessions/input, wireless-debugging UI, sharing, notification actions and managed wrappers are recorded under `verification/companion/`. Coverage remains bound to each report's exact Mac/APK cohort; final candidate checks are separate.
-- Three concurrent scrcpy virtual displays: Settings (`com.android.settings`), WebView Shell browser (`org.chromium.webview_shell`), and DroidBridge Test (`dev.droidbridge.testapp`). Logs and MP4 streams under `verification/android` establish display creation and actual frames.
+- Dedicated AVD `DroidAlly_API37`, serial `emulator-5582`, Android 17/API 37 arm64 image: actual installed companion pairing, native sessions/input, wireless-debugging UI, sharing, notification actions and managed wrappers are recorded under `verification/companion/`. Coverage remains bound to each report's exact Mac/APK cohort; final candidate checks are separate.
+- Three concurrent scrcpy virtual displays: Settings (`com.android.settings`), WebView Shell browser (`org.chromium.webview_shell`), and DroidAlly Test (`com.sloopworks.droidally.testapp`). Logs and MP4 streams under `verification/android` establish display creation and actual frames.
 - The pre-existing user emulator `emulator-5554` was never stopped or reset. An initial launcher check opened and closed Settings on a separate virtual display there; subsequent integration and QA use only the dedicated emulator. Operations always use an explicit serial.
 
-DroidBridge requires Android 13/API 33 or later. Although Android 10 introduced virtual displays, Android 10/11 lack hidden-IME policy, while the pinned scrcpy runtime does not request trusted virtual displays on Android 12/12L. These versions are refused before session staging. An unreadable Android API level also fails closed. Feature detection inspects the actual installed CLI for `--new-display` and `--flex-display`, and Android API level. A successful capability query is a preflight signal; only a successful launch proves a given device/app combination.
+DroidAlly requires Android 13/API 33 or later. Although Android 10 introduced virtual displays, Android 10/11 lack hidden-IME policy, while the pinned scrcpy runtime does not request trusted virtual displays on Android 12/12L. These versions are refused before session staging. An unreadable Android API level also fails closed. Feature detection inspects the actual installed CLI for `--new-display` and `--flex-display`, and Android API level. A successful capability query is a preflight signal; only a successful launch proves a given device/app combination.
 
 ## Platform constraints
 
@@ -26,20 +26,20 @@ The fallback disables buttonless mouse-hover forwarding on all supported Android
 
 ## Physical Pixel 10 Pro
 
-The owner reports DroidBridge working on Pixel 10 Pro. The earlier ChatGPT standalone-wrapper missing-window report led to the 0.1.1 presentation/lifecycle fixes and focused retest guide in `verification/launcher-fix/PIXEL_RETEST.md`. This does not establish ChatGPT capture/task compatibility for every Android build. Current companion physical acceptance remains pending; automated verification operates only dedicated emulators. A Pixel's encoder, display density, thermal limits, task policy and USB transport can differ from either emulator. Emulator evidence must not be presented as physical Pixel evidence. No change to the Pixel's desktop-mode or root settings is required.
+The owner reported the earlier DroidBridge build working on Pixel 10 Pro. The earlier ChatGPT standalone-wrapper missing-window report led to the 0.1.1 presentation/lifecycle fixes and focused retest guide in `verification/launcher-fix/PIXEL_RETEST.md`. This does not establish ChatGPT capture/task compatibility for every Android build. Current companion physical acceptance remains pending; automated verification operates only dedicated emulators. A Pixel's encoder, display density, thermal limits, task policy and USB transport can differ from either emulator. Emulator evidence must not be presented as physical Pixel evidence. No change to the Pixel's desktop-mode or root settings is required.
 
 See `verification/REPORT.md` and independent QA evidence for the final backend-specific acceptance status.
 
 ## Phone screen off
 
-Physical screen controls require Android 15/API 35 or newer and advertised shell display-power commands. Android 17 removes `power-on`; DroidBridge detects `power-reset` and display-scoped `cmd power wakeup --display-id 0` instead of assuming API level alone defines syntax. Stock Android 15 help omits its functioning legacy power commands; only that observed API 35 compatibility path uses the known legacy syntax, with strict command and actual state verification. Actual main display state must be verified. Both backends select hidden IME policy, avoiding a software keyboard inside Mac windows and the physical-display fallback that prevented Android 17 typing with the panel off. Native and fallback virtual displays use scrcpy 5.0.1 keep-active/no-power-on behavior without changing global stay-awake or timeout settings. Turning the main panel off is separate from locking the device; Android authentication, enterprise policy and capture restrictions still apply. Physical Pixel behavior remains an owner verification stage.
+Physical screen controls require Android 15/API 35 or newer and advertised shell display-power commands. Android 17 removes `power-on`; DroidAlly detects `power-reset` and display-scoped `cmd power wakeup --display-id 0` instead of assuming API level alone defines syntax. Stock Android 15 help omits its functioning legacy power commands; only that observed API 35 compatibility path uses the known legacy syntax, with strict command and actual state verification. Actual main display state must be verified. Both backends select hidden IME policy, avoiding a software keyboard inside Mac windows and the physical-display fallback that prevented Android 17 typing with the panel off. Native and fallback virtual displays use scrcpy 5.0.1 keep-active/no-power-on behavior without changing global stay-awake or timeout settings. Turning the main panel off is separate from locking the device; Android authentication, enterprise policy and capture restrictions still apply. Physical Pixel behavior remains an owner verification stage.
 
 
 ## Companion upgrade boundary
 
 The 0.2 companion broker, dashboard and canonical USB/Wi-Fi capture leases apply
 to updated 0.2 launcher/wrapper/audio hosts. Before installing or pairing, quit
-older DroidBridge main apps and copied wrappers, then open the updated host and
+older DroidAlly main apps and copied wrappers, then open the updated host and
 allow managed wrapper maintenance to finish. Running wrappers are preserved and
 wait for a later retry. Independently created manual wrappers need Create / Update
 Mac App again before using companion controls.
@@ -88,4 +88,4 @@ Profiles set new stream ceilings 15/30/60 fps and background asset/status budget
 They do not change phone global power/network settings or retrofit existing
 sessions. Battery/thermal/network readings can be unknown or delayed; observed
 FPS is content/encoder/host dependent. Secure/DRM/incognito surfaces may be black;
-rooting the phone does not create a supported secure-capture mode in DroidBridge.
+rooting the phone does not create a supported secure-capture mode in DroidAlly.

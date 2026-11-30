@@ -42,7 +42,7 @@ def main():
     server = subprocess.Popen([str(adb), '-L', f'tcp:{port}', 'server', 'nodaemon'],
                               env=environment, stdout=server_log, stderr=subprocess.STDOUT)
     rows = []
-    remote = '/data/local/tmp/droidbridge-packaged-adb-' + uuid.uuid4().hex + '.bin'
+    remote = '/data/local/tmp/droidally-packaged-adb-' + uuid.uuid4().hex + '.bin'
     serial = '127.0.0.1:5581'
     local = None
     connected = False

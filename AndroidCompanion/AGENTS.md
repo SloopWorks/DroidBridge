@@ -5,18 +5,17 @@ Repository-wide instructions in `../AGENTS.md` and the as-built boundary in
 not replace the installed release package or start its loopback service beside
 another companion service on the same Android user.
 
-Distribution is configured, not live-ready: on 2026-10-30 the trusted development
-server refused project creation because the saved publisher token lacks admin
-permission. Do not claim a published build or device installation from the local
-APK or generated configuration. See `../docs/companion/SLOOPWORKS_INTEGRATION.md`.
-The configured channels use NOTIFY; an onboarding command's default main-channel
-ceiling must be checked before any future publication.
+Shipyard Deploy configuration uses the DroidAlly project and development app
+ID. On 2026-11-30, the development server refused project creation because the
+saved publisher token lacks admin access. See
+`../docs/companion/SLOOPWORKS_INTEGRATION.md` for the verified APK and server
+results. Keep the main-channel ceiling at NOTIFY.
 
 <!-- shipyard-deploy:begin -->
 ## Shipyard Deploy
 
-This repository publishes development builds of `dev.droidbridge.companion.dev` (Gradle variant `development`)
-to the Shipyard Deploy project `droidbridge`. Configuration lives in `.shipyard-deploy.yaml`;
+This repository publishes development builds of `com.sloopworks.droidally.dev` (Gradle variant `development`)
+to the Shipyard Deploy project `droidally`. Configuration lives in `.shipyard-deploy.yaml`;
 read it rather than hard-coding a project or a channel name.
 
 Which channel a build goes to is decided by the current git branch

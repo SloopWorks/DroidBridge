@@ -1,5 +1,5 @@
 import Foundation
-import DroidBridgeCore
+import DroidAllyCore
 
 @main struct VerifyManagedAvailability {
  static func snapshot(_ label:String) throws ->(Int,Int) {
@@ -11,8 +11,8 @@ import DroidBridgeCore
  }
  static func run() throws {
   switch CommandLine.arguments.dropFirst().first ?? "status" {
-   case "off": try DroidBridgePreferences.update{$0.bulkWrapperOnboardingEnabled=false};print("FLAG bulkEnabled=false");return
-   case "on": try DroidBridgePreferences.update{$0.bulkWrapperOnboardingEnabled=true};print("FLAG bulkEnabled=true");return
+   case "off": try DroidAllyPreferences.update{$0.bulkWrapperOnboardingEnabled=false};print("FLAG bulkEnabled=false");return
+   case "on": try DroidAllyPreferences.update{$0.bulkWrapperOnboardingEnabled=true};print("FLAG bulkEnabled=true");return
    default: break
   }
   _=try snapshot("current")

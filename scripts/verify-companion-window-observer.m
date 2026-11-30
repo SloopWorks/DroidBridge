@@ -11,8 +11,8 @@ static NSArray<NSView *> *views(NSView *view) {
 }
 __attribute__((constructor)) static void observe(void) {
     NSTimeInterval began = NSProcessInfo.processInfo.systemUptime;
-    NSString *path = NSProcessInfo.processInfo.environment[@"DROIDBRIDGE_PREVIEW_OBSERVATIONS"];
-    NSString *expected = NSProcessInfo.processInfo.environment[@"DROIDBRIDGE_PREVIEW_TITLE"];
+    NSString *path = NSProcessInfo.processInfo.environment[@"DROIDALLY_PREVIEW_OBSERVATIONS"];
+    NSString *expected = NSProcessInfo.processInfo.environment[@"DROIDALLY_PREVIEW_TITLE"];
     unsetenv("DYLD_INSERT_LIBRARIES");
     if (!path.length || !expected.length) return;
     dispatch_async(dispatch_get_main_queue(), ^{

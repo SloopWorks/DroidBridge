@@ -1,6 +1,6 @@
 # Android companion capabilities and authority
 
-The companion is a normal Android 13+ application (`dev.droidbridge.companion`).
+The companion is a normal Android 13+ application (`com.sloopworks.droidally`).
 It complements the existing authorized ADB/scrcpy runtime; it cannot create trusted
 virtual displays, inject arbitrary input, power the phone display or bypass secure
 capture policy by virtue of being installed. AOSP restricts the app-streaming role

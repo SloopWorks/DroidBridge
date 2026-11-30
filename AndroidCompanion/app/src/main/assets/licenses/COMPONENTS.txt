@@ -1,4 +1,4 @@
-DroidBridge Android companion — third-party components
+DroidAlly Android companion — third-party components
 
 ZXing Core 3.5.3 — Copyright ZXing authors. Apache License 2.0.
 https://github.com/zxing/zxing/tree/zxing-3.5.3

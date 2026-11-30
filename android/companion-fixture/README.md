@@ -1,6 +1,6 @@
 # Companion boundary verification fixture
 
-Original test-only Android application, package `dev.droidbridge.companionfixture`.
+Original test-only Android application, package `com.sloopworks.droidally.companionfixture`.
 It is not bundled into the shipping Mac app or companion APK.
 
 Build without installing: `scripts/build-companion-fixture.sh`.
@@ -33,7 +33,7 @@ prove a reply or transfer. Record receiver identity and terminal receipts while
 excluding pairing secrets, credentials and unrelated user data from evidence.
 
 `ReceiveActivity` is a separate ordinary-UID Sharesheet recipient labeled
-**DroidBridge transfer verifier**. It hashes only explicitly received companion
+**DroidAlly transfer verifier**. It hashes only explicitly received companion
 content URIs (50 MiB ceiling), displays SHA-256/byte count/UID/grant status, and
 never writes or uploads the received bytes. A test-only `probe_uri` string starts
 an actual read without granting access, so the negative permission path is proved

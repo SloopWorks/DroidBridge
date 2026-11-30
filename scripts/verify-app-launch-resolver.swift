@@ -2,7 +2,7 @@ import AppKit
 import ImageIO
 import UniformTypeIdentifiers
 import Darwin
-import DroidBridgeCore
+import DroidAllyCore
 
 /// Executes shipping resolver helpers against metadata-only dependency fixtures.
 /// It never starts an Android session, opens a Mac app or modifies a managed catalog.
@@ -16,15 +16,15 @@ import DroidBridgeCore
         checks.append(message); print("PASS: \(message)")
     }
     static func app(_ suffix: String) -> AndroidApplication {
-        .init(packageName: "dev.droidbridge.resolver." + suffix, name: "Resolver " + suffix)
+        .init(packageName: "com.sloopworks.droidally.resolver." + suffix, name: "Resolver " + suffix)
     }
     static func makeCandidate(root: URL, name: String, app: AndroidApplication, serial: String,
                               backend: BackendKind, identifier: String) throws -> URL {
         let url = root.appendingPathComponent(name + ".app", isDirectory: true)
         let resources = url.appendingPathComponent("Contents/Resources", isDirectory: true)
         try FileManager.default.createDirectory(at: resources, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-        let info: [String: Any] = ["CFBundleIdentifier": identifier, "CFBundleExecutable": "DroidBridge",
-                                   "DroidBridgeWrapperFormat": 2, "CFBundleVersion": "fixture",
+        let info: [String: Any] = ["CFBundleIdentifier": identifier, "CFBundleExecutable": "DroidAlly",
+                                   "DroidAllyWrapperFormat": 2, "CFBundleVersion": "fixture",
                                    "CFBundleShortVersionString": "fixture"]
         try PropertyListSerialization.data(fromPropertyList: info, format: .binary, options: 0)
             .write(to: url.appendingPathComponent("Contents/Info.plist"))
@@ -63,11 +63,11 @@ import DroidBridgeCore
         let baseline = Set(try fm.contentsOfDirectory(atPath: root.path))
 
         let host = scope.root.appendingPathComponent("LeaseFixtureHost.app", isDirectory: true)
-        let executable = host.appendingPathComponent("Contents/MacOS/DroidBridge")
+        let executable = host.appendingPathComponent("Contents/MacOS/DroidAlly")
         try fm.createDirectory(at: executable.deletingLastPathComponent(), withIntermediateDirectories: true)
         try fm.createDirectory(at: host.appendingPathComponent("Contents/Resources"), withIntermediateDirectories: true)
         try fm.copyItem(at: URL(fileURLWithPath: "/usr/bin/true"), to: executable)
-        let hostInfo = ["CFBundleIdentifier": "app.droidbridge.leasefixture", "CFBundleExecutable": "DroidBridge",
+        let hostInfo = ["CFBundleIdentifier": "com.sloopworks.droidally.leasefixture", "CFBundleExecutable": "DroidAlly",
                         "CFBundleShortVersionString": "fixture", "CFBundleVersion": "fixture"]
         try PropertyListSerialization.data(fromPropertyList: hostInfo, format: .binary, options: 0)
             .write(to: host.appendingPathComponent("Contents/Info.plist"))
@@ -80,7 +80,7 @@ import DroidBridgeCore
             _ = try await MacAppWrapper.createOnDemand(application: application, device: device, backend: .native,
                                                        iconPNG: icon, hostBundleURL: host, destinationRoot: root)
         } catch {
-            wasBusy = error.localizedDescription.contains("Another DroidBridge process is preparing this app")
+            wasBusy = error.localizedDescription.contains("Another DroidAlly process is preparing this app")
         }
         let busyElapsed = ProcessInfo.processInfo.systemUptime - busyStart
         timings["heldLockBusySeconds"] = busyElapsed
@@ -128,7 +128,7 @@ import DroidBridgeCore
     static func run(scope: CompanionQAScope) async throws {
         let fm = FileManager.default
         let owner = try CompanionBrokerOwner.live(getpid()).unwrap("Current process identity unavailable")
-        try JSONEncoder().encode(DroidBridgePreferences(bulkWrapperOnboardingEnabled: false)).write(to: scope.preferencesURL)
+        try JSONEncoder().encode(DroidAllyPreferences(bulkWrapperOnboardingEnabled: false)).write(to: scope.preferencesURL)
         let catalog = ManagedAppCatalog(paths: scope.managedPaths)
         let manual = scope.root.appendingPathComponent("ManualApps", isDirectory: true)
         let missingHost = scope.root.appendingPathComponent("NoHost.app", isDirectory: true)
@@ -137,7 +137,7 @@ import DroidBridgeCore
         // A stopped manual candidate is searched before the cache. A later live
         // cache must win without touching the missing host or updating a wrapper.
         let preferred = app("livepreference")
-        let manualID = "app.droidbridge.wrapper." + preferred.packageName
+        let manualID = "com.sloopworks.droidally.wrapper." + preferred.packageName
         _ = try makeCandidate(root: manual, name: "Earlier stopped manual", app: preferred, serial: device.serial,
                               backend: .native, identifier: manualID)
         let cacheID = MacAppWrapper.onDemandIdentifier(device: device, application: preferred, backend: .native)
@@ -157,7 +157,7 @@ import DroidBridgeCore
                     "Live private cache wins over an earlier stopped manual candidate")
 
         let otherPhone = app("wrongserial")
-        let otherPhoneID = "app.droidbridge.wrapper." + otherPhone.packageName
+        let otherPhoneID = "com.sloopworks.droidally.wrapper." + otherPhone.packageName
         let otherPhoneURL = try makeCandidate(root: manual, name: "Different phone", app: otherPhone, serial: "emulator-5582",
                                              backend: .native, identifier: otherPhoneID)
         let phoneResult = try await AppLaunchResolver.find(device: device, app: otherPhone, backend: .native,
@@ -166,7 +166,7 @@ import DroidBridgeCore
         try require(phoneResult == nil, "A live-looking manual wrapper saved for a different serial is ignored")
 
         let otherBackend = app("wrongbackend")
-        let otherBackendID = "app.droidbridge.wrapper." + otherBackend.packageName
+        let otherBackendID = "com.sloopworks.droidally.wrapper." + otherBackend.packageName
         let otherBackendURL = try makeCandidate(root: manual, name: "Different backend", app: otherBackend, serial: device.serial,
                                                backend: .scrcpy, identifier: otherBackendID)
         let backendResult = try await AppLaunchResolver.find(device: device, app: otherBackend, backend: .native,
@@ -190,7 +190,7 @@ import DroidBridgeCore
                     "One package has distinct private cache directories for each phone and backend")
 
         let malformed = app("malformed")
-        let malformedID = "app.droidbridge.wrapper." + malformed.packageName
+        let malformedID = "com.sloopworks.droidally.wrapper." + malformed.packageName
         let brokenPlist = try makeCandidate(root: manual, name: "Broken plist", app: malformed, serial: device.serial,
                                            backend: .native, identifier: malformedID)
         try Data("not a property list".utf8).write(to: brokenPlist.appendingPathComponent("Contents/Info.plist"))
@@ -225,11 +225,11 @@ import DroidBridgeCore
     static func main() async {
         do {
             guard let scope = CompanionQAScope.current, scope.serial == device.serial,
-                  scope.root.path.hasPrefix("/private/tmp/droidbridge-resolver.") else {
+                  scope.root.path.hasPrefix("/private/tmp/droidally-resolver.") else {
                 throw BridgeError.message("Dedicated private resolver QA root and emulator-5580 scope required")
             }
             try await run(scope: scope)
-            guard let path = ProcessInfo.processInfo.environment["DROIDBRIDGE_RESOLVER_EVIDENCE"] else {
+            guard let path = ProcessInfo.processInfo.environment["DROIDALLY_RESOLVER_EVIDENCE"] else {
                 throw BridgeError.message("Resolver evidence directory required")
             }
             let report: [String: Any] = ["passed": checks, "checkCount": checks.count,

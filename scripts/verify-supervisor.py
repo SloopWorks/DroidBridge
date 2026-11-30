@@ -2,14 +2,14 @@
 """Actual child crash/signal tests; uses no Android device or shared daemon."""
 import json, os, pathlib, signal, subprocess, sys, tempfile, time
 root = pathlib.Path(__file__).resolve().parents[1]
-helper = root / '.build/debug/DroidBridgeSupervisor'
+helper = root / '.build/debug/DroidAllySupervisor'
 if not helper.is_file():
-    subprocess.run(['swift', 'build', '--product', 'DroidBridgeSupervisor'], cwd=root, check=True)
+    subprocess.run(['swift', 'build', '--product', 'DroidAllySupervisor'], cwd=root, check=True)
 out = root / 'verification/supervisor'
 out.mkdir(parents=True, exist_ok=True)
 results = []
 for mode in ('parent-crash', 'supervisor-terminate'):
-    with tempfile.TemporaryDirectory(prefix='droidbridge-supervisor-') as temp:
+    with tempfile.TemporaryDirectory(prefix='droidally-supervisor-') as temp:
         temp = pathlib.Path(temp)
         calls = temp / 'cleanup.jsonl'
         fake = temp / 'adb'
@@ -57,7 +57,7 @@ time.sleep(60)
                 except ProcessLookupError: pass
 # A GUI may die before the helper gets its first CPU slice. Cleanup still owns
 # resources already allocated before spawn; no application child may be launched.
-with tempfile.TemporaryDirectory(prefix='droidbridge-supervisor-late-') as temp:
+with tempfile.TemporaryDirectory(prefix='droidally-supervisor-late-') as temp:
     temp = pathlib.Path(temp)
     calls = temp / 'cleanup.jsonl'
     fake = temp / 'adb'

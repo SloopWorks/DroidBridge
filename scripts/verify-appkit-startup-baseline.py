@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Compile, or explicitly run, isolated public-AppKit startup lower bounds.
 
-No ADB, companion broker, DroidBridge module or product preference is used.
+No ADB, companion broker, DroidAlly module or product preference is used.
 Compilation is the default. --run opens transient windows and requires the
 engineering team's separate quiet GUI handoff. This harness does not grant it.
 """
@@ -69,7 +69,7 @@ def main():
         app = output / f'AppKitBaseline-{kind}.app'
         executable = app / 'Contents/MacOS/AppKitBaseline'
         executable.parent.mkdir(parents=True, mode=0o700)
-        info = {'CFBundleIdentifier': f'dev.sloopworks.DroidBridge.StartupBaseline.{scope}.{kind}',
+        info = {'CFBundleIdentifier': f'com.sloopworks.droidally.StartupBaseline.{scope}.{kind}',
                 'CFBundleExecutable': executable.name, 'CFBundleName': f'AppKit Baseline {kind}',
                 'CFBundlePackageType': 'APPL', 'CFBundleVersion': '1', 'NSHighResolutionCapable': True,
                 'LSMinimumSystemVersion': '26.0', 'NSPrincipalClass': 'NSApplication'}
@@ -92,7 +92,7 @@ def main():
               'macos': run(['sw_vers']).stdout, 'architecture': platform.machine(),
               'hardware_model_cpu_memory': run(['sysctl', '-n', 'hw.model', 'hw.physicalcpu', 'hw.memsize']).stdout.splitlines(),
               'compiler': run(['xcrun', 'swiftc', '--version']).stdout,
-              'scope': 'Standalone lower bounds, no DroidBridge, ADB, companion broker, product preferences, Android session, or video',
+              'scope': 'Standalone lower bounds, no DroidAlly, ADB, companion broker, product preferences, Android session, or video',
               'sampling': 'Fresh process each sample, OS and filesystem caches uncontrolled; public NSWindow visibility polled every10ms by the identical passive product observer; includes spawn/dyld, not WindowServer paint or input readiness',
               'sources': {name: digest(repo/'scripts'/name) for name in source_names},
               'variants': variants, 'rows': []}
@@ -109,7 +109,7 @@ def main():
                 sample_root.mkdir(mode=0o700)
                 observation, phases = sample_root/'observation.json', sample_root/'phases.json'
                 env = os.environ.copy()
-                env.update(DYLD_INSERT_LIBRARIES=str(observer), DROIDBRIDGE_PREVIEW_OBSERVATIONS=str(observation), DROIDBRIDGE_PREVIEW_TITLE='DroidBridge AppKit Baseline')
+                env.update(DYLD_INSERT_LIBRARIES=str(observer), DROIDALLY_PREVIEW_OBSERVATIONS=str(observation), DROIDALLY_PREVIEW_TITLE='DroidAlly AppKit Baseline')
                 with (sample_root/'stderr.log').open('wb') as log:
                     began = time.monotonic()
                     child = subprocess.Popen([variants[kind]['executable'], str(sample_root), str(phases)], env=env, stdout=log, stderr=log)

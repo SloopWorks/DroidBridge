@@ -1,5 +1,5 @@
 <resources>
-    <style name="Theme.DroidBridge" parent="Theme.Material3.DayNight.NoActionBar">
+    <style name="Theme.DroidAlly" parent="Theme.Material3.DayNight.NoActionBar">
         <item name="colorPrimary">@color/bridge_primary</item>
         <item name="colorOnPrimary">@color/bridge_on_primary</item>
         <item name="colorPrimaryContainer">@color/bridge_primary_container</item>

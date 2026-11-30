@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Run the installed GUI's automatic migration on the accepted emulator cohort.
 
-Requires exclusive ownership of DroidBridge (quit its main GUI/wrappers first).
+Requires exclusive ownership of DroidAlly (quit its main GUI/wrappers first).
 It does not start an Android device, change preferences, or create new apps.
 The accepted catalog must contain only the task-owned emulator-5580 cohort.
 """
@@ -9,8 +9,8 @@ import hashlib, json, pathlib, plistlib, re, subprocess, tempfile, time
 from urllib.parse import unquote, urlparse
 
 home = pathlib.Path.home()
-app = home / 'Applications/DroidBridge.app'
-support = home / 'Library/Application Support/DroidBridge/ManagedApps.noindex'
+app = home / 'Applications/DroidAlly.app'
+support = home / 'Library/Application Support/DroidAlly/ManagedApps.noindex'
 catalog = support / 'catalog.json'
 out = pathlib.Path('verification/clean-app-names')
 out.mkdir(parents=True, exist_ok=True)
@@ -18,8 +18,8 @@ def path(value): return pathlib.Path(unquote(urlparse(value).path))
 def sha(file): return hashlib.sha256(file.read_bytes()).hexdigest()
 def run(*args): return subprocess.check_output(args, text=True, stderr=subprocess.STDOUT, timeout=20)
 def unsigned(file):
-    with tempfile.TemporaryDirectory(prefix='droidbridge-name-code-') as directory:
-        copy = pathlib.Path(directory) / 'DroidBridge'
+    with tempfile.TemporaryDirectory(prefix='droidally-name-code-') as directory:
+        copy = pathlib.Path(directory) / 'DroidAlly'
         copy.write_bytes(file.read_bytes())
         run('/usr/bin/codesign', '--remove-signature', str(copy))
         return sha(copy)
@@ -30,8 +30,8 @@ before = json.loads(catalog.read_text())
 assert before['records'] and not before['reservations'] and not before['publications']
 assert all(r['deviceSerial'] == 'emulator-5580' and hashed(r) and (r.get('namingVersion') or 1) < 2 for r in before['records'].values())
 info = plistlib.loads((app / 'Contents/Info.plist').read_bytes())
-assert info['DroidBridgeManagedNamingVersion'] == 2
-old_plist = plistlib.loads((home / 'Library/LaunchAgents/app.droidbridge.availability.plist').read_bytes())
+assert info['DroidAllyManagedNamingVersion'] == 2
+old_plist = plistlib.loads((home / 'Library/LaunchAgents/com.sloopworks.droidally.availability.plist').read_bytes())
 old_helper = old_plist['ProgramArguments'][0]
 saved = {}
 for key, record in before['records'].items():
@@ -42,7 +42,7 @@ for key, record in before['records'].items():
 (out / 'old-helper.txt').write_text(old_helper)
 samples, phase1, first_clean = [], None, None
 host_log = (out / 'installed-migration-host.log').open('w')
-child = subprocess.Popen([str(app / 'Contents/MacOS/DroidBridge'), '--serial', 'emulator-5580'], stdout=host_log, stderr=subprocess.STDOUT)
+child = subprocess.Popen([str(app / 'Contents/MacOS/DroidAlly'), '--serial', 'emulator-5580'], stdout=host_log, stderr=subprocess.STDOUT)
 start = time.monotonic()
 try:
     deadline = start + 240
@@ -63,14 +63,14 @@ try:
             (out / 'phase1-catalog.json').write_text(json.dumps(current, indent=2))
         if clean:
             assert not old, 'Clean names published before incompatible readers upgraded'
-            new_plist = plistlib.loads((home / 'Library/LaunchAgents/app.droidbridge.availability.plist').read_bytes())
+            new_plist = plistlib.loads((home / 'Library/LaunchAgents/com.sloopworks.droidally.availability.plist').read_bytes())
             assert new_plist['ProgramArguments'][0] != old_helper, 'Old helper was not replaced'
             if first_clean is None: first_clean = sample
         if clean == len(rows) and not current['publications'] and not current['reservations']: break
         time.sleep(0.2)
     else: raise AssertionError('Automatic migration did not complete in 240s')
     assert phase1 is not None, 'Did not observe compatibility-only pass'
-    payload = unsigned(app / 'Contents/MacOS/DroidBridge')
+    payload = unsigned(app / 'Contents/MacOS/DroidAlly')
     for key, record in current['records'].items():
         prior = saved[key]
         assert record['bundleIdentifier'] == prior['record']['bundleIdentifier']
@@ -80,12 +80,12 @@ try:
         assert sha(resources / 'AndroidApp.png') == prior['icon']
         config = json.loads((resources / 'launch.json').read_text())
         assert {k:v for k,v in config.items() if k != 'managed_generation'} == {k:v for k,v in prior['config'].items() if k != 'managed_generation'}
-        assert unsigned(bundle(record) / 'Contents/MacOS/DroidBridge') == payload
+        assert unsigned(bundle(record) / 'Contents/MacOS/DroidAlly') == payload
         run('/usr/bin/codesign', '--verify', '--deep', '--strict', str(bundle(record)))
         old = prior['record']
         backup = support / f"backups/{old['deviceHash']}/{old['packageName']}-{old['generation']}.app"
         assert backup.exists(), 'Original generation was not retained'
-    report = {'passed': True, 'installed_version': info['CFBundleShortVersionString'], 'installed_build': info['CFBundleVersion'], 'installed_main_sha256': sha(app / 'Contents/MacOS/DroidBridge'), 'unsigned_payload_sha256': payload, 'cohort': len(saved), 'seconds': round(time.monotonic()-start, 3), 'first_clean': first_clean, 'samples': samples, 'old_helper': old_helper, 'new_helper': new_plist['ProgramArguments'][0], 'icons_config_ids_preserved': True, 'strict_signatures': True, 'old_generations_retained': True, 'phone_required': False}
+    report = {'passed': True, 'installed_version': info['CFBundleShortVersionString'], 'installed_build': info['CFBundleVersion'], 'installed_main_sha256': sha(app / 'Contents/MacOS/DroidAlly'), 'unsigned_payload_sha256': payload, 'cohort': len(saved), 'seconds': round(time.monotonic()-start, 3), 'first_clean': first_clean, 'samples': samples, 'old_helper': old_helper, 'new_helper': new_plist['ProgramArguments'][0], 'icons_config_ids_preserved': True, 'strict_signatures': True, 'old_generations_retained': True, 'phone_required': False}
     (out / 'migration-result.json').write_text(json.dumps(report, indent=2)+'\n')
     (out / 'after.json').write_text(json.dumps(current, indent=2))
     print(json.dumps(report, indent=2), flush=True)

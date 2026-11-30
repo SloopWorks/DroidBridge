@@ -17,7 +17,7 @@ import AppKit
         let output = URL(fileURLWithPath: CommandLine.arguments[2], isDirectory: true)
         guard !FileManager.default.fileExists(atPath: output.path) else { throw NSError(domain: "Fresh evidence directory required", code: 3) }
         let content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true)
-        let expected: Set<String> = companionOnly ? ["DroidBridge Companion"] : ["Input Alpha", "Input Beta"]
+        let expected: Set<String> = companionOnly ? ["DroidAlly Companion"] : ["Input Alpha", "Input Beta"]
         let windows = content.windows.filter { pids.contains($0.owningApplication?.processID ?? 0) && expected.contains($0.title ?? "") && $0.windowLayer == 0 }
         guard windows.count == expected.count, Set(windows.compactMap(\.title)) == expected else { throw NSError(domain: "Exact expected owned windows required", code: 4) }
         let bounds = windows.reduce(CGRect.null) { $0.union($1.frame) }

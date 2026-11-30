@@ -212,7 +212,7 @@ the state lock, rechecks trust, and atomically publishes a received item. No
 automatic extraction/execution. Cancellation/expiry/revocation deletes private
 staging. Downloads use `GET /v1/transfers/<id>/chunks/<index>` under the same caps.
 
-Mac delivery assistance defaults to the public DroidBridge release page plus
+Mac delivery assistance defaults to the public DroidAlly release page plus
 installation/pairing instructions. Optional offline DMG delivery uses the same
 explicit transfer mechanism with a separately declared installer size cap and
 user confirmation; a phone cannot install macOS software. Never bundle an

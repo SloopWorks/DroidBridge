@@ -2,7 +2,7 @@
 
 Implementation: `CompanionBrokerIPCClient`, `CompanionBrokerService`,
 `CompanionBrokerRegistry`, `CompanionBrokerInstaller` in Core; executable
-`DroidBridgeCompanionBroker`. This service is separate from Spotlight onboarding.
+`DroidAllyCompanionBroker`. This service is separate from Spotlight onboarding.
 It runs without AppKit and is the only phone HTTP and Keychain owner.
 
 ```swift

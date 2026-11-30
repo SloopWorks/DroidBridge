@@ -22,11 +22,11 @@ repo = Path(__file__).resolve().parent.parent
 app = args.app.resolve()
 evidence = args.evidence.resolve()
 evidence.mkdir(parents=True, exist_ok=True)
-root = Path(tempfile.mkdtemp(prefix="droidbridge-quick-cold-", dir="/private/tmp"))
+root = Path(tempfile.mkdtemp(prefix="droidally-quick-cold-", dir="/private/tmp"))
 root.chmod(0o700)
-executable = app / "Contents/MacOS/DroidBridge"
+executable = app / "Contents/MacOS/DroidAlly"
 adb = app / "Contents/Resources/Runtime/bin/adb"
-helper = app / "Contents/Resources/Runtime/bin/DroidBridgeAvailability"
+helper = app / "Contents/Resources/Runtime/bin/DroidAllyAvailability"
 commands = []
 
 
@@ -61,7 +61,7 @@ def running_video():
                 value = json.loads(line)
             except json.JSONDecodeError:
                 continue
-            if value.get("state") == "running" and value.get("package") == "dev.droidbridge.screen":
+            if value.get("state") == "running" and value.get("package") == "com.sloopworks.droidally.screen":
                 return str(path)
     return None
 
@@ -81,7 +81,7 @@ preferences = {"enabled": False, "target": "screen", "serial": "emulator-5580", 
 (root / "preferences.json").write_text(json.dumps({"bulkWrapperOnboardingEnabled": False, "deviceAudioRoutes": {"emulator-5580": "phone"}}))
 helper_args = [helper, "--adb", adb, "--private-root", root / "ManagedApps.noindex", "--active-root", root / "Applications", "--preferences", root / "preferences.json", "--log", root / "helper.jsonl", "--companion-qa-root", root, "--serial", "emulator-5580"]
 run([*helper_args, "--once"])
-assert not owned_pids(), "Disabled helper opened DroidBridge"
+assert not owned_pids(), "Disabled helper opened DroidAlly"
 preferences["enabled"] = True
 (root / "quick-open.json").write_text(json.dumps(preferences))
 helper_log = (evidence / "cold-helper.log").open("w")
@@ -89,14 +89,14 @@ helper_process = subprocess.Popen([str(x) for x in helper_args], stdout=helper_l
 emulator_log = (evidence / "cold-emulator.log").open("w")
 try:
     time.sleep(1)
-    assert not owned_pids(), "Missing saved device opened DroidBridge"
+    assert not owned_pids(), "Missing saved device opened DroidAlly"
     began = time.monotonic()
     emulator = subprocess.Popen([str(repo / "scripts/android-emulator.sh")], cwd=repo, stdout=emulator_log, stderr=subprocess.STDOUT)
     print("Started dedicated emulator; waiting for automatic app launch", flush=True)
     observed = wait("automatic exact-host launch", owned_pids, seconds=120)
     opened_seconds = time.monotonic() - began
     assert len(observed) == 1, "Duplicated automatic host launch"
-    run([adb, "-s", "emulator-5580", "shell", "am", "start", "-n", "dev.droidbridge.testapp20261121/.MainActivity"])
+    run([adb, "-s", "emulator-5580", "shell", "am", "start", "-n", "com.sloopworks.droidally.companionfixture/.MainActivity"])
     video_log = wait("real current-screen decoded video", running_video, seconds=45)
     time.sleep(3)
     assert owned_pids() == observed, "Repeated polling launched another main app"

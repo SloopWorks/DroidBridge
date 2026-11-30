@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Bounded, explicit no-device transport/readiness fixture for launch UX QA."""
 import json,os,pathlib,socket,struct,subprocess,sys,threading,time
-modepath=pathlib.Path(os.environ['DROIDBRIDGE_QA_MODE'])
+modepath=pathlib.Path(os.environ['DROIDALLY_QA_MODE'])
 if len(sys.argv)>1 and sys.argv[1]=='serve':
  ready=pathlib.Path(str(modepath)+'.port');pathlib.Path(str(modepath)+'.listener-pid').write_text(str(os.getpid()))
  with open(str(modepath)+'.listener-pids','a') as ids:ids.write(str(os.getpid())+'\n')
@@ -24,8 +24,8 @@ if len(sys.argv)>1 and sys.argv[1]=='serve':
     video.sendall(bytes(64)+b'h264');pathlib.Path(str(modepath)+'.handshake').touch()
     until=time.monotonic()+5
     while not pathlib.Path(str(modepath)+'.allow-frame').exists() and time.monotonic()<until:time.sleep(.01)
-    packet=pathlib.Path(os.environ['DROIDBRIDGE_QA_H264']).read_bytes()
-    black=pathlib.Path(os.environ['DROIDBRIDGE_QA_BLACK_H264']).read_bytes()
+    packet=pathlib.Path(os.environ['DROIDALLY_QA_H264']).read_bytes()
+    black=pathlib.Path(os.environ['DROIDALLY_QA_BLACK_H264']).read_bytes()
     video.sendall(struct.pack('>QI',0,len(black))+black)
     pathlib.Path(str(modepath)+'.black-sent').touch()
     until=time.monotonic()+8
@@ -46,7 +46,7 @@ elif args[:2]==['shell','getprop']:
  if mode=='delayed-readiness':pathlib.Path(str(modepath)+'.readiness').touch();time.sleep(.5)
  print(1)
 elif args[:4]==['shell','cmd','package','path']:print('package:/system/framework/framework-res.apk')
-elif args[:4]==['shell','cmd','package','resolve-activity']:print('dev.droidbridge.testapp/.MainActivity')
+elif args[:4]==['shell','cmd','package','resolve-activity']:print('com.sloopworks.droidally.testapp/.MainActivity')
 elif args[:2]==['forward','tcp:0']:
  ready=pathlib.Path(str(modepath)+'.port');ready.unlink(missing_ok=True)
  subprocess.Popen([sys.executable,str(pathlib.Path(__file__).resolve()),'serve',str(modepath)],stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,close_fds=True)
