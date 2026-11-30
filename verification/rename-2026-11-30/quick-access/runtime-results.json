@@ -1,0 +1,35 @@
+{
+  "cleanup" : "No extra ADB forwards or displays; owned wrapper terminated",
+  "connection_edges" : "Disabled\/other-device\/booting ignored; ready edge opens once; readiness flaps do not refocus; disconnect\/reconnect rearms",
+  "control_focus" : {
+    "active" : true,
+    "frontmost_pid" : 79215,
+    "key_window" : true,
+    "qa_pid" : 79215
+  },
+  "disabled_during_app_preparation" : "No late Launch Services handoff",
+  "disconnected" : "Disconnected QA is disconnected. Reconnect it, then choose Window → Quick Access to retry.",
+  "display_counts" : {
+    "after_device_info_lines" : 1,
+    "before_device_info_lines" : 1
+  },
+  "mirror" : {
+    "changing_pixel_hashes" : [
+      "306c61c0c71b9924604801e7d0f9790ddce63af348100e02c0b17501842e1701",
+      "708c0ce3a4270f3435cc4808bce870c64bfd743998265d910a1a11cbf08898ce"
+    ],
+    "decoded_several_frames_seconds" : 1.4137579166563228,
+    "frames" : 40,
+    "height" : 1920,
+    "log" : "\/private\/tmp\/droidally-quick-open.casFBi\/Logs\/session-9E0417C0-3882-4302-B4C8-9D175DDB7D6F.log",
+    "same_window_on_reopen" : true,
+    "width" : 1080
+  },
+  "missing_app" : "Missing QA App is no longer available on Dedicated Android 15 emulator. Choose another app in Settings → General.",
+  "specific_app" : {
+    "actual_running_video" : true,
+    "bundle" : "\/tmp\/droidally-quick-open.casFBi\/Launchers.noindex\/5e6f2505624f8523ae5b4121\/native\/com.sloopworks.droidally.companionfixture\/Companion Verification.app",
+    "pid" : 79663,
+    "same_pid_on_reopen" : true
+  }
+}

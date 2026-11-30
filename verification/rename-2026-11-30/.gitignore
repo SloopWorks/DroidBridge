@@ -1,0 +1,13 @@
+*
+!*/
+!.gitignore
+!REPORT.md
+!corresponding-source-audit.json
+!installed-native-rerun/results.json
+!installed-native-rerun/native-session.log.jsonl
+!quick-access/runtime-results.json
+!telemetry/swift-worker-results.json
+!telemetry-appkit/appkit-runtime-results.json
+!telemetry-appkit/receiver-readback.json
+!telemetry-appkit/wire-captures.json
+!checksums.log
