@@ -31,7 +31,9 @@ Support and release discovery use that existing repository and expect
 DroidAlly asset names. A future repository move must update the pinned
 producer and both consumer URL policies together.
 
-Shipyard Deploy uses the `droidally` project with NOTIFY channel rules. Android
-diagnostics use SWIP's local-only `droidally` source. The opt-in desktop aggregate
-contract uses `/v1/droidally/usage` with the same counters and consent semantics.
-Default desktop builds ship with remote usage delivery disabled.
+Shipyard Deploy configuration targets the `droidally` project with `NOTIFY`
+channel rules. See [administrator registration](../companion/SLOOPWORKS_INTEGRATION.md#administrator-registration)
+for the development server setup. Android diagnostics use SWIP's local-only
+`droidally` source. The opt-in desktop aggregate contract uses
+`/v1/droidally/usage` with the same counters and consent semantics. Default
+desktop builds ship with remote usage delivery disabled.

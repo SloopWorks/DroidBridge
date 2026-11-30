@@ -31,6 +31,7 @@ for the effect on existing installs.
 | SWIP schema validation and generated Kotlin/TypeScript checks | Schema lint, generated-file comparison, three TypeScript tests, four collector tests and the local Worker/D1 test passed | `swip-schema-check-merged.log`, `swip-schema-tests-retry.log`, `swip-collector-tests.log`, `swip-worker-tests.log` |
 | `shipyard-deploy inspect` on the development APK | Verified application ID, APK signer and build provenance | `shipyard-deploy-inspect.log` |
 | `shipyard-deploy onboard --yes --json` with isolated staging directory | Server reachable with the saved publisher credential. Project creation refused with “admin only.” Repository config specifies NOTIFY channel rules | `shipyard-deploy-registration-retry.log` |
+| Administrator registration procedure against a local Shipyard Deploy Worker and fresh D1 | Created the `droidally` project, registered only the development package with the inspected APK signer, and created `main` with a `NOTIFY` ceiling and an empty head | [local registration readback](shipyard-administrator/registration-readback.json) |
 
 The first installed run found the wrapper's native window and frame in the app
 logs while its older verifier looked only inside the main app process. The

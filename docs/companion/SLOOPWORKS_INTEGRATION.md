@@ -75,14 +75,9 @@ repository's documented `publishToMavenLocal` when absent.
 
 `shipyard-deploy doctor --json` selects an already authenticated development
 control plane, `https://shipyard-deploy-dev.patjackson52.workers.dev`. Repository
-configuration does not grant trust or hold credentials. Configured channels use NOTIFY so publication does not demand automatic
-install. The CLI onboarding implementation currently creates its initial main
-channel with AUTO_INSTALL_WHEN_ALLOWED; if administrative registration later
-succeeds, inspect and lower that ceiling to NOTIFY before publishing. `onboard --apk ... --yes` registers
-only the development package/signature; publication keeps build instance UUID,
-provenance SHA, Git commit and APK SHA separate. No public release, production
-service deployment, device enrollment, or physical-phone operation follows from
-this development configuration.
+configuration does not grant trust or hold credentials. Both channel rules use
+`NOTIFY`. Publication keeps the build instance UUID, provenance SHA, Git
+commit and APK SHA separate.
 
 ## Evidence map
 
@@ -113,6 +108,56 @@ for both channel rules. Keep the server's main-channel ceiling at NOTIFY.
 See the [registration and inspection logs](../../verification/rename-2026-11-30/).
 The earlier evidence below describes DroidBridge artifacts under their original
 identities.
+
+### Administrator registration
+
+Run these commands from `AndroidCompanion` using a development APK signed with
+the certificate this project will use for updates. A per-developer debug key
+will accept updates only from builds signed with that same key. Supply
+`SHIPYARD_DROIDALLY_ADMIN_TOKEN` in the operator's shell through the approved
+credential store. The commands pass it through standard input to curl.
+
+Set the main channel to `NOTIFY` when creating it. The CLI's `onboard --yes`
+would create it with `AUTO_INSTALL_WHEN_ALLOWED` on this server version.
+
+```bash
+set -euo pipefail
+: "${SHIPYARD_DROIDALLY_ADMIN_TOKEN:?Load the development administrator credential}"
+deploy_url=${SHIPYARD_DROIDALLY_URL:-https://shipyard-deploy-dev.patjackson52.workers.dev}
+application_id=com.sloopworks.droidally.dev
+apk=app/build/outputs/apk/development/app-development.apk
+inspected=$(shipyard-deploy inspect "$apk" --json)
+signer=$(jq -er --arg app "$application_id" '
+  select(.build.application_id == $app and .build.variant == "development")
+  | .signing.cert_sha256 | select(test("^[a-f0-9]{64}$"))
+' <<< "$inspected")
+
+deploy_api() {
+    printf 'header = "Authorization: Bearer %s"\n' "$SHIPYARD_DROIDALLY_ADMIN_TOKEN" |
+        curl --config - -fsS --max-time 20 -H 'Content-Type: application/json' "$@"
+}
+
+deploy_api -X POST "$deploy_url/v1/projects" \
+  --data '{"slug":"droidally","display_name":"DroidAlly"}'
+deploy_api -X POST "$deploy_url/v1/projects/droidally/packages" \
+  --data "$(jq -nc --arg app "$application_id" --arg signer "$signer" \
+    '{application_id:$app,display_name:"DroidAlly Development",expected_signer_sha256:[$signer]}')"
+deploy_api -X POST "$deploy_url/v1/projects/droidally/packages/$application_id/channels" \
+  --data '{"name":"main","max_requested_mode":"NOTIFY"}'
+
+deploy_api "$deploy_url/v1/projects/droidally" |
+  jq -e --arg app "$application_id" --arg signer "$signer" '
+    .slug == "droidally" and .status == "active" and any(.packages[];
+      .application_id == $app and (.expected_signer_sha256 | index($signer) != null)
+      and any(.channels[]; .name == "main" and .max_requested_mode == "NOTIFY"))
+  '
+```
+
+If a create request returns HTTP 409, use the final GET to inspect the existing
+project, package, or channel. Resume with the missing requests after confirming
+that the registered signer and channel ceiling match the desired values.
+Verify with a publisher credential authorized for `droidally` using
+`shipyard-deploy status --json` and `shipyard-deploy channels list --json`.
 
 ## Current operational result (2026-10-30)
 

@@ -1,0 +1,13 @@
+{
+  "environment": "local workerd and isolated D1",
+  "worker_version": "0.1.0",
+  "procedure": "Administrator registration block in docs/companion/SLOOPWORKS_INTEGRATION.md",
+  "remote_registration": false,
+  "package": "com.sloopworks.droidally.dev",
+  "signers": [
+    "15a066e7bf2507cb0e4d5c24defcc97506eeff19b106cb7f76dfc0e92300876b"
+  ],
+  "project": "droidally",
+  "main_channel": "NOTIFY",
+  "published_head": null
+}
