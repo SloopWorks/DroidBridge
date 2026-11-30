@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
+<title>DroidAlly</title>
+<defs><linearGradient id="tile" x2="0" y2="1">
+  <stop stop-color="#182940"/><stop offset="1" stop-color="#10192d"/>
+</linearGradient></defs>
+<rect x="2" y="2" width="60" height="60" rx="14" fill="url(#tile)"/>
+<g transform="translate(7 7) scale(.78)"><g xmlns="http://www.w3.org/2000/svg" fill="none" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M28 21v-5a3 3 0 0 1 3-3h24a3 3 0 0 1 3 3v23a3 3 0 0 1-3 3H31m12 1v7m-7 0h14" stroke="#e4f5ef" stroke-width="4" />
+    <path d="M9 24h12a4 4 0 0 1 4 4v21a4 4 0 0 1-4 4H9a4 4 0 0 1-4-4V28a4 4 0 0 1 4-4Z" stroke="#e4f5ef" stroke-width="4" />
+    <path d="M15 43h8c8 0 9-13 18-13h5" stroke="#78e6b0" stroke-width="4.5" />
+  </g>
+  <circle xmlns="http://www.w3.org/2000/svg" cx="15" cy="43" r="2.8" fill="#78e6b0" />
+  <circle xmlns="http://www.w3.org/2000/svg" cx="46" cy="30" r="2.8" fill="#78e6b0" />
+</g>
+</svg>

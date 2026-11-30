@@ -27,6 +27,13 @@ enum DesktopWorkspaceSection: String, CaseIterable {
         case .delivery: return "info.circle"
         }
     }
+    var sidebarImage: NSImage {
+        if let image = NSImage(named: NSImage.Name("DroidAllySidebar-\(rawValue)")) {
+            image.isTemplate = true
+            return image
+        }
+        return NSImage(systemSymbolName: symbol, accessibilityDescription: nil) ?? NSImage()
+    }
     var companionPage: CompanionPage {
         switch self {
         case .apps: return .apps

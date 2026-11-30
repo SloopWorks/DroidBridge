@@ -236,7 +236,8 @@ import DroidAllyStreaming
     func numberOfRows(in tableView:NSTableView)->Int {sidebarSections.count}
     func tableView(_ tableView:NSTableView,viewFor tableColumn:NSTableColumn?,row:Int)->NSView? {
         guard sidebarSections.indices.contains(row) else {return nil}
-        let section=sidebarSections[row],cell=NSTableCellView();let text=NSTextField(labelWithString:section.title),image=NSImageView(image:NSImage(systemSymbolName:section.symbol,accessibilityDescription:nil) ?? NSImage())
+        let section=sidebarSections[row],cell=NSTableCellView();let text=NSTextField(labelWithString:section.title),image=NSImageView(image:section.sidebarImage)
+        image.setAccessibilityElement(false)
         text.font = .systemFont(ofSize:13);text.translatesAutoresizingMaskIntoConstraints=false;image.translatesAutoresizingMaskIntoConstraints=false;cell.addSubview(image);cell.addSubview(text);cell.textField=text;cell.imageView=image
         NSLayoutConstraint.activate([image.leadingAnchor.constraint(equalTo:cell.leadingAnchor,constant:8),image.centerYAnchor.constraint(equalTo:cell.centerYAnchor),image.widthAnchor.constraint(equalToConstant:20),image.heightAnchor.constraint(equalToConstant:18),text.leadingAnchor.constraint(equalTo:image.trailingAnchor,constant:8),text.trailingAnchor.constraint(equalTo:cell.trailingAnchor,constant:-8),text.centerYAnchor.constraint(equalTo:cell.centerYAnchor)])
         cell.setAccessibilityLabel(section.title);return cell

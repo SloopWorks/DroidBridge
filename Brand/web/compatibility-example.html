@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DroidAlly brand asset example</title>
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; background: #10192d; color: #eef8f4; font: 16px/1.55 system-ui, sans-serif; }
+  .hero { position: relative; isolation: isolate; min-height: min(68vw, 740px); display: grid; align-items: center; }
+  .hero picture { position: absolute; inset: 0; z-index: -1; }
+  .hero picture img { width: 100%; height: 100%; object-fit: cover; object-position: center; }
+  .copy { width: min(42%, 560px); padding: 40px 0 50px clamp(24px, 5vw, 84px); }
+  .brand { display: block; width: 216px; height: auto; }
+  h1 { max-width: 12ch; font-size: clamp(28px, 4.5vw, 72px); line-height: 1.05; letter-spacing: -.04em; }
+  .copy p { max-width: 36ch; }
+  footer { display: grid; gap: 12px; padding: clamp(24px, 5vw, 84px); color: #bdcfd0; }
+  figure { display: flex; align-items: center; gap: 20px; margin: 0; }
+  figcaption { max-width: 62ch; }
+  a { color: #92eabd; }
+  small { display: block; }
+  @media (max-width: 730px) {
+    .hero { display: flex; flex-direction: column; align-items: stretch; min-height: 0; }
+    .hero picture { position: static; order: 2; }
+    .hero picture img { display: block; height: auto; }
+    .copy { width: 100%; padding: 28px 24px 8px; }
+    figure { align-items: flex-start; flex-direction: column; }
+  }
+</style>
+<main class="hero">
+  <div class="copy">
+    <img class="brand" src="droidally-wordmark-dark.svg" width="253" height="64" alt="DroidAlly">
+    <h1>Your phone apps on your desktop</h1>
+    <p>Open Android™ apps in their own windows. Works with Apple silicon Mac computers running macOS 26 or later.</p>
+  </div>
+  <picture>
+    <source media="(max-width: 730px)" srcset="hero-mobile.webp" width="1024" height="1024">
+    <img src="hero-wide.webp" width="1536" height="1024" alt="A phone connected to three separate app windows on a desktop display">
+  </picture>
+</main>
+<footer>
+  <figure>
+    <img src="third-party/android-robot-head.svg" width="76" height="45" alt="Android robot">
+    <figcaption>The Android robot is reproduced or modified from work created and shared by Google and used according to terms described in the <a href="https://creativecommons.org/licenses/by/3.0/">Creative Commons 3.0 Attribution License</a>.</figcaption>
+  </figure>
+  <small>Android is a trademark of Google LLC. Mac and macOS are trademarks of Apple Inc., registered in the U.S. and other countries and regions.</small>
+</footer>
+</html>

@@ -104,6 +104,7 @@ rm -rf "$RUNTIME_STAGE"
 RUNTIME="$APP/Contents/Resources/Runtime"
 
 if [ -f Resources/DroidAlly.icns ]; then cp Resources/DroidAlly.icns "$APP/Contents/Resources/"; fi
+cp Resources/SidebarIcons/*.png "$APP/Contents/Resources/"
 for file in README.md PRIVACY.md SUPPORT.md SECURITY.md ARCHITECTURE.md BUILD.md TESTING.md COMPATIBILITY.md KNOWN_ISSUES.md PIXEL_VERIFICATION.md THIRD_PARTY.md WRAPPER_DESIGN.md APP_ONBOARDING_DESIGN.md LAUNCHER_UX_DESIGN.md AUDIO_DESIGN.md; do
     if [ -f "$file" ]; then cp "$file" "$APP/Contents/Resources/"; fi
 done
