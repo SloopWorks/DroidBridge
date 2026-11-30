@@ -152,7 +152,7 @@ final class CompanionBoundaryTests: XCTestCase {
     }
     func testLegacyUnpinnedKeychainRecordRequiresPairingBeforeTransport() throws {
         let device = UUID().uuidString.lowercased()
-        let service = "dev.sloopworks.DroidAlly.companion.v1" + (CompanionQAScope.current?.keychainServiceSuffix ?? "")
+        let service = "com.sloopworks.droidally.companion.v1" + (CompanionQAScope.current?.keychainServiceSuffix ?? "")
         let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service, kSecAttrAccount as String: device, kSecValueData as String: Data(credential.utf8)]
         XCTAssertEqual(SecItemAdd(query as CFDictionary, nil), errSecSuccess)
         defer { try? CompanionCredentialStore.remove(deviceID: device) }

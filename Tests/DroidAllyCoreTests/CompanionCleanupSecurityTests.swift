@@ -65,7 +65,7 @@ final class CompanionCleanupSecurityTests: XCTestCase {
         defer { peer.close(); try? CompanionCredentialStore.remove(deviceID: peer.deviceID); try? CompanionCredentialStore.remove(deviceID: staleID) }
         try CompanionCredentialStore.save(.init(deviceID: peer.deviceID, trustID: peer.trustID, credential: String(repeating: "A", count: 43), serverPin: peer.serverPin))
         let legacyQuery: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: "dev.sloopworks.DroidAlly.companion.v1" + (CompanionQAScope.current?.keychainServiceSuffix ?? ""),
+            kSecAttrService as String: "com.sloopworks.droidally.companion.v1" + (CompanionQAScope.current?.keychainServiceSuffix ?? ""),
             kSecAttrAccount as String: staleID, kSecValueData as String: Data(String(repeating: "B", count: 43).utf8),
             kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly]
         XCTAssertEqual(SecItemAdd(legacyQuery as CFDictionary, nil), errSecSuccess)

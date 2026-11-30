@@ -69,7 +69,7 @@ def main():
         app = output / f'AppKitBaseline-{kind}.app'
         executable = app / 'Contents/MacOS/AppKitBaseline'
         executable.parent.mkdir(parents=True, mode=0o700)
-        info = {'CFBundleIdentifier': f'dev.sloopworks.DroidAlly.StartupBaseline.{scope}.{kind}',
+        info = {'CFBundleIdentifier': f'com.sloopworks.droidally.StartupBaseline.{scope}.{kind}',
                 'CFBundleExecutable': executable.name, 'CFBundleName': f'AppKit Baseline {kind}',
                 'CFBundlePackageType': 'APPL', 'CFBundleVersion': '1', 'NSHighResolutionCapable': True,
                 'LSMinimumSystemVersion': '26.0', 'NSPrincipalClass': 'NSApplication'}

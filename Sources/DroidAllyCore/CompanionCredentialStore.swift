@@ -25,7 +25,7 @@ public enum CompanionCredentialStore {
     // This public legacy API denies interaction for this broker process without
     // widening any item's ACL. Refuse work if that policy cannot be established.
     private static let noInteractionStatus = SecKeychainSetUserInteractionAllowed(false)
-    private static var service: String { "dev.sloopworks.DroidAlly.companion.v1" + (CompanionQAScope.current?.keychainServiceSuffix ?? "") }
+    private static var service: String { "com.sloopworks.droidally.companion.v1" + (CompanionQAScope.current?.keychainServiceSuffix ?? "") }
     private static func query(_ deviceID: String) throws -> [String: Any] {
         guard noInteractionStatus == errSecSuccess else { throw CompanionBoundaryError("credential_unavailable", "The companion service could not disable interactive Keychain access. Pairing has not started.") }
         guard let id = UUID(uuidString: deviceID) else { throw CompanionBoundaryError("invalid_identity", "Invalid companion installation identity.") }

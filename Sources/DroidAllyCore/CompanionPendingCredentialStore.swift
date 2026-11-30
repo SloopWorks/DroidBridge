@@ -11,7 +11,7 @@ public enum CompanionPendingCredentialStore {
         public init(record: CompanionCredentialRecord, expires: Date) { self.record = record; self.expires = expires }
     }
     private static let interactionStatus = SecKeychainSetUserInteractionAllowed(false)
-    private static var service: String { "dev.sloopworks.DroidAlly.companion.pending.v1" + (CompanionQAScope.current?.keychainServiceSuffix ?? "") }
+    private static var service: String { "com.sloopworks.droidally.companion.pending.v1" + (CompanionQAScope.current?.keychainServiceSuffix ?? "") }
     private static func query(_ id: UUID) throws -> [String: Any] {
         guard interactionStatus == errSecSuccess else { throw CompanionBoundaryError("credential_unavailable", "Noninteractive candidate Keychain access is unavailable.") }
         let context = LAContext(); context.interactionNotAllowed = true

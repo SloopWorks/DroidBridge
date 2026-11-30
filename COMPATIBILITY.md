@@ -26,7 +26,7 @@ The fallback disables buttonless mouse-hover forwarding on all supported Android
 
 ## Physical Pixel 10 Pro
 
-The owner reports DroidAlly working on Pixel 10 Pro. The earlier ChatGPT standalone-wrapper missing-window report led to the 0.1.1 presentation/lifecycle fixes and focused retest guide in `verification/launcher-fix/PIXEL_RETEST.md`. This does not establish ChatGPT capture/task compatibility for every Android build. Current companion physical acceptance remains pending; automated verification operates only dedicated emulators. A Pixel's encoder, display density, thermal limits, task policy and USB transport can differ from either emulator. Emulator evidence must not be presented as physical Pixel evidence. No change to the Pixel's desktop-mode or root settings is required.
+The owner reported the earlier DroidBridge build working on Pixel 10 Pro. The earlier ChatGPT standalone-wrapper missing-window report led to the 0.1.1 presentation/lifecycle fixes and focused retest guide in `verification/launcher-fix/PIXEL_RETEST.md`. This does not establish ChatGPT capture/task compatibility for every Android build. Current companion physical acceptance remains pending; automated verification operates only dedicated emulators. A Pixel's encoder, display density, thermal limits, task policy and USB transport can differ from either emulator. Emulator evidence must not be presented as physical Pixel evidence. No change to the Pixel's desktop-mode or root settings is required.
 
 See `verification/REPORT.md` and independent QA evidence for the final backend-specific acceptance status.
 
