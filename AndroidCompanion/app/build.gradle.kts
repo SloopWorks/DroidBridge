@@ -8,18 +8,18 @@ if (providers.gradleProperty("sloopworksInternalTools").orNull != "false") {
     throw GradleException("Development distribution requires sloopworksInternalTools=true")
 }
 android {
-    namespace = "dev.droidbridge.companion"
+    namespace = "com.sloopworks.droidally"
     compileSdk = 37
-    testBuildType = System.getenv("DROIDBRIDGE_TEST_BUILD_TYPE") ?: "debug"
+    testBuildType = System.getenv("DROIDALLY_TEST_BUILD_TYPE") ?: "debug"
     defaultConfig {
-        applicationId = "dev.droidbridge.companion"
+        applicationId = "com.sloopworks.droidally"
         minSdk = 33
         targetSdk = 35
         versionCode = 13
         versionName = "0.2.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
-    val signingPath = System.getenv("DROIDBRIDGE_ANDROID_SIGNING")
+    val signingPath = System.getenv("DROIDALLY_ANDROID_SIGNING")
     val signingProperties = Properties()
     if (signingPath != null) File(signingPath).inputStream().use { signingProperties.load(it) }
     signingConfigs {

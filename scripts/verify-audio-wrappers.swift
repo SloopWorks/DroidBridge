@@ -1,6 +1,6 @@
 import AppKit
 import Foundation
-import DroidBridgeCore
+import DroidAllyCore
 
 /// Test-only production factory entry point. No catalog mutation or fake icons.
 @main struct AudioWrapperFactory {
@@ -18,12 +18,12 @@ import DroidBridgeCore
                 let host=URL(fileURLWithPath:arguments[1]),serial=arguments[2],package=arguments[3]
                 try AndroidDiscovery.validateSerial(serial);try AndroidDiscovery.validatePackage(package)
                 let destination=URL(fileURLWithPath:arguments[4]),output=URL(fileURLWithPath:arguments[5])
-                guard destination.path.hasPrefix(NSHomeDirectory()+"/Applications/DroidBridge Audio QA/") else {throw BridgeError.message("Wrapper test destination must be its owned QA Applications subtree")}
+                guard destination.path.hasPrefix(NSHomeDirectory()+"/Applications/DroidAlly Audio QA/") else {throw BridgeError.message("Wrapper test destination must be its owned QA Applications subtree")}
                 let runtime=host.appendingPathComponent("Contents/Resources/Runtime")
                 let tools=Toolchain(adb:runtime.appendingPathComponent("bin/adb").path,scrcpy:runtime.appendingPathComponent("Player.app/Contents/MacOS/scrcpy").path,server:runtime.appendingPathComponent("share/scrcpy/scrcpy-server").path)
-                let device=AndroidDevice(serial:serial,model:"DroidBridge audio QA")
-                let application=AndroidApplication(packageName:package,name:"DroidBridge Audio QA")
-                let provider=AndroidIconProvider(toolchain:tools,helperPath:runtime.appendingPathComponent("share/droidbridge/icon-helper.jar").path)
+                let device=AndroidDevice(serial:serial,model:"DroidAlly audio QA")
+                let application=AndroidApplication(packageName:package,name:"DroidAlly Audio QA")
+                let provider=AndroidIconProvider(toolchain:tools,helperPath:runtime.appendingPathComponent("share/droidally/icon-helper.jar").path)
                 let png=try await provider.icon(device:device,application:application)
                 let bundle=try await MacAppWrapper.create(application:application,device:device,backend:.native,iconPNG:png,hostBundleURL:host,destinationRoot:destination)
                 _=try await ProcessRunner.run("/usr/bin/codesign",arguments:["--verify","--deep","--strict",bundle.path])

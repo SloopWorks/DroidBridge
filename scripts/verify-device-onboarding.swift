@@ -1,11 +1,11 @@
 import AppKit
 import Foundation
-import DroidBridgeCore
+import DroidAllyCore
 
 @main struct VerifyDeviceOnboarding {
  @MainActor static func main() async throws {
   _ = NSApplication.shared
-  let host=FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Applications/DroidBridge.app")
+  let host=FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Applications/DroidAlly.app")
   let runtime=host.appendingPathComponent("Contents/Resources/Runtime")
   let tools=Toolchain(adb:runtime.appendingPathComponent("bin/adb").path,scrcpy:runtime.appendingPathComponent("Player.app/Contents/MacOS/scrcpy").path,server:runtime.appendingPathComponent("share/scrcpy/scrcpy-server").path)
   let discovery=AndroidDiscovery(toolchain:tools)

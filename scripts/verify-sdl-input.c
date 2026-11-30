@@ -36,7 +36,7 @@ static void click(SDL_Window *window,float frame_y) {
 }
 static void maybe_inject(void) {
     if (stage>=5) return;
-    if (!word) { word=getenv("DROIDBRIDGE_SDL_WORD"); if (!word || strlen(word)>64) { stage=5; return; } }
+    if (!word) { word=getenv("DROIDALLY_SDL_WORD"); if (!word || strlen(word)>64) { stage=5; return; } }
     SDL_Window *window=NULL;
     if (target) window=SDL_GetWindowFromID(target);
     else {

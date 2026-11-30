@@ -1,8 +1,8 @@
 import AppKit
 import Foundation
 @testable import AnonymousUsage
-import DroidBridgeCore
-import DroidBridgeStreaming
+import DroidAllyCore
+import DroidAllyStreaming
 
 /// Real packaged wrapper/native frames, real shared ledger and HTTP transport.
 /// Foreground time is injected explicitly because the desktop can be locked.
@@ -25,15 +25,15 @@ import DroidBridgeStreaming
     }
     @MainActor static func run() async throws {
         guard let scope = CompanionQAScope.current, scope.serial == "emulator-5580",
-              let evidence = ProcessInfo.processInfo.environment["DROIDBRIDGE_GUI_EVIDENCE"],
-              let hostPath = ProcessInfo.processInfo.environment["DROIDBRIDGE_TELEMETRY_HOST"],
-              let pidText = ProcessInfo.processInfo.environment["DROIDBRIDGE_TELEMETRY_MAIN_PID"], let mainPID = Int32(pidText),
+              let evidence = ProcessInfo.processInfo.environment["DROIDALLY_GUI_EVIDENCE"],
+              let hostPath = ProcessInfo.processInfo.environment["DROIDALLY_TELEMETRY_HOST"],
+              let pidText = ProcessInfo.processInfo.environment["DROIDALLY_TELEMETRY_MAIN_PID"], let mainPID = Int32(pidText),
               let portIndex = ProcessInfo.processInfo.arguments.firstIndex(of: "--usage-loopback-port"),
               let port = UInt16(ProcessInfo.processInfo.arguments[portIndex + 1]) else { throw BridgeError.message("Explicit owned verification arguments required") }
         let out = URL(fileURLWithPath: evidence), directory = scope.root.appendingPathComponent("AnonymousUsage")
         let ledgerURL = directory.appendingPathComponent("aggregate-v1.json")
         let host = URL(fileURLWithPath: hostPath), device = AndroidDevice(serial: scope.serial, model: "QA emulator")
-        let app = AndroidApplication(packageName: "dev.droidbridge.testapp20261121", name: "Telemetry Native Fixture")
+        let app = AndroidApplication(packageName: "com.sloopworks.droidally.testapp20261121", name: "Telemetry Native Fixture")
         DesktopUsage.shared.start(isWrapper: false)
         guard let owner = DesktopUsage.shared.meter else { throw BridgeError.message("QA meter not wired") }
         let launcher = LauncherController()

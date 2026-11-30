@@ -1,7 +1,7 @@
 /* TEST ONLY: on-demand pixels from the actual SDL renderer before Present.
  * No OS screenshot capture, Android transport, private API, or production changes.
  *
- * DROIDBRIDGE_AUDIO_PLAYER_CAPTURE_ROOT: explicit per-client owned directory.
+ * DROIDALLY_AUDIO_PLAYER_CAPTURE_ROOT: explicit per-client owned directory.
  * Request: atomically write capture-request containing a positive decimal ID.
  * Reply: atomic capture-ack.json with the matching ID; when passed=true,
  * frame.bmp was atomically replaced first. Increasing IDs prevent stale reuse.
@@ -25,7 +25,7 @@ static unsigned long long last_request;
 
 __attribute__((constructor)) static void capture_setup(void) {
     unsetenv("DYLD_INSERT_LIBRARIES");
-    const char *root = getenv("DROIDBRIDGE_AUDIO_PLAYER_CAPTURE_ROOT");
+    const char *root = getenv("DROIDALLY_AUDIO_PLAYER_CAPTURE_ROOT");
     if (!root || root[0] != '/' || strlen(root) >= sizeof(capture_root)) return;
     int descriptor = open(root, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
     struct stat metadata;

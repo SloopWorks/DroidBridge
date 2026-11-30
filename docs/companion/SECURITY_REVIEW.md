@@ -123,7 +123,7 @@ acceptance and installed security validation are pending.
 
 **High severity / release blocking, 2026-10-30.** The original HTTP-over-ADB
 assumption is rejected. Any ordinary Android application with INTERNET can bind
-`127.0.0.1:37841` while DroidBridge is stopped. It can impersonate hello and
+`127.0.0.1:37841` while DroidAlly is stopped. It can impersonate hello and
 collect a pasted pairing secret or a stored bearer token. USB and wireless ADB
 protect the Mac-to-device transport, not the identity of the application owning
 that device port. An authenticated-identity GET after sending a bearer token is
@@ -150,7 +150,7 @@ new INTERNET server identity is accepted merely because it occupies port 37841.
 The phone's trusted pairing UI presents a QR and a complete copyable URI:
 
 ```
-droidbridge://pair?secret=<43-base64url>&expires=<unix-seconds>&device_id=<UUID>&server_pin=<64-lowercase-hex-SHA256-DER-leaf>
+droidally://pair?secret=<43-base64url>&expires=<unix-seconds>&device_id=<UUID>&server_pin=<64-lowercase-hex-SHA256-DER-leaf>
 ```
 
 Exactly these four unique query fields; no destination hostname/port, fragment,
@@ -694,7 +694,7 @@ source archive verification remain separate acceptance gates.
 ### Provisional source archive and pairing wire review
 
 Independent streaming inspection of
-`.build/DroidBridge-0.2.0-candidate5720-source.tar.gz` passed against commit
+`.build/DroidAlly-0.2.0-candidate5720-source.tar.gz` passed against commit
 `5720ddf1071c46542b7cc2eee5e04860357d83c3` and the signed build-5 app. It contains
 612 tar members and 528 checksum-covered files, with no links/special entries or
 excluded evidence/binary cache subtree. All 399 eligible tracked Git source blobs
@@ -866,7 +866,7 @@ poll waits release the event lock without holding Store, then bounded filtering
 acquires Store before eventLock. A content response selected before opt-out may
 finish in flight; selection is response admission, not proof of network delivery
 and not an absolute retraction guarantee. Already delivered generic Mac banners
-contain only package identity and an invitation to open DroidBridge. Retaining
+contain only package identity and an invitation to open DroidAlly. Retaining
 that native notification history after later row removal is acceptable when
 explicitly documented; it must not restore content, origin authority or actions.
 
@@ -1044,7 +1044,7 @@ for this independent gate inspection.
 ### Provisional build9/source acb3d58 artifact checkpoint
 
 Independent read-only archive review passed against outside-build QA9:
-`DroidBridge-0.2.0-candidateacb3d58-source.tar.gz`, SHA256
+`DroidAlly-0.2.0-candidateacb3d58-source.tar.gz`, SHA256
 `3d315be9a6fb8dbf102409b7ba146eddbc57318395810c6dc956a36499c86aa7`.
 It binds627 members,543 checksum-covered files and414 exact committed source
 blobs/modes to `acb3d5816cb0fcca79518ab9ef7722c2f99a8adc`, with16 runtime

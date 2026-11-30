@@ -105,7 +105,7 @@ def verify_expanded_sources(work):
                 for patch in PATCHES:
                     run(['/usr/bin/patch', '-d', pristine / folder, '-p1', '--forward', '--input', REPO / 'scripts/patches' / patch])
             expected = tree_inventory(pristine / folder)
-            require_tree_match(work / 'sources' / folder, expected, exclude=('.droidbridge-patches',) if folder == 'android-tools-37.0.0' else ())
+            require_tree_match(work / 'sources' / folder, expected, exclude=('.droidally-patches',) if folder == 'android-tools-37.0.0' else ())
             expected_trees[folder] = expected
     return expected_trees
 
@@ -372,7 +372,7 @@ def main():
                 source.extractall(source_root, filter='data')
     android = source_root / 'android-tools-37.0.0'
     patch_identity = hashlib.sha256(''.join(sha(REPO / 'scripts/patches' / p) for p in PATCHES).encode()).hexdigest()
-    marker = android / '.droidbridge-patches'
+    marker = android / '.droidally-patches'
     if marker.exists() and marker.read_text().strip() != patch_identity:
         raise RuntimeError('Build patches changed; choose a fresh --work directory to preserve previous inputs')
     if not marker.exists():
@@ -396,11 +396,11 @@ def main():
         for command in [['cmake', '-S', source_root / folder, '-B', build] + common + options, ['cmake', '--build', build, '--parallel', str(args.jobs)], ['cmake', '--install', build]]:
             print(run(command), end='', flush=True)
     build = work / 'adb-release'
-    options = ['-DCMAKE_PREFIX_PATH=' + str(prefix), '-DProtobuf_DIR=' + str(prefix / 'lib/cmake/protobuf'), '-Dabsl_DIR=' + str(prefix / 'lib/cmake/absl'), '-DProtobuf_USE_STATIC_LIBS=ON', '-DANDROID_TOOLS_USE_BUNDLED_FMT=ON', '-DANDROID_TOOLS_USE_BUNDLED_LIBUSB=OFF', '-DANDROID_TOOLS_PATCH_VENDOR=OFF', '-DCMAKE_EXPORT_COMPILE_COMMANDS=ON', '-DDROIDBRIDGE_GOOGLETEST_INCLUDE=' + str(source_root / 'googletest-1.18.0/googletest/include')]
+    options = ['-DCMAKE_PREFIX_PATH=' + str(prefix), '-DProtobuf_DIR=' + str(prefix / 'lib/cmake/protobuf'), '-Dabsl_DIR=' + str(prefix / 'lib/cmake/absl'), '-DProtobuf_USE_STATIC_LIBS=ON', '-DANDROID_TOOLS_USE_BUNDLED_FMT=ON', '-DANDROID_TOOLS_USE_BUNDLED_LIBUSB=OFF', '-DANDROID_TOOLS_PATCH_VENDOR=OFF', '-DCMAKE_EXPORT_COMPILE_COMMANDS=ON', '-DDROIDALLY_GOOGLETEST_INCLUDE=' + str(source_root / 'googletest-1.18.0/googletest/include')]
     print(run(['cmake', '-S', android, '-B', build] + common + options), end='', flush=True)
     print(run(['cmake', '--build', build, '--target', 'adb', '--parallel', str(args.jobs)]), end='', flush=True)
     for folder, expected in expected_trees.items():
-        require_tree_match(source_root / folder, expected, exclude=('.droidbridge-patches',) if folder == 'android-tools-37.0.0' else ())
+        require_tree_match(source_root / folder, expected, exclude=('.droidally-patches',) if folder == 'android-tools-37.0.0' else ())
     package(build / 'vendor/adb', output, records, work)
 
 if __name__ == '__main__':

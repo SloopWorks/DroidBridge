@@ -8,7 +8,7 @@ if ! "$SDK/emulator/emulator" -list-avds | /usr/bin/grep -qx "$AVD"; then
  "$SDK/cmdline-tools/latest/bin/avdmanager" create avd --name "$AVD" --package 'system-images;android-35;default;arm64-v8a' --device pixel_7
 fi
 if "$SDK/platform-tools/adb" -s emulator-5580 get-state >/dev/null 2>&1; then
- echo 'Dedicated DroidBridge emulator already running at emulator-5580'
+ echo 'Dedicated DroidAlly emulator already running at emulator-5580'
  exit 0
 fi
 mkdir -p "$ROOT/verification/android"

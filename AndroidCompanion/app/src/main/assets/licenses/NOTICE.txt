@@ -1,4 +1,4 @@
-DroidBridge Android companion
+DroidAlly Android companion
 
 Kotlin standard library 2.3.21, Copyright JetBrains s.r.o. and Kotlin contributors.
 https://github.com/JetBrains/kotlin — Apache License 2.0.
@@ -6,7 +6,7 @@ https://github.com/JetBrains/kotlin — Apache License 2.0.
 ZXing core 3.5.3, Copyright ZXing authors.
 https://github.com/zxing/zxing/tree/zxing-3.5.3 — Apache License 2.0.
 Used for local pairing QR generation. QR content never leaves the phone through
-this library. DroidBridge modifications to these libraries: none.
+this library. DroidAlly modifications to these libraries: none.
 
 Material Components for Android 1.13.0 and AndroidX runtime libraries,
 Copyright The Android Open Source Project — Apache License 2.0.

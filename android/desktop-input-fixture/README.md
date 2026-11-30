@@ -10,10 +10,10 @@ Build with `python3 scripts/build-desktop-input-fixture.py`. This builds only;
 installation requires an explicit handoff of the owned emulator. Outputs under
 `.build/desktop-input-fixture/` include:
 
-- `InputAlpha-v1.apk`: `dev.droidbridge.inputalpha`, blue icon.
+- `InputAlpha-v1.apk`: `com.sloopworks.droidally.inputalpha`, blue icon.
 - `InputAlpha-v2.apk`: same package/signature, changed label and green icon for
   real catalog-delta and wrapper-update checks.
-- `InputBeta-v1.apk`: `dev.droidbridge.inputbeta`, red icon.
+- `InputBeta-v1.apk`: `com.sloopworks.droidally.inputbeta`, red icon.
 
 Use actual Mac window activation and typing to enter different strings into
 Alpha and Beta, then inspect each visible echo and tap count. Repeat after

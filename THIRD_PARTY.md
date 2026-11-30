@@ -1,6 +1,6 @@
 # Dependencies and distribution
 
-DroidBridge is an original Swift/AppKit application. Android runs applications on the attached device; no APK translation is provided.
+DroidAlly is an original Swift/AppKit application. Android runs applications on the attached device; no APK translation is provided.
 
 | Component | Tested version | License / upstream |
 |---|---|---|
@@ -16,11 +16,11 @@ The packaging script recursively discovers additional Mach-O dependencies. Its g
 
 For public binary redistribution, preserve notices, retain license texts, provide the exact corresponding source and build configuration/patches where required, and bind every binary to its actual source/build inputs. This repository delivers a local installable artifact, not a legal assertion that a public download is ready. Native rendering uses Apple VideoToolbox and the Apache-licensed scrcpy server, without linking FFmpeg into the Swift application.
 
-DroidBridgeAudioClient is a separately compiled, modified scrcpy5.0.1 client.
+DroidAllyAudioClient is a separately compiled, modified scrcpy5.0.1 client.
 Its five modified upstream files carry a modification notice. The exact source
 commit and tracked patch are bound by `scripts/build-audio-client.sh`; the patch,
 Apache-2.0 text and modification notice are included in the app bundle under
-`licenses/droidbridge-audio-client`. It shares the bundled SDL/FFmpeg runtime and
+`licenses/droidally-audio-client`. It shares the bundled SDL/FFmpeg runtime and
 its corresponding redistribution obligations. The upstream video Player is
 unmodified by the audio client patch.
 

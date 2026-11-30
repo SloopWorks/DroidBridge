@@ -1,5 +1,5 @@
 import AppKit
-import DroidBridgeCore
+import DroidAllyCore
 
 /// Drive bounded production maintenance batches without waiting between them.
 /// Each batch retains its normal catalog leases, running guards and signatures.
@@ -8,7 +8,7 @@ import DroidBridgeCore
         let app = NSApplication.shared; app.setActivationPolicy(.accessory)
         Task { @MainActor in
             do {
-                let host = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Applications/DroidBridge.app")
+                let host = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Applications/DroidAlly.app")
                 let catalog = ManagedAppCatalog(paths: .userDefault)
                 let tools = Toolchain(adb: host.appendingPathComponent("Contents/Resources/Runtime/bin/adb").path)
                 for index in 0..<240 {

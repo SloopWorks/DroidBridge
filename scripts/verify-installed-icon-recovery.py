@@ -5,13 +5,13 @@ commands use the actual bundled ADB. No shared server or unrelated device is kil
 """
 import argparse, atexit, hashlib, json, os, pathlib, re, signal, subprocess, sys, tempfile, time
 p=argparse.ArgumentParser(); p.add_argument('app',type=pathlib.Path); p.add_argument('--output',type=pathlib.Path,default=pathlib.Path('verification/launcher-fix/qa/icon-crash-recovery')); args=p.parse_args()
-app=args.app.resolve(); exe=app/'Contents/MacOS/DroidBridge'; adb=app/'Contents/Resources/Runtime/bin/adb'; out=args.output.resolve(); out.mkdir(parents=True,exist_ok=True)
-serial='emulator-5580'; receipts=pathlib.Path.home()/'Library/Application Support/DroidBridge/icon-receipts'
-intent=pathlib.Path.home()/'Library/Application Support/DroidBridge/sessions.json'; prior=intent.read_bytes() if intent.exists() else None
+app=args.app.resolve(); exe=app/'Contents/MacOS/DroidAlly'; adb=app/'Contents/Resources/Runtime/bin/adb'; out=args.output.resolve(); out.mkdir(parents=True,exist_ok=True)
+serial='emulator-5580'; receipts=pathlib.Path.home()/'Library/Application Support/DroidAlly/icon-receipts'
+intent=pathlib.Path.home()/'Library/Application Support/DroidAlly/sessions.json'; prior=intent.read_bytes() if intent.exists() else None
 atexit.register(lambda: intent.write_bytes(prior) if prior is not None else intent.unlink(missing_ok=True))
 def run(*cmd): return subprocess.check_output(list(map(str,cmd)),text=True,stderr=subprocess.STDOUT)
 def android(*cmd): return run(adb,'-s',serial,*cmd)
-def icon_files(): return set(android('shell','find','/data/local/tmp','-maxdepth','1','-name','droidbridge-icon-*').splitlines())
+def icon_files(): return set(android('shell','find','/data/local/tmp','-maxdepth','1','-name','droidally-icon-*').splitlines())
 def wait_for(condition,timeout=30):
     until=time.monotonic()+timeout
     while time.monotonic()<until:
@@ -21,19 +21,19 @@ def wait_for(condition,timeout=30):
     raise AssertionError('Timed out at exact icon staging/recovery boundary')
 baseline=icon_files(); original_receipts=set(receipts.glob('*.json'))
 assert android('shell','getprop','sys.boot_completed').strip()=='1'
-with tempfile.TemporaryDirectory(prefix='droidbridge-icon-crash-') as temp:
+with tempfile.TemporaryDirectory(prefix='droidally-icon-crash-') as temp:
     temp=pathlib.Path(temp); marker=temp/'pushed.json'; adapter=temp/'adb'; quitter=temp/'quit'; source=temp/'quit.swift'
     adapter.write_text('#!'+sys.executable+'\n'+'''import json, os, pathlib, re, subprocess, sys, time
 args=sys.argv[1:]
-real=os.environ['DROIDBRIDGE_QA_REAL_ADB']
-is_icon_push=args[:3]==['-s','emulator-5580','push'] and re.fullmatch(r'/data/local/tmp/droidbridge-icon-[a-f0-9-]+\\.jar',args[-1])
+real=os.environ['DROIDALLY_QA_REAL_ADB']
+is_icon_push=args[:3]==['-s','emulator-5580','push'] and re.fullmatch(r'/data/local/tmp/droidally-icon-[a-f0-9-]+\\.jar',args[-1])
 if is_icon_push:
-    identity=args[-1].split('droidbridge-icon-')[-1][:-4]
-    receipt=pathlib.Path.home()/'Library/Application Support/DroidBridge/icon-receipts'/(identity+'.json')
+    identity=args[-1].split('droidally-icon-')[-1][:-4]
+    receipt=pathlib.Path.home()/'Library/Application Support/DroidAlly/icon-receipts'/(identity+'.json')
     assert json.loads(receipt.read_text())['ownerPID']==os.getppid(), 'No durable owned receipt before remote write'
 status=subprocess.call([real]+args)
 if status==0 and is_icon_push:
-    marker=pathlib.Path(os.environ['DROIDBRIDGE_QA_ICON_MARKER'])
+    marker=pathlib.Path(os.environ['DROIDALLY_QA_ICON_MARKER'])
     pending=marker.with_suffix('.'+str(os.getpid())+'.pending')
     pending.write_text(json.dumps({'ownerPID':os.getppid(),'adapterPID':os.getpid(),'remoteJar':args[-1],'receiptPresentBeforePush':True}))
     try: os.link(pending,marker)
@@ -44,14 +44,14 @@ sys.exit(status)
 '''); adapter.chmod(0o755)
     source.write_text('import AppKit\nlet p=Int32(CommandLine.arguments[1])!\nguard let a=NSRunningApplication(processIdentifier:p),a.terminate() else { exit(1) }\n')
     subprocess.run(['swiftc',str(source),'-o',str(quitter)],check=True)
-    env=os.environ.copy(); env.update(PATH='/usr/bin:/bin',DROIDBRIDGE_ADB=str(adapter),DROIDBRIDGE_QA_REAL_ADB=str(adb),DROIDBRIDGE_QA_ICON_MARKER=str(marker))
+    env=os.environ.copy(); env.update(PATH='/usr/bin:/bin',DROIDALLY_ADB=str(adapter),DROIDALLY_QA_REAL_ADB=str(adb),DROIDALLY_QA_ICON_MARKER=str(marker))
     owner=None; successor=None
     try:
         with (out/'owner.log').open('w') as log:
             owner=subprocess.Popen([str(exe),'--serial',serial],env=env,stdout=log,stderr=log)
             wait_for(marker.exists)
             staged=json.loads(marker.read_text()); assert staged['ownerPID']==owner.pid and staged['receiptPresentBeforePush'],staged
-            jar=staged['remoteJar']; identity=re.fullmatch(r'/data/local/tmp/droidbridge-icon-([a-f0-9-]+)\.jar',jar)[1]; png=jar[:-4]+'.png'
+            jar=staged['remoteJar']; identity=re.fullmatch(r'/data/local/tmp/droidally-icon-([a-f0-9-]+)\.jar',jar)[1]; png=jar[:-4]+'.png'
             assert subprocess.call([str(adb),'-s',serial,'shell','test','-f',jar])==0,'marker lacked real pushed JAR'
             def owned_receipt():
                 for path in receipts.glob('*.json'):
@@ -66,7 +66,7 @@ sys.exit(status)
         assert receipt.exists(),'receipt disappeared on owner death before recovery'
         assert jar in icon_files(),'staged JAR disappeared before successor could recover'
         time.sleep(2.2)  # Let the exact already-admitted test adapter retire; no late writer remains.
-        clean_env=os.environ.copy(); clean_env['PATH']='/usr/bin:/bin'; clean_env.pop('DROIDBRIDGE_ADB',None)
+        clean_env=os.environ.copy(); clean_env['PATH']='/usr/bin:/bin'; clean_env.pop('DROIDALLY_ADB',None)
         with (out/'successor.log').open('w') as log:
             successor=subprocess.Popen([str(exe),'--serial',serial],env=clean_env,stdout=log,stderr=log)
             wait_for(lambda: not receipt.exists() and not ({jar,png}&icon_files()))

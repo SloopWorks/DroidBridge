@@ -1,7 +1,7 @@
 import AppKit
 import Foundation
-import DroidBridgeCore
-import DroidBridgeStreaming
+import DroidAllyCore
+import DroidAllyStreaming
 
 /// No-device regression: exact shipping launcher and view/controller sources,
 /// delayed fake ADB, and a retained interrupted intent before start completes.
@@ -16,13 +16,13 @@ import DroidBridgeStreaming
         app.run()
     }
     @MainActor static func run() async throws {
-        let marker=URL(fileURLWithPath:ProcessInfo.processInfo.environment["DROIDBRIDGE_QA_MARKER"]!)
-        let savedDecorations=try DroidBridgePreferences.load().showAndroidSystemDecorations
-        try DroidBridgePreferences.update{$0.showAndroidSystemDecorations=false}
-        defer { _=try? DroidBridgePreferences.update{$0.showAndroidSystemDecorations=savedDecorations} }
+        let marker=URL(fileURLWithPath:ProcessInfo.processInfo.environment["DROIDALLY_QA_MARKER"]!)
+        let savedDecorations=try DroidAllyPreferences.load().showAndroidSystemDecorations
+        try DroidAllyPreferences.update{$0.showAndroidSystemDecorations=false}
+        defer { _=try? DroidAllyPreferences.update{$0.showAndroidSystemDecorations=savedDecorations} }
         let launcher=LauncherController()
         let device=AndroidDevice(serial:"qa-no-device",model:"Synthetic delayed ADB")
-        let app=AndroidApplication(packageName:"dev.droidbridge.testapp",name:"Lifecycle regression")
+        let app=AndroidApplication(packageName:"com.sloopworks.droidally.testapp",name:"Lifecycle regression")
         let startup=Task { @MainActor in await launcher.launch(device:device,app:app,configuration:SessionConfiguration(backend:.native)) }
         for _ in 0..<200 { if FileManager.default.fileExists(atPath:marker.path) { break }; try await Task.sleep(nanoseconds:10_000_000) }
         guard FileManager.default.fileExists(atPath:marker.path), let (id,session)=launcher.sessions.first, session.state == .starting else { throw BridgeError.message("Did not reach delayed startup boundary") }

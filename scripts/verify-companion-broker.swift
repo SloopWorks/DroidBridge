@@ -1,6 +1,6 @@
 /// Test-only public broker IPC caller. Requires an explicit owned QA scope.
 import Foundation
-import DroidBridgeCore
+import DroidAllyCore
 @main struct Probe { static func main() async throws {
  _ = try CompanionQAScope.parse(arguments: CommandLine.arguments)
  guard CompanionQAScope.current != nil else { throw NSError(domain: "Explicit QA scope required", code: 1) }

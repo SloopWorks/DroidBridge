@@ -11,7 +11,7 @@ message when the second owner removes an already absent forward.
 
 The matching structured log later proved a decoded frame after two seconds and
 103 seconds running before a single clean stop pair. The owner saw no window,
-did not disconnect, and can launch ChatGPT from the main DroidBridge launcher.
+did not disconnect, and can launch ChatGPT from the main DroidAlly launcher.
 The original wrapper only raises the native window before asynchronous startup;
 it does not reactivate it at video readiness. A lost activation can thus hide a
 working session behind other applications. The update raises and activates the
@@ -74,9 +74,9 @@ Wrapper creation obtains the PNG asynchronously and generates an ICNS containing
 the sizes required by macOS. The bundle declares that icon, and the running
 NSApplication uses it as its application icon. Finder, Dock and the application
 switcher can therefore use the Android application's image rather than the
-DroidBridge host's generic icon. A separate bundle identity and process are
+DroidAlly host's generic icon. A separate bundle identity and process are
 necessary: changing the image of one window in the main launcher would still
-leave all of its windows grouped under DroidBridge.
+leave all of its windows grouped under DroidAlly.
 
 The fallback's copied Player bundle receives the same Android icon/name and a
 package-specific child bundle identifier. Its host becomes an accessory while
@@ -99,7 +99,7 @@ between staging and cleanup; it never removes a global filename prefix or anothe
 live wrapper's work.
 
 Creation stages and signs a complete bundle before publication. Updating an
-existing matching DroidBridge wrapper preserves its launch settings and keeps a
+existing matching DroidAlly wrapper preserves its launch settings and keeps a
 recoverable backup; an unrelated application must never be overwritten. Missing
 or invalid Android icon data is reported rather than silently presenting a
 generic icon as a successful extraction.
@@ -121,14 +121,14 @@ Each wrapper main executable and nested Player has a deterministic, app-specific
 LC_UUID in every Mach-O slice, derived from its source build UUID and bundle ID.
 The factory patches only private staging copies before signing. Distinct bundle
 IDs must never reuse the host executable UUID (Apple TN3178/TN3179). Generated
-apps carry `DroidBridgeAppIdentityVersion=1`. Stopped-app reuse removes signatures
+apps carry `DroidAllyAppIdentityVersion=1`. Stopped-app reuse removes signatures
 from private comparison copies and compares the actual personalized code against
 the host; trusting a source-hash plist alone is insufficient. A release's original
 dSYM UUID needs the corresponding generated UUID when symbolicating a wrapper;
 UUID personalization does not change instruction addresses.
 
 Retained generations are data, not launch targets. The outer and nested Player
-`Contents/Info.plist` files are renamed `DroidBridgeRetiredInfo.plist`; all bytes
+`Contents/Info.plist` files are renamed `DroidAllyRetiredInfo.plist`; all bytes
 are preserved. To restore deliberately, copy the backup to a private staging
 location, rename these metadata files back, verify the complete signature, and
 publish only after the existing running-app checks. Never launch from a backup.
@@ -138,11 +138,11 @@ unregistration until a receipt is durable. Publication accepts retired metadata
 only at owned backup paths, so crash recovery remains possible. `.noindex` alone
 is not a privacy or application-registration boundary.
 
-DroidBridge child ADB processes use `ADB_MDNS=0`. scrcpy inherits this setting;
+DroidAlly child ADB processes use `ADB_MDNS=0`. scrcpy inherits this setting;
 explicit wireless `pair` and `connect` remain available. This suppresses unused
-ambient wireless browsing only for servers newly started by DroidBridge. An
+ambient wireless browsing only for servers newly started by DroidAlly. An
 existing shared server is neither changed nor stopped. Both per-user agents
-associate with `app.droidbridge.desktop`, and shipped apps explain intentional
+associate with `com.sloopworks.droidally`, and shipped apps explain intentional
 wireless access with `NSLocalNetworkUsageDescription`. Generated wrappers are
 locally ad-hoc signed; release identity persistence for the main app still needs
 working Developer ID signing and separate verification. Never bypass local

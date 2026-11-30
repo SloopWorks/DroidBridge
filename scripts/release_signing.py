@@ -38,19 +38,19 @@ def source_revision(root):
 
 def configuration(environ=None):
     env = os.environ if environ is None else environ
-    mode = env.get('DROIDBRIDGE_SIGNING_MODE', 'adhoc')
+    mode = env.get('DROIDALLY_SIGNING_MODE', 'adhoc')
     if mode not in ('adhoc', 'developer-id'):
-        raise ValueError('DROIDBRIDGE_SIGNING_MODE must be adhoc or developer-id')
-    identity = env.get('DROIDBRIDGE_SIGNING_IDENTITY', '')
-    team = env.get('DROIDBRIDGE_DEVELOPMENT_TEAM', '')
-    profile = env.get('DROIDBRIDGE_NOTARY_PROFILE', '')
+        raise ValueError('DROIDALLY_SIGNING_MODE must be adhoc or developer-id')
+    identity = env.get('DROIDALLY_SIGNING_IDENTITY', '')
+    team = env.get('DROIDALLY_DEVELOPMENT_TEAM', '')
+    profile = env.get('DROIDALLY_NOTARY_PROFILE', '')
     if mode == 'developer-id':
         if not re.fullmatch(r'[A-Fa-f0-9]{40}', identity):
-            raise ValueError('Release signing needs a certificate SHA-1 fingerprint in DROIDBRIDGE_SIGNING_IDENTITY')
+            raise ValueError('Release signing needs a certificate SHA-1 fingerprint in DROIDALLY_SIGNING_IDENTITY')
         if not re.fullmatch(r'[A-Z0-9]{10}', team):
-            raise ValueError('Release signing needs DROIDBRIDGE_DEVELOPMENT_TEAM')
+            raise ValueError('Release signing needs DROIDALLY_DEVELOPMENT_TEAM')
         if not re.fullmatch(r'[A-Za-z0-9_.-]{1,128}', profile):
-            raise ValueError('Release signing needs a Keychain profile name in DROIDBRIDGE_NOTARY_PROFILE')
+            raise ValueError('Release signing needs a Keychain profile name in DROIDALLY_NOTARY_PROFILE')
     return {'mode': mode, 'identity': identity.upper(), 'team': team, 'profile': profile}
 
 

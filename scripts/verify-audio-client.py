@@ -23,13 +23,13 @@ cases=[('short','1234',[]),('high-bit','81234567',[]),
        ('reverse-enabled','12345678',['--force-adb-forward'])]
 report={'passed':False,'client_sha256':hashlib.sha256(client.read_bytes()).hexdigest(),
         'scope':'Real client refusal before any ADB invocation; not live audio acceptance','cases':[]}
-with tempfile.TemporaryDirectory(prefix='droidbridge-audio-admission-') as folder:
+with tempfile.TemporaryDirectory(prefix='droidally-audio-admission-') as folder:
  root=pathlib.Path(folder);calls=root/'calls'
  adb=root/'adb'
  adb.write_text('#!/bin/sh\nprintf "unexpected ADB call\\n" >> "'+str(calls)+'"\nexit 97\n')
  adb.chmod(0o700)
  for name,scid,omit in cases:
-  env=dict(os.environ,ADB=str(adb),DROIDBRIDGE_AUDIO_SCID=scid)
+  env=dict(os.environ,ADB=str(adb),DROIDALLY_AUDIO_SCID=scid)
   result=subprocess.run([str(client),*[a for a in base if a not in omit]],
        env=env,text=True,capture_output=True,timeout=10)
   output=result.stdout+result.stderr

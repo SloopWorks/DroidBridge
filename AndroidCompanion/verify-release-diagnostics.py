@@ -9,7 +9,7 @@ from zipfile import ZipFile
 parser = argparse.ArgumentParser()
 parser.add_argument('apk', type=Path)
 args = parser.parse_args()
-forbidden = [b'works/sloop/swip', b'com/sloopworks/debugdrawer', b'swip_pub_droidbridge', b'CompanionDiagnosticsActivity']
+forbidden = [b'works/sloop/swip', b'com/sloopworks/debugdrawer', b'swip_pub_droidally', b'CompanionDiagnosticsActivity']
 with ZipFile(args.apk) as archive:
     dex = b''.join(archive.read(name) for name in archive.namelist() if name.endswith('.dex'))
     if not dex:

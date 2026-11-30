@@ -6,27 +6,27 @@ Locked desktops cannot establish physical keyboard focus/Spotlight behavior.
 """
 import hashlib,json,os,pathlib,plistlib,subprocess,time
 repo=pathlib.Path(__file__).resolve().parents[1]
-app=pathlib.Path.home()/'Applications/DroidBridge.app'
+app=pathlib.Path.home()/'Applications/DroidAlly.app'
 out=repo/'verification/launcher-redesign/installed/gui'
 if out.exists():
  archive=repo/'.build/launcher-gui-runs'/str(time.time_ns());archive.parent.mkdir(parents=True,exist_ok=True);out.rename(archive)
 out.mkdir(parents=True,exist_ok=True)
-adb=app/'Contents/Resources/Runtime/bin/adb';logs=pathlib.Path.home()/'Library/Logs/DroidBridge'
+adb=app/'Contents/Resources/Runtime/bin/adb';logs=pathlib.Path.home()/'Library/Logs/DroidAlly'
 def run(*args):return subprocess.check_output(list(map(str,args)),text=True,stderr=subprocess.STDOUT,timeout=45)
 def android(*args):return run(adb,'-s','emulator-5580',*args)
 def resources():return {'displays':android('shell','cmd','display','get-displays').count('Display id '),'forwards':[x for x in run(adb,'forward','--list').splitlines() if x.startswith('emulator-5580 ')],'reverses':[x for x in android('reverse','--list').splitlines() if x.strip()]}
 run('clang','-dynamiclib','-fobjc-arc','-framework','AppKit',repo/'verification/launcher-redesign/control-actions.m','-o',repo/'.build/launcher-control-actions.dylib')
 assert android('shell','getprop','sys.boot_completed').strip()=='1'
-support=pathlib.Path.home()/'Library/Application Support/DroidBridge'
+support=pathlib.Path.home()/'Library/Application Support/DroidAlly'
 snapshots={p:(p.read_bytes(),p.stat().st_mode&0o777) if p.exists() else None for p in (support/'sessions.json',support/'preferences.json')}
 number=0;child=None;cases=[];initial=set(logs.glob('*.jsonl'));before=resources()
 metadata=plistlib.loads((app/'Contents/Info.plist').read_bytes())
 geometry={}
-for package in ('dev.droidbridge.testapp','dev.droidbridge.testapp2'):
+for package in ('com.sloopworks.droidally.testapp','com.sloopworks.droidally.testapp2'):
  key='NSWindow Frame AndroidApp.'+hashlib.sha256(('emulator-5580:'+package).encode()).hexdigest()
  try:geometry[key]=run('defaults','read',metadata['CFBundleIdentifier'],key).strip()
  except subprocess.CalledProcessError:geometry[key]=None
-report={'passed':False,'app':str(app),'version':metadata['CFBundleShortVersionString'],'build':metadata['CFBundleVersion'],'executable_sha256':hashlib.sha256((app/'Contents/MacOS/DroidBridge').read_bytes()).hexdigest(),'instrumentation':'public AppKit actions in unmodified installed binary; real Android transport and video','physical_focus_verified':False,'cases':cases,'before':before}
+report={'passed':False,'app':str(app),'version':metadata['CFBundleShortVersionString'],'build':metadata['CFBundleVersion'],'executable_sha256':hashlib.sha256((app/'Contents/MacOS/DroidAlly').read_bytes()).hexdigest(),'instrumentation':'public AppKit actions in unmodified installed binary; real Android transport and video','physical_focus_verified':False,'cases':cases,'before':before}
 def command(action,**kwargs):
  global number
  number+=1;path=out/f'receipt-{number}.json';path.unlink(missing_ok=True)
@@ -64,9 +64,9 @@ def launched(package,backend):
 try:
  # Do not offer restoration of unrelated persisted intents during the test.
  (support/'sessions.json').write_text('[]')
- env=os.environ.copy();env.update(PATH='/usr/bin:/bin',DYLD_INSERT_LIBRARIES=str(repo/'.build/launcher-control-actions.dylib'),DROIDBRIDGE_LAUNCHER_QA_ROOT=str(out))
+ env=os.environ.copy();env.update(PATH='/usr/bin:/bin',DYLD_INSERT_LIBRARIES=str(repo/'.build/launcher-control-actions.dylib'),DROIDALLY_LAUNCHER_QA_ROOT=str(out))
  with (out/'host.log').open('w') as handle:
-  child=subprocess.Popen([str(app/'Contents/MacOS/DroidBridge'),'--serial','emulator-5580'],env=env,stdout=handle,stderr=handle)
+  child=subprocess.Popen([str(app/'Contents/MacOS/DroidAlly'),'--serial','emulator-5580'],env=env,stdout=handle,stderr=handle)
   ready=wait('ready actual launcher',lambda:(s if (s:=command('status'))['rows']>0 and 'emulator-5580' in s['device'] else None))
   assert ready['rows']>=3,ready
   command('capture',filename='launcher-ready.png')
@@ -75,9 +75,9 @@ try:
   empty=command('status');assert empty['rows']==0 and not empty['launch_enabled']
   cases.append({'case':'real_catalog_no_match_disables_launch','passed':True})
   android('logcat','-c')
-  for package in ('dev.droidbridge.testapp','dev.droidbridge.testapp2'):android('shell','am','force-stop',package)
-  first=launched('dev.droidbridge.testapp','native')
-  second=launched('dev.droidbridge.testapp2','native');assert first!=second
+  for package in ('com.sloopworks.droidally.testapp','com.sloopworks.droidally.testapp2'):android('shell','am','force-stop',package)
+  first=launched('com.sloopworks.droidally.testapp','native')
+  second=launched('com.sloopworks.droidally.testapp2','native');assert first!=second
   # Restore state may contain a previous landscape geometry. Establish the
   # test's portrait720x1080 stream before using its known Android coordinates.
   for window in (first,second):command('resize',window=window,width=480,height=720)
@@ -88,7 +88,7 @@ try:
   command('input',window=first,x=260/720,y=295/1080,text='LauncherFirst')
   command('input',window=second,x=300/720,y=225/1080)
   command('input',window=second,x=260/720,y=295/1080,text='LauncherSecond')
-  inputlog=wait('both Android text receipts',lambda:(log if 'text=LauncherFirst' in (log:=android('logcat','-d','-s','DroidBridgeProbe:I','*:S')) and 'text=LauncherSecond' in log else None),15)
+  inputlog=wait('both Android text receipts',lambda:(log if 'text=LauncherFirst' in (log:=android('logcat','-d','-s','DroidAllyProbe:I','*:S')) and 'text=LauncherSecond' in log else None),15)
   (out/'android-input.log').write_text(inputlog)
   assert 'text=LauncherFirst' in inputlog and 'text=LauncherSecond' in inputlog and inputlog.count('click=1')>=2,inputlog
   command('capture',window=first,filename='native-first-after.png')
@@ -99,11 +99,11 @@ try:
   android('logcat','-c')
   command('input',window=first,x=400/960,y=225/656)
   time.sleep(.6)
-  resize_log=android('logcat','-d','-s','DroidBridgeProbe:I','*:S');(out/'android-resized-input.log').write_text(resize_log)
+  resize_log=android('logcat','-d','-s','DroidAllyProbe:I','*:S');(out/'android-resized-input.log').write_text(resize_log)
   # Either retained or recreated Activities are valid. Require a NEW Android
   # receipt after clearing the log, independent of its counter's prior value.
-  assert 'DroidBridgeProbe: click=' in resize_log,resize_log
-  command('resize',window=next(w['number'] for w in command('status')['windows'] if w['title']=='DroidBridge'),width=920,height=640)
+  assert 'DroidAllyProbe: click=' in resize_log,resize_log
+  command('resize',window=next(w['number'] for w in command('status')['windows'] if w['title']=='DroidAlly'),width=920,height=640)
   command('capture',filename='launcher-minimum.png')
   command('close',window=first);time.sleep(.6)
   state=command('status');assert any(w['number']==second and w['visible'] for w in state['windows'])
@@ -125,9 +125,9 @@ try:
   assert len(records)==16 and all(r.get('sourceVersion')==report['version'] and r.get('sourceBuild')==report['build'] for r in records)
   (out/'onboarding-records.json').write_text(json.dumps(records,indent=2)+'\n')
   cases.append({'case':'sidebar_cancel_resume_actual16_apps_and_details','records':len(records),'summary':[t for t in finished['texts'] if '16/16' in t],'passed':True})
-  command('search',query='dev.droidbridge.testapp2')
+  command('search',query='com.sloopworks.droidally.testapp2')
   wait('create wrapper enabled',lambda:command('status')['buttons'].get('Create / Update Mac App…'),60)
-  wrapper=pathlib.Path.home()/'Applications/DroidBridge Apps/DroidBridge Test.app'
+  wrapper=pathlib.Path.home()/'Applications/DroidAlly Apps/DroidAlly Test.app'
   assert not wrapper.exists(),'preserve existing user wrapper; choose dedicated test name before running'
   command('button',title='Create / Update Mac App…')
   wait('signed wrapper created by GUI',lambda:wrapper.exists() and any('Created or updated' in text for text in command('status')['texts']),90)
@@ -136,7 +136,7 @@ try:
   # Re-signing an independent bundle changes its embedded signature bytes.
   # Compare executable instructions, not the identity-dependent signature.
   code=lambda binary:'\n'.join(run('otool','-s','__TEXT','__text',binary).splitlines()[1:])
-  assert code(wrapper/'Contents/MacOS/DroidBridge')==code(app/'Contents/MacOS/DroidBridge')
+  assert code(wrapper/'Contents/MacOS/DroidAlly')==code(app/'Contents/MacOS/DroidAlly')
   cases.append({'case':'create_mac_app_button_actual_signed_bundle_android_icon','path':str(wrapper),'passed':True})
   # This is our new test bundle, not a user's wrapper. Keep it for inspection
   # outside Applications without publishing another permanent app identity.

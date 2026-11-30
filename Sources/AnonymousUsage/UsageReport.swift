@@ -39,7 +39,7 @@ public final class LoopbackUsageTransport: UsageTransport {
 public final class ProductionUsageTransport: UsageTransport {
     private let sender: FixedHTTPUsageTransport
     public init?(approvedEndpoint: URL) {
-        guard approvedEndpoint.absoluteString == "https://usage.sloopworks.com/v1/droidbridge/usage" else { return nil }
+        guard approvedEndpoint.absoluteString == "https://usage.sloopworks.com/v1/droidally/usage" else { return nil }
         sender = FixedHTTPUsageTransport(host: "usage.sloopworks.com", port: 443, tls: true)
     }
     public func send(_ report: UsageReport, whileAuthorized: @escaping UsageAuthorization) {
@@ -76,7 +76,7 @@ private final class FixedHTTPUsageTransport: UsageTransport {
             }
             let socket = NWConnection(host: NWEndpoint.Host(host), port: destination, using: parameters)
             connection = socket
-            let headers = "POST /v1/droidbridge/usage HTTP/1.1\r\nHost: \(host):\(port)\r\nContent-Type: application/json\r\nContent-Length: \(body.count)\r\nConnection: close\r\n\r\n"
+            let headers = "POST /v1/droidally/usage HTTP/1.1\r\nHost: \(host):\(port)\r\nContent-Type: application/json\r\nContent-Length: \(body.count)\r\nConnection: close\r\n\r\n"
             socket.stateUpdateHandler = { [weak self, weak socket] state in
                 guard let self, let socket, self.connection === socket else { return }
                 switch state {

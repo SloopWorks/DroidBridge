@@ -1,4 +1,4 @@
-package dev.droidbridge.companionfixture;
+package com.sloopworks.droidally.companionfixture;
 import android.content.*;
 import android.database.*;
 import android.net.Uri;

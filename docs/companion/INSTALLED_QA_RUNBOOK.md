@@ -8,7 +8,7 @@ it does not authorize this workstream to operate 5582 or the physical phone.
 Coordinate one device owner at a time, including test-APK installation.
 
 Build the signed APK and copy it to `dist/companion-improvements/` before
-packaging. Pass that exact copy as `DROIDBRIDGE_COMPANION_APK` to
+packaging. Pass that exact copy as `DROIDALLY_COMPANION_APK` to
 `scripts/package.sh`; verify the bundled copy has the same hash. The candidate
 manifest binds APK bytes and product-source hashes. Preserve earlier failed
 logs and distinguish their hashes from final-candidate evidence.
@@ -22,7 +22,7 @@ mode-700 QA root. Example (replace the root with a fresh owned directory):
 
 ```sh
 python3 scripts/verify-companion-improvements.py \
-  --app dist/DroidBridge.app \
+  --app dist/DroidAlly.app \
   --qa-root /absolute/private/qa-root \
   --output verification/companion-improvements/installed-e2e-new \
   --adb /Users/patrick/Library/Android/sdk/platform-tools/adb \
@@ -45,7 +45,7 @@ The subsequent unlocked run in
 complete flow. CUA completed the real Save panel, the script verified the saved
 2 MiB file and phone completion receipt, and an independent reviewer observed
 the exact selected file in Finder. Bind CUA only after the isolated host is
-actually running: an older idle DroidBridge process at the same bundle path can
+actually running: an older idle DroidAlly process at the same bundle path can
 otherwise receive the automation binding. Close only a positively identified
 idle host through normal Quit; never terminate unrelated active sessions to
 resolve a tool-selection ambiguity.
@@ -124,7 +124,7 @@ to a different workstream. Never use the physical Pixel or `emulator-5554`.
 `python3 scripts/build-desktop-input-fixture.py` builds only. Its three signed
 outputs are under `.build/desktop-input-fixture/`; do not install or upgrade any
 fixture while another agent owns the device. Existing
-`dev.droidbridge.companionfixture` supplies actual share intents, private/public
+`com.sloopworks.droidally.companionfixture` supplies actual share intents, private/public
 notifications and RemoteInput receipts. The new Alpha/Beta fixtures provide
 independent editable windows, counters, normal IME behavior and explicit
 clipboard actions. Their APKs never ship inside the product.

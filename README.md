@@ -1,6 +1,9 @@
-# DroidBridge
+# DroidAlly
 
-DroidBridge runs Android applications on Android while presenting them in separate macOS windows. The launcher discovers authorized USB ADB devices and running emulators, enumerates launchable apps, and offers two session backends:
+Previously developed as DroidBridge. See [the identity change](docs/decisions/001-droidally-product-identity.md)
+if you have an earlier development build.
+
+DroidAlly runs Android applications on Android while presenting them in separate macOS windows. The launcher discovers authorized USB ADB devices and running emulators, enumerates launchable apps, and offers two session backends:
 
 - **Native**: scrcpy 5.0.1 server, H.264 transport, VideoToolbox decoding, and AppKit windows with per-session input.
 - **scrcpy**: the upstream scrcpy client manages each app's virtual display and interactive window.
@@ -19,9 +22,9 @@ checks remain listed in [KNOWN_ISSUES.md](KNOWN_ISSUES.md).
 
 ## Use
 
-Open DroidBridge and choose a connected device in the toolbar. The sidebar contains **Apps**, **Sessions**, **Handoff**, **Notifications** and **Devices** in one management window. In Apps, search by name or package, select an app, and click **Launch App** (or double-click it). Launch another app the same way. Close a native window or use the session's Close button to release its display. **Restore Previous Sessions** in Sessions restores saved sessions for the selected device. **Settings…** (⌘,) contains **Native AppKit** / **scrcpy fallback**, new-window defaults, reconnect and global Spotlight integration. **Device Settings** contains audio, phone-screen policy, performance and bulk app setup. **Create / Update Mac App…** creates a separate launchable wrapper under `~/Applications/DroidBridge Apps` for Finder, Dock, and Spotlight indexing.
+Open DroidAlly and choose a connected device in the toolbar. The sidebar contains **Apps**, **Sessions**, **Handoff**, **Notifications** and **Devices** in one management window. In Apps, search by name or package, select an app, and click **Launch App** (or double-click it). Launch another app the same way. Close a native window or use the session's Close button to release its display. **Restore Previous Sessions** in Sessions restores saved sessions for the selected device. **Settings…** (⌘,) contains **Native AppKit** / **scrcpy fallback**, new-window defaults, reconnect and global Spotlight integration. **Device Settings** contains audio, phone-screen policy, performance and bulk app setup. **Create / Update Mac App…** creates a separate launchable wrapper under `~/Applications/DroidAlly Apps` for Finder, Dock, and Spotlight indexing.
 
-Created Mac apps use the launcher activity's icon rendered by Android, including adaptive and vector icons. Each wrapper is a separate Mac application with its own name, icon and process. Run **Create / Update Mac App…** again to update an existing matching wrapper after installing a new DroidBridge version; quit that wrapper first. Updates preserve its launch settings and keep the previous bundle under `~/Applications/DroidBridge Apps/.DroidBridge Backups`. The main launcher's app list loads Android icons asynchronously; unavailable icons have a diagnostic tooltip.
+Created Mac apps use the launcher activity's icon rendered by Android, including adaptive and vector icons. Each wrapper is a separate Mac application with its own name, icon and process. Run **Create / Update Mac App…** again to update an existing matching wrapper after installing a new DroidAlly version; quit that wrapper first. Updates preserve its launch settings and keep the previous bundle under `~/Applications/DroidAlly Apps/.DroidAlly Backups`. The main launcher's app list loads Android icons asynchronously; unavailable icons have a diagnostic tooltip.
 
 Spotlight and Dock wrapper launches immediately show an app-branded loading window using the saved Android icon. The window restores its previous size and position and reports connection progress, then becomes the live native app window when decoded content is visible. Initial solid-black Android frames retain the loading screen; prolonged blank video gets an explanation and a **Show Android Screen** control. Wrappers launch their saved package directly without waiting for the full Android app list. Closing during loading cancels the launch; offline or denied launches retain an explanation. The fallback keeps the loading window until its client reports a video texture, and remembers its window bounds through public macOS metadata when available.
 
@@ -29,19 +32,19 @@ Unexpected session exits keep the wrapper's diagnostics visible instead of silen
 
 **Enable device apps in Spotlight** is on by default. Click **Add All Device Apps to Spotlight** to prepare the selected device's apps. The operation runs with bounded background work and progress; use **Cancel** to stop admission, then click Add Device Apps again to resume. **Onboarding Details** retains individual errors; apps whose Android icons cannot be extracted are reported for retry. Managed apps are available only while their device is authorized and ready. A per-user availability helper maintains their visibility even after the launcher closes; offline apps move to a private `.noindex` store, and stale results cannot start an Android session. See [APP_ONBOARDING_DESIGN.md](APP_ONBOARDING_DESIGN.md) for ownership, migration and availability behavior.
 
-Existing managed Mac apps are repaired automatically after installing this update and opening DroidBridge. A compatibility pass updates their copied code at the original paths before a second pass removes the visible hash suffixes. Android icons, backend choices and launch settings are retained; no phone connection is needed for this maintenance. Quit running wrappers to let their updates finish. Later releases also refresh accepted wrappers’ copied runtime from the new host using these saved assets. Unique apps use `App Name.app`; only name collisions on the same device receive a readable package suffix.
+Existing managed Mac apps are repaired automatically after installing this update and opening DroidAlly. A compatibility pass updates their copied code at the original paths before a second pass removes the visible hash suffixes. Android icons, backend choices and launch settings are retained; no phone connection is needed for this maintenance. Quit running wrappers to let their updates finish. Later releases also refresh accepted wrappers’ copied runtime from the new host using these saved assets. Unique apps use `App Name.app`; only name collisions on the same device receive a readable package suffix.
 
-**Keep phone screen off during Mac sessions** is an opt-in setting saved separately for each device (Android 15+). Select the device, enable the checkbox in **Device Settings**, and open an Android app. Use **Devices → Turn Phone Screen Off / On** for immediate control; native wrappers expose the same menu. For an SDL fallback window, use DroidBridge’s main launcher/menu. The Mac windows keep receiving video and input while only the physical Android display is off. Closing a Mac app does not turn the phone screen back on; use the explicit On action. Android 17 uses its supported display-reset/wake commands, detected at runtime. This does not unlock the phone, bypass a PIN or remove secure-content restrictions.
+**Keep phone screen off during Mac sessions** is an opt-in setting saved separately for each device (Android 15+). Select the device, enable the checkbox in **Device Settings**, and open an Android app. Use **Devices → Turn Phone Screen Off / On** for immediate control; native wrappers expose the same menu. For an SDL fallback window, use DroidAlly’s main launcher/menu. The Mac windows keep receiving video and input while only the physical Android display is off. Closing a Mac app does not turn the phone screen back on; use the explicit On action. Android 17 uses its supported display-reset/wake commands, detected at runtime. This does not unlock the phone, bypass a PIN or remove secure-content restrictions.
 
 **Show Android system decorations** applies to new sessions on either backend. Turn it off to remove Android's virtual-display navigation/launcher surfaces when using Mac app switching. App-drawn controls remain controlled by the app. The setting does not change the phone screen or global Android settings.
 
-Android's on-screen keyboard is hidden in Mac app windows on both backends. Type with the Mac keyboard; this also works while the phone screen is off. DroidBridge requires Android 13 or newer because the pinned runtime needs trusted virtual displays to enforce this policy. After installing an update, open the main DroidBridge app and let managed Mac apps finish updating; quit running wrappers first. For independently created unmanaged wrappers, use **Create / Update Mac App…** again to replace their copied runtime.
+Android's on-screen keyboard is hidden in Mac app windows on both backends. Type with the Mac keyboard; this also works while the phone screen is off. DroidAlly requires Android 13 or newer because the pinned runtime needs trusted virtual displays to enforce this policy. After installing an update, open the main DroidAlly app and let managed Mac apps finish updating; quit running wrappers first. For independently created unmanaged wrappers, use **Create / Update Mac App…** again to replace their copied runtime.
 
 **Audio** in the launcher selects **Mac**, **Phone**, or **Mac + Phone**, saved per device in a separate audio settings file that older wrappers cannot overwrite. Mac is the default when an app runs. Audio is **device-wide**, shared across both rendering backends and independent Mac wrappers; it is not isolated to the selected Android app. Mac routing silences normal Android playback; Mac + Phone captures only playback Android apps permit. Phone uses the normal Android output (including attached headphones).
 
 Audio status distinguishes connection, initialized Mac output and failure. Initialized does not guarantee a particular app is producing audible sound. Check Mac Sound output/volume and app playback; use **Retry Audio** or **Use Phone** if capture/output fails. Audio failure does not close video windows. Native wrappers expose the same choices in the **Audio** menu; SDL fallback users can use the main launcher/menu. No microphone capture or automatic switch to a different capture source occurs.
 
-It includes its runtime tools, dedicated pinned audio client and icon helper, so the installed application does not require Homebrew or an Android SDK installation. Video diagnostics are local under `~/Library/Logs/DroidBridge`; bounded audio failure logs are under `~/Library/Application Support/DroidBridge/AudioRoutes.noindex`. See [WRAPPER_DESIGN.md](WRAPPER_DESIGN.md) for the implementation and verification boundaries.
+It includes its runtime tools, dedicated pinned audio client and icon helper, so the installed application does not require Homebrew or an Android SDK installation. Video diagnostics are local under `~/Library/Logs/DroidAlly`; bounded audio failure logs are under `~/Library/Application Support/DroidAlly/AudioRoutes.noindex`. See [WRAPPER_DESIGN.md](WRAPPER_DESIGN.md) for the implementation and verification boundaries.
 
 The [0.1.1 verification report](verification/launcher-fix/REPORT.md) covers the wrapper fixes, Android icons and independent review. The focused [Pixel wrapper retest](verification/launcher-fix/PIXEL_RETEST.md) explains the one-time update for existing copied wrappers and the additional window/stop diagnostics.
 
@@ -49,7 +52,7 @@ The [0.1.2 onboarding verification report](verification/onboarding/REPORT.md) re
 
 After a device reboot, discovery and restoration wait for Android boot completion and package services. Interrupted sessions are checked on later four-second polls. Automatic restoration permits three failed launches per outage, with at least eight seconds after each failed attempt; the session remains visible if retries pause. Closing it cancels retry. Turn the reconnect checkbox off to hold interrupted sessions without admitting new ones.
 
-There is one Mac management app and one app catalog. Local sessions and independent launchers appear in **Sessions** with their existing owner-specific controls. **Apps → Find App…** (⌘F) searches while the main window is active; **Window → DroidBridge** (⌘L) returns from an Android window. **View** offers sidebar destinations and Toggle Sidebar. Empty, unauthorized, booting and failed-discovery states offer specific next steps. No app count is shown until a ready device’s catalog has loaded. Closing the management window leaves running Android app windows intact; Quit waits for owned session cleanup.
+There is one Mac management app and one app catalog. Local sessions and independent launchers appear in **Sessions** with their existing owner-specific controls. **Apps → Find App…** (⌘F) searches while the main window is active; **Window → DroidAlly** (⌘L) returns from an Android window. **View** offers sidebar destinations and Toggle Sidebar. Empty, unauthorized, booting and failed-discovery states offer specific next steps. No app count is shown until a ready device’s catalog has loaded. Closing the management window leaves running Android app windows intact; Quit waits for owned session cleanup.
 
 ## Optional Android companion
 
@@ -67,7 +70,7 @@ the phone's TLS identity; a bare code or old pinless link cannot pair. Camera
 access is optional: image import and full-link entry are alternatives. Treat the
 QR/link as a secret and do not include it in screenshots or reports.
 
-These features are integrated into the same DroidBridge Mac window; there is no separate Mac Companion dashboard:
+These features are integrated into the same DroidAlly Mac window; there is no separate Mac Companion dashboard:
 
 - **Apps:** names/icons, search, favorites, Launch App and per-app Spotlight
   export choices. Visible catalog surfaces consume phone change hints and merge
@@ -96,17 +99,17 @@ These features are integrated into the same DroidBridge Mac window; there is no 
   including version/platform, size, SHA-256 and signing status. An unpublished
   version stays unavailable. The phone cannot install or approve software on Mac.
 
-For Wi-Fi, open **Devices → Connect over Wi-Fi** in DroidBridge. On the same
+For Wi-Fi, open **Devices → Connect over Wi-Fi** in DroidAlly. On the same
 network, turn on **Wireless debugging** in Android Developer options, choose
 **Pair device with QR code**, and scan the Mac's code. Allow local network access
 on the Mac if prompted. If a phone already authorizes this Mac over USB, try
 **Use Connected USB Phone** with Wireless debugging enabled. Keep USB connected
-until DroidBridge confirms Wi-Fi is ready. **Manual Setup** is available if the
+until DroidAlly confirms Wi-Fi is ready. **Manual Setup** is available if the
 network blocks discovery.
 
-DroidBridge remembers paired phones and rediscovers their current Wi-Fi address
+DroidAlly remembers paired phones and rediscovers their current Wi-Fi address
 while the main Mac app is open. Keep Wireless debugging on; **Reconnect Saved
-Phone** retries immediately. **Forget Saved Phone** stops DroidBridge reconnecting;
+Phone** retries immediately. **Forget Saved Phone** stops DroidAlly reconnecting;
 forget the Mac in Android's Wireless debugging settings to revoke debugging.
 Companion QR trust is separate. Close active USB app windows before reopening
 them on Wi-Fi; an address change may require reopening an app on the new connection.
@@ -158,7 +161,7 @@ Old copied hosts do not participate in the new dashboard/USB–Wi-Fi ownership
 protocol. See [COMPATIBILITY.md](COMPATIBILITY.md).
 
 The candidate is **ad-hoc signed, not Developer ID signed or notarized**. An
-ad-hoc helper update can lose access to its old Keychain record; DroidBridge fails
+ad-hoc helper update can lose access to its old Keychain record; DroidAlly fails
 promptly instead of repeatedly prompting. Use **Forget Pairing on This Mac**,
 remove the old Mac in the phone's Trusted Macs, and pair with a fresh complete
 link. Saved export/profile intent is retained separately. Reinstalling the
@@ -183,15 +186,15 @@ physical-phone check see [PIXEL_VERIFICATION.md](PIXEL_VERIFICATION.md).
 
 In **Settings → General → Quick Access**, enable automatic opening, choose what
 comes forward, and use **Use Selected Device** (or **Use Selected Device and App**)
-to save the exact phone and app. Choose DroidBridge’s control window, a specific
+to save the exact phone and app. Choose DroidAlly’s control window, a specific
 Android app, or a live mirror of the phone’s current screen. The choice is off by
 default. The saved phone must be authorized for Android debugging and ready;
-DroidBridge does not unlock it.
+DroidAlly does not unlock it.
 
-The background availability helper can open the saved installed DroidBridge app.
+The background availability helper can open the saved installed DroidAlly app.
 Opening occurs once per connection, including an already connected phone when
-DroidBridge starts. Brief Android readiness changes do not repeatedly bring windows
-forward. Use **Window → Quick Access**, **Open Now**, or **⇧⌘D** while DroidBridge is
+DroidAlly starts. Brief Android readiness changes do not repeatedly bring windows
+forward. Use **Window → Quick Access**, **Open Now**, or **⇧⌘D** while DroidAlly is
 running to retry; Settings explains a shortcut conflict or unavailable device.
 A current-screen mirror shares the phone’s current task and keyboard. Closing the
 Mac mirror ends capture and leaves that Android task on the phone.

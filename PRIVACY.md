@@ -1,12 +1,12 @@
-# DroidBridge beta privacy
+# DroidAlly beta privacy
 
 Updated November 21, 2026. This notice describes the current release source. A
 future trial, licensing or payment service needs an updated notice before use.
 
-DroidBridge runs Android applications on your Android device and displays their
+DroidAlly runs Android applications on your Android device and displays their
 video on your Mac. Video and input travel over your authorized ADB connection.
 The optional Android companion communicates directly with paired Macs using
-authenticated, pinned TLS. DroidBridge does not operate a cloud relay for these
+authenticated, pinned TLS. DroidAlly does not operate a cloud relay for these
 connections.
 
 ## Data on your devices
@@ -29,7 +29,7 @@ is a separate Android permission.
 Release lookup and download controls contact GitHub. GitHub receives ordinary
 request information such as your IP address. Opening a link contacts its site.
 The public Android release excludes the internal development diagnostic tools.
-The current release has no DroidBridge account, payment or online trial service.
+The current release has no DroidAlly account, payment or online trial service.
 
 ## Optional desktop usage statistics
 

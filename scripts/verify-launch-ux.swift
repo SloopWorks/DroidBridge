@@ -1,7 +1,7 @@
 import AppKit
 import Foundation
-import DroidBridgeCore
-import DroidBridgeStreaming
+import DroidAllyCore
+import DroidAllyStreaming
 
 /// Shipping UI/Core/Streaming with explicit bounded fake tools; no Android or
 /// physical OS focus claim. A real H264 packet is decoded by production code.
@@ -38,11 +38,11 @@ import DroidBridgeStreaming
         view.keyDown(with:event)
     }
     @MainActor static func run() async throws {
-        let output=URL(fileURLWithPath:ProcessInfo.processInfo.environment["DROIDBRIDGE_QA_OUTPUT"] ?? "verification/launch-ux/qa",relativeTo:URL(fileURLWithPath:FileManager.default.currentDirectoryPath))
-        let mode=URL(fileURLWithPath:ProcessInfo.processInfo.environment["DROIDBRIDGE_QA_MODE"]!)
+        let output=URL(fileURLWithPath:ProcessInfo.processInfo.environment["DROIDALLY_QA_OUTPUT"] ?? "verification/launch-ux/qa",relativeTo:URL(fileURLWithPath:FileManager.default.currentDirectoryPath))
+        let mode=URL(fileURLWithPath:ProcessInfo.processInfo.environment["DROIDALLY_QA_MODE"]!)
         func marker(_ name:String)->URL {URL(fileURLWithPath:mode.path+"."+name)}
         let device=AndroidDevice(serial:"qa-no-device",model:"Explicit no-device fixture")
-        let app=AndroidApplication(packageName:"dev.droidbridge.testapp",name:"Launch UX Probe")
+        let app=AndroidApplication(packageName:"com.sloopworks.droidally.testapp",name:"Launch UX Probe")
         var results:[[String:Any]]=[]
         let seed=NativeWindowController(deviceSerial:device.serial,application:app,configuration:SessionConfiguration())
         let key="NSWindow Frame "+seed.frameName,old=UserDefaults.standard.object(forKey:key)

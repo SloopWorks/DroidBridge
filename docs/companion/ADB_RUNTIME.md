@@ -1,6 +1,6 @@
 # Source-built ADB runtime
 
-DroidBridge's public-release runtime uses an arm64 source build of Android-tools
+DroidAlly's public-release runtime uses an arm64 source build of Android-tools
 37.0.0. The Google SDK remains a development tool for Android builds. The runtime
 recipe never starts a server, enumerates devices, or modifies ADB keys.
 

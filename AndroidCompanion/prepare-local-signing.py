@@ -12,11 +12,11 @@ if not config.exists():
     try:
         keystore = root / 'release.jks'
         subprocess.run(['keytool', '-genkeypair', '-keystore', str(keystore), '-storepass:file', str(passfile),
-                        '-keypass:file', str(passfile), '-alias', 'droidbridge-local-release', '-keyalg', 'RSA',
-                        '-keysize', '3072', '-validity', '3650', '-dname', 'CN=DroidBridge Local Distribution'], check=True)
+                        '-keypass:file', str(passfile), '-alias', 'droidally-local-release', '-keyalg', 'RSA',
+                        '-keysize', '3072', '-validity', '3650', '-dname', 'CN=DroidAlly Local Distribution'], check=True)
         keystore.chmod(0o600)
         with os.fdopen(os.open(config, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), 'w') as handle:
-            handle.write(f'store_file={keystore}\nstore_password={password}\nkey_alias=droidbridge-local-release\nkey_password={password}\n')
+            handle.write(f'store_file={keystore}\nstore_password={password}\nkey_alias=droidally-local-release\nkey_password={password}\n')
     finally:
         passfile.unlink(missing_ok=True)
 print(config)

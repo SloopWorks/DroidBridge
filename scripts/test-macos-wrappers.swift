@@ -1,7 +1,7 @@
 import AppKit
 import Foundation
 import CryptoKit
-import DroidBridgeCore
+import DroidAllyCore
 
 @main struct WrapperVerification {
     @MainActor static func main() {
@@ -21,18 +21,18 @@ import DroidBridgeCore
     }
     @MainActor static func run() async throws {
         let env = ProcessInfo.processInfo.environment
-        let host = URL(fileURLWithPath: env["DROIDBRIDGE_TEST_HOST"] ?? NSHomeDirectory() + "/Applications/DroidBridge.app")
-        let evidence = URL(fileURLWithPath: env["DROIDBRIDGE_EVIDENCE"] ?? FileManager.default.currentDirectoryPath + "/verification/launcher-fix/wrappers")
+        let host = URL(fileURLWithPath: env["DROIDALLY_TEST_HOST"] ?? NSHomeDirectory() + "/Applications/DroidAlly.app")
+        let evidence = URL(fileURLWithPath: env["DROIDALLY_EVIDENCE"] ?? FileManager.default.currentDirectoryPath + "/verification/launcher-fix/wrappers")
         try FileManager.default.createDirectory(at: evidence, withIntermediateDirectories: true)
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent("DroidBridge-WrapperQA-\(UUID().uuidString)")
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("DroidAlly-WrapperQA-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         // Keep completed signed bundles for independent examination.
         try root.path.write(to: evidence.appendingPathComponent("wrapper-root.txt"), atomically: true, encoding: .utf8)
         let tools = Toolchain(adb: host.appendingPathComponent("Contents/Resources/Runtime/bin/adb").path, scrcpy: host.appendingPathComponent("Contents/Resources/Runtime/bin/scrcpy").path, server: host.appendingPathComponent("Contents/Resources/Runtime/share/scrcpy/scrcpy-server").path)
         let device = AndroidDevice(serial: "emulator-5580", model: "QA AVD")
-        let provider = AndroidIconProvider(toolchain: tools, helperPath: host.appendingPathComponent("Contents/Resources/Runtime/share/droidbridge/icon-helper.jar").path)
+        let provider = AndroidIconProvider(toolchain: tools, helperPath: host.appendingPathComponent("Contents/Resources/Runtime/share/droidally/icon-helper.jar").path)
         let settings = AndroidApplication(packageName: "com.android.settings", name: "QA Android Settings")
-        let fixture = AndroidApplication(packageName: "dev.droidbridge.iconfixture", name: "QA Android Alias")
+        let fixture = AndroidApplication(packageName: "com.sloopworks.droidally.iconfixture", name: "QA Android Alias")
         let png = try await provider.icon(device: device, application: fixture)
         let settingsPNG = try await provider.icon(device: device, application: settings)
         let alias = try await MacAppWrapper.create(application: fixture, device: device, backend: .scrcpy, iconPNG: png, hostBundleURL: host, destinationRoot: root)
@@ -47,7 +47,7 @@ import DroidBridgeCore
         let original = try Data(contentsOf: configURL)
         let update = try await MacAppWrapper.create(application: fixture, device: AndroidDevice(serial: "different-device", model: "Must not replace pin"), backend: .native, iconPNG: png, hostBundleURL: host, destinationRoot: root)
         guard update.resolvingSymlinksInPath().path.trimmingCharacters(in: CharacterSet(charactersIn: "/")) == alias.resolvingSymlinksInPath().path.trimmingCharacters(in: CharacterSet(charactersIn: "/")), try Data(contentsOf: configURL) == original else { throw BridgeError.message("Update changed the original launch intent") }
-        let backups = try FileManager.default.contentsOfDirectory(at: root.appendingPathComponent(".DroidBridge Backups"), includingPropertiesForKeys: nil)
+        let backups = try FileManager.default.contentsOfDirectory(at: root.appendingPathComponent(".DroidAlly Backups"), includingPropertiesForKeys: nil)
         guard backups.count == 1, try Data(contentsOf: backups[0].appendingPathComponent("Contents/Resources/launch.json")) == original else { throw BridgeError.message("Update failed to retain the previous complete generation") }
         var rejectedInvalid = false
         do { _ = try await MacAppWrapper.create(application: fixture, device: device, backend: .native, iconPNG: Data([0]), hostBundleURL: host, destinationRoot: root) }
@@ -75,13 +75,13 @@ import DroidBridgeCore
         do { _ = try await creation.value } catch { rejectedRace = true }
         guard rejectedRace, try String(contentsOf: racingDestination.appendingPathComponent("untouched"), encoding: .utf8) == "race-owner" else { throw BridgeError.message("Concurrent destination was replaced") }
         guard !(try FileManager.default.contentsOfDirectory(atPath: root.path)).contains(where: { $0.contains(".building-") }) else { throw BridgeError.message("Staging directories leaked after failure") }
-        let logDirectory = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs/DroidBridge")
+        let logDirectory = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs/DroidAlly")
         let baseline = Set((try? FileManager.default.contentsOfDirectory(atPath: logDirectory.path)) ?? [])
-        let persistence = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/DroidBridge")
-        let persistencePaths = ["com.android.settings", "dev.droidbridge.iconfixture"].map { persistence.appendingPathComponent("sessions-app.droidbridge.wrapper.\($0).json") }
+        let persistence = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/DroidAlly")
+        let persistencePaths = ["com.android.settings", "com.sloopworks.droidally.iconfixture"].map { persistence.appendingPathComponent("sessions-com.sloopworks.droidally.wrapper.\($0).json") }
         let savedIntent = persistencePaths.map { try? Data(contentsOf: $0) }
         defer { for (index, path) in persistencePaths.enumerated() { if let saved = savedIntent[index] { try? saved.write(to: path, options: .atomic) } else { try? FileManager.default.removeItem(at: path) } } }
-        let processes = [native, alias].map { bundle -> Process in let process = Process(); process.executableURL = bundle.appendingPathComponent("Contents/MacOS/DroidBridge"); process.environment = ProcessInfo.processInfo.environment; process.standardOutput = FileHandle.nullDevice; process.standardError = FileHandle.nullDevice; return process }
+        let processes = [native, alias].map { bundle -> Process in let process = Process(); process.executableURL = bundle.appendingPathComponent("Contents/MacOS/DroidAlly"); process.environment = ProcessInfo.processInfo.environment; process.standardOutput = FileHandle.nullDevice; process.standardError = FileHandle.nullDevice; return process }
         defer { for process in processes where process.isRunning { process.terminate(); process.waitUntilExit() } }
         for process in processes { try process.run() }
         var events: [[String: Any]] = []
@@ -116,7 +116,7 @@ import DroidBridgeCore
         do { _ = try await MacAppWrapper.create(application: settings, device: device, backend: .native, iconPNG: settingsPNG, hostBundleURL: host, destinationRoot: root) }
         catch { refusedLiveUpdate = error.localizedDescription.contains("Quit") }
         guard refusedLiveUpdate, try Data(contentsOf: native.appendingPathComponent("Contents/Resources/launch.json")) == liveConfig else { throw BridgeError.message("Running wrapper update was not safely refused") }
-        let ids = ["app.droidbridge.wrapper.com.android.settings", "app.droidbridge.wrapper.dev.droidbridge.iconfixture.player"]
+        let ids = ["com.sloopworks.droidally.wrapper.com.android.settings", "com.sloopworks.droidally.wrapper.com.sloopworks.droidally.iconfixture.player"]
         var identities: [[String: Any]] = []
         for id in ids {
             guard let app = NSRunningApplication.runningApplications(withBundleIdentifier: id).first(where: { $0.bundleURL?.path.hasPrefix(root.path) == true }), app.activationPolicy == .regular, let icon = app.icon, icon.isValid else { throw BridgeError.message("Missing regular app identity/icon: \(id)") }
@@ -135,7 +135,7 @@ import DroidBridgeCore
             let actualPixels = try pixels(icon), expectedPixels = try pixels(expectedPresentation)
             let genericPixels = try pixels(NSWorkspace.shared.icon(forFile: host.path))
             let genericDifference = zip(actualPixels, genericPixels).reduce(0.0) { $0 + Double(abs(Int($1.0) - Int($1.1))) } / Double(actualPixels.count)
-            guard genericDifference > 10 else { throw BridgeError.message("Running identity retained the generic DroidBridge icon") }
+            guard genericDifference > 10 else { throw BridgeError.message("Running identity retained the generic DroidAlly icon") }
             let difference = zip(actualPixels, expectedPixels).reduce(0.0) { $0 + Double(abs(Int($1.0) - Int($1.1))) } / Double(actualPixels.count)
             guard difference < 4 else { throw BridgeError.message("Running application icon differs from Android bitmap: \(id), mean error \(difference)") }
             identities.append(["identifier": id, "pid": app.processIdentifier, "name": app.localizedName ?? "", "regular": true, "icon_representations": icon.representations.count, "platform_icon_mean_pixel_error": difference, "original_android_icns_mean_pixel_error": rawDifference, "difference_from_generic_host": genericDifference])

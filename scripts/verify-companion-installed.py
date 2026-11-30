@@ -20,8 +20,8 @@ import time
 import xml.etree.ElementTree as ET
 
 REPO = Path(__file__).resolve().parents[1]
-PACKAGE = 'dev.droidbridge.companion'
-FIXTURE = 'dev.droidbridge.companionfixture'
+PACKAGE = 'com.sloopworks.droidally'
+FIXTURE = 'com.sloopworks.droidally.companionfixture'
 
 class InstalledFlow:
     def __init__(self, args):
@@ -42,8 +42,8 @@ class InstalledFlow:
         result = subprocess.run([str(self.args.adb), '-s', self.args.serial, *parts], check=True, capture_output=True, timeout=timeout)
         return result.stdout if binary else result.stdout.decode('utf-8', 'strict')
     def nodes(self):
-        self.adb('shell', 'uiautomator', 'dump', '--display-id', '0', '/sdcard/droidbridge-installed-flow.xml')
-        xml = self.adb('shell', 'cat', '/sdcard/droidbridge-installed-flow.xml')
+        self.adb('shell', 'uiautomator', 'dump', '--display-id', '0', '/sdcard/droidally-installed-flow.xml')
+        xml = self.adb('shell', 'cat', '/sdcard/droidally-installed-flow.xml')
         # The QR screen has an ImageView, not a textual secret. Still retain no
         # raw hierarchy: only exact matching nodes are consumed in memory.
         return list(ET.fromstring(xml).iter('node'))
@@ -159,19 +159,19 @@ class InstalledFlow:
         return hashlib.sha256(data).hexdigest()
     def start(self):
         app = self.args.app.resolve(strict=True)
-        executable = app / 'Contents/MacOS/DroidBridge'
+        executable = app / 'Contents/MacOS/DroidAlly'
         subprocess.run(['/usr/bin/codesign', '--verify', '--deep', '--strict', str(app)], check=True, capture_output=True)
         helper = self.root / 'actions.dylib'
         subprocess.run(['clang', '-dynamiclib', '-fobjc-arc', '-framework', 'AppKit', str(REPO/'scripts/verify-companion-actions.m'), '-o', str(helper)], check=True, capture_output=True)
         environment = os.environ.copy()
-        environment.update(DYLD_INSERT_LIBRARIES=str(helper), DROIDBRIDGE_COMPANION_ACTIONS=str(self.root))
+        environment.update(DYLD_INSERT_LIBRARIES=str(helper), DROIDALLY_COMPANION_ACTIONS=str(self.root))
         for path in [self.root/'command.json', self.root/'receipt.json']:
             path.unlink(missing_ok=True)
         self.log = (self.root/'installed-host.log').open('wb')
         self.process = subprocess.Popen([str(executable), '--companion-qa-root', str(self.root), '--serial', self.args.serial] + (['--companion-launch-trace'] if self.args.trace else []), env=environment, stdout=self.log, stderr=subprocess.STDOUT)
         (self.root/'installed-host.pid').write_text(str(self.process.pid))
         self.events.append({'kind': 'installed_host_started', 'pid': self.process.pid, 'executable_sha256': hashlib.sha256(executable.read_bytes()).hexdigest(), 'qa_scope': True})
-        self.action('status', window='DroidBridge')
+        self.action('status', window='DroidAlly')
         self.action('show_companion')
         deadline = time.monotonic() + 20
         while time.monotonic() < deadline:
@@ -187,7 +187,7 @@ class InstalledFlow:
     def require_workspace(self, state):
         hosts = [w for w in state['windows'] if w.get('workspace_host')]
         assert len(hosts) == 1, 'Expected one unified workspace host'
-        assert not any(w['title'] == 'DroidBridge Companion' for w in state['windows']), 'A separate Companion window was created'
+        assert not any(w['title'] == 'DroidAlly Companion' for w in state['windows']), 'A separate Companion window was created'
         number = hosts[0]['number']
         if hasattr(self, 'workspace_window_number'):
             assert number == self.workspace_window_number, 'Navigation replaced the workspace host'
@@ -197,7 +197,7 @@ class InstalledFlow:
         self.action('navigate', section=section)
         self.require_workspace(self.action('status'))
     def prepare_phone(self):
-        apk = self.args.app.resolve(strict=True) / 'Contents/Resources/Companion/DroidBridgeCompanion.apk'
+        apk = self.args.app.resolve(strict=True) / 'Contents/Resources/Companion/DroidAllyCompanion.apk'
         assert apk.is_file(), 'The installed candidate must bundle its Android companion APK'
         self.action('click', title='Install / Update Android Companion')
         self.wait_text('Android companion installed.', timeout=100)
@@ -232,7 +232,7 @@ import Vision
 let request = VNDetectBarcodesRequest()
 request.symbologies = [.qr]
 try VNImageRequestHandler(url: URL(fileURLWithPath: CommandLine.arguments[1])).perform([request])
-guard let link = request.results?.compactMap({ $0.payloadStringValue }).first(where: { $0.hasPrefix("droidbridge://pair?") }) else { exit(2) }
+guard let link = request.results?.compactMap({ $0.payloadStringValue }).first(where: { $0.hasPrefix("droidally://pair?") }) else { exit(2) }
 try Data(link.utf8).write(to: URL(fileURLWithPath: CommandLine.arguments[2]), options: .atomic)
 ''')
                 private_link = self.root/'pairing-link.txt'
@@ -324,7 +324,7 @@ try Data(link.utf8).write(to: URL(fileURLWithPath: CommandLine.arguments[2]), op
             try: self.process.wait(timeout=35)
             except subprocess.TimeoutExpired: self.process.kill(); self.process.wait()
         if hasattr(self, 'log'): self.log.close()
-        try: self.adb('shell', 'rm', '-f', '/sdcard/droidbridge-installed-flow.xml')
+        try: self.adb('shell', 'rm', '-f', '/sdcard/droidally-installed-flow.xml')
         except Exception: pass
     def hold(self):
         if not self.args.leave_running or self.process is None:

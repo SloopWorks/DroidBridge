@@ -9,11 +9,11 @@ __attribute__((constructor)) static void install_wrapper_close_test(void) {
         NSTimer *timer = [NSTimer timerWithTimeInterval:0.2 repeats:YES block:^(NSTimer *poll) {
             if (scheduled) return;
             for (NSWindow *window in NSApp.windows) {
-                if (![window.title containsString:@" — DroidBridge"]) continue;
+                if (![window.title containsString:@" — DroidAlly"]) continue;
                 scheduled = YES; [poll invalidate];
                 NSTimer *closeTimer = [NSTimer timerWithTimeInterval:4 repeats:NO block:^(NSTimer *unused) {
                     (void)unused;
-                    NSString *path = NSProcessInfo.processInfo.environment[@"DROIDBRIDGE_QA_WRAPPER_CLOSE_RECEIPT"];
+                    NSString *path = NSProcessInfo.processInfo.environment[@"DROIDALLY_QA_WRAPPER_CLOSE_RECEIPT"];
                     [window.title writeToFile:path atomically:YES encoding:NSUTF8StringEncoding error:NULL];
                     [window performClose:nil];
                 }];

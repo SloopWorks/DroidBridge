@@ -6,7 +6,7 @@ remain open gates owned by the coordinator.
 
 ## Implemented boundary
 
-- A Core-only per-user `DroidBridgeCompanionBroker` executable owns the phone
+- A Core-only per-user `DroidAllyCompanionBroker` executable owns the phone
   client, Keychain credential and exact-leased ADB forward. A singleton owned
   flock prevents duplicate manual broker authorities. SIGTERM/SIGINT perform
   exact cleanup; abandoned-forward recovery uses Core's leased receipt checks.
@@ -36,7 +36,7 @@ remain open gates owned by the coordinator.
 
 ## Executed evidence and limits
 
-`swift build --target DroidBridgeCompanionBroker` passes after this checkpoint;
+`swift build --target DroidAllyCompanionBroker` passes after this checkpoint;
 see `verification/companion/broker/target-build.log`.
 
 Fifteen focused tests pass on the current coherent checkpoint; see
@@ -232,7 +232,7 @@ Executed runtime assertions:
   alias was refused 12 times during 20 ms polls, then admitted after cleanup and
   successfully received fresh native frames.
 - Final Android display IDs equaled the initial baseline `[0]`. No owned
-  forwards, scrcpy server processes or staged DroidBridge jars remained.
+  forwards, scrcpy server processes or staged DroidAlly jars remained.
 
 `broker/m6-actual-alias-runtime.json` and `broker/m6-actual-runtime/` contain the
 result, actual stream/supervisor logs and cleanup evidence. Runtime harness

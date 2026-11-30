@@ -1,15 +1,15 @@
 import AppKit
 import ImageIO
 import UniformTypeIdentifiers
-import DroidBridgeCore
-import DroidBridgeStreaming
+import DroidAllyCore
+import DroidAllyStreaming
 
 /// Shipping launcher + real Android video. Only the private QA root and
 /// emulator-5580 may be used; no physical device or shared ADB lifecycle control.
 @main struct VerifyConnectionRecovery {
     static let device = AndroidDevice(serial: "emulator-5580", model: "Recovery API35")
-    static let application = AndroidApplication(packageName: "dev.droidbridge.testapp7", name: "Recovery Probe")
-    static let evidence = URL(fileURLWithPath: ProcessInfo.processInfo.environment["DROIDBRIDGE_RECOVERY_EVIDENCE"]!)
+    static let application = AndroidApplication(packageName: "com.sloopworks.droidally.testapp7", name: "Recovery Probe")
+    static let evidence = URL(fileURLWithPath: ProcessInfo.processInfo.environment["DROIDALLY_RECOVERY_EVIDENCE"]!)
     @MainActor static var reports: [[String: Any]] = []
     @MainActor static var seen: [BridgeSession] = []
     @MainActor static func main() {
@@ -118,7 +118,7 @@ import DroidBridgeStreaming
         try capture(host, "initial")
         if ProcessInfo.processInfo.arguments.contains("--screen-off-check") {
             let power = PhoneDisplayPower(toolchain: launcher.toolchain)
-            try DroidBridgePreferences.update { $0.screenOffDeviceSerials.insert(device.serial) }
+            try DroidAllyPreferences.update { $0.screenOffDeviceSerials.insert(device.serial) }
             _ = try await power.setScreenOffIfRequested(device: device)
             let frames = session.metrics.frames
             try await wait("frames continue with physical screen off") { session.metrics.frames >= frames + 10 }
@@ -128,7 +128,7 @@ import DroidBridgeStreaming
             session = try await recover(launcher, session)
             try require(session.state == .running, "Screen-off preference prevented virtual display recovery")
             reports.append(["case": "explicit_physical_panel_off", "continued_frames": frames + 10, "recovered_frames": session.metrics.frames, "policy_preserved": true])
-            try DroidBridgePreferences.update { $0.screenOffDeviceSerials.remove(device.serial) }
+            try DroidAllyPreferences.update { $0.screenOffDeviceSerials.remove(device.serial) }
             _ = try await power.turnScreenOn(device: device)
             host.window?.miniaturize(nil)
             try await wait("test window minimized") { host.window?.isMiniaturized == true }

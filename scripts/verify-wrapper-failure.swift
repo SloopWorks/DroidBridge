@@ -1,7 +1,7 @@
 import AppKit
 import Foundation
-import DroidBridgeCore
-import DroidBridgeStreaming
+import DroidAllyCore
+import DroidAllyStreaming
 
 /// Compiles unmodified shipping UI sources. All subprocesses are explicit fake
 /// tools: this regression never contacts a device or starts shared ADB.
@@ -28,7 +28,7 @@ import DroidBridgeStreaming
         try require(NSApp.activationPolicy() == .regular, "\(label): wrapper identity remained accessory")
         let titles = buttons(launcher.sessionList)
         try require(titles.contains("Retry") && titles.contains("Log") && titles.contains(session.descriptor.configuration.backend == .native ? "Try scrcpy" : "Try Native"), "\(label): missing recovery controls \(titles)")
-        let output = URL(fileURLWithPath:ProcessInfo.processInfo.environment["DROIDBRIDGE_QA_OUTPUT"] ?? "verification/launcher-fix/qa",relativeTo:URL(fileURLWithPath:FileManager.default.currentDirectoryPath))
+        let output = URL(fileURLWithPath:ProcessInfo.processInfo.environment["DROIDALLY_QA_OUTPUT"] ?? "verification/launcher-fix/qa",relativeTo:URL(fileURLWithPath:FileManager.default.currentDirectoryPath))
         let name = label.replacingOccurrences(of:" ",with:"-")
         for source in [session.logURL,session.logURL.appendingPathExtension("jsonl")] {
             if FileManager.default.fileExists(atPath:source.path) {
@@ -39,10 +39,10 @@ import DroidBridgeStreaming
         print("PASS: \(label) retained with reason: \(launcher.sessionErrors[id]!)")
     }
     @MainActor static func run() async throws {
-        let modeURL = URL(fileURLWithPath:ProcessInfo.processInfo.environment["DROIDBRIDGE_QA_MODE"]!)
+        let modeURL = URL(fileURLWithPath:ProcessInfo.processInfo.environment["DROIDALLY_QA_MODE"]!)
         let launcher = LauncherController()
         let device = AndroidDevice(serial:"qa-no-device", model:"No-device lifecycle fixture")
-        let application = AndroidApplication(packageName:"dev.droidbridge.testapp",name:"Failure retention fixture")
+        let application = AndroidApplication(packageName:"com.sloopworks.droidally.testapp",name:"Failure retention fixture")
         try "native-present".write(to:modeURL, atomically:true, encoding:.utf8)
         let starting = Task { @MainActor in await launcher.launch(device:device,app:application,configuration:SessionConfiguration(backend:.native),readinessChecked:true) }
         try await wait { launcher.hosts.values.first?.session.state == .starting }
@@ -68,7 +68,7 @@ import DroidBridgeStreaming
         try require(host.window?.isVisible == true && !host.window!.isMiniaturized && Set(launcher.sessions.keys) == previousIDs, "Reopen failed to reveal existing window without admitting another Android session")
         let reopenEvents = try presentationEvents()
         try require(reopenEvents.contains { ($0["details"] as? [String:String])?["reason"] == "application_reopen" }, "Missing reopen presentation receipt")
-        let output = URL(fileURLWithPath:ProcessInfo.processInfo.environment["DROIDBRIDGE_QA_OUTPUT"] ?? "verification/launcher-fix/qa",relativeTo:URL(fileURLWithPath:FileManager.default.currentDirectoryPath)).appendingPathComponent("presentation.json")
+        let output = URL(fileURLWithPath:ProcessInfo.processInfo.environment["DROIDALLY_QA_OUTPUT"] ?? "verification/launcher-fix/qa",relativeTo:URL(fileURLWithPath:FileManager.default.currentDirectoryPath)).appendingPathComponent("presentation.json")
         try JSONSerialization.data(withJSONObject:reopenEvents,options:[.prettyPrinted,.sortedKeys]).write(to:output)
         print("PASS: decoded first frame preserves deliberate loading minimize; Reopen reveals same session; accurate receipts; OS foreground focus unasserted")
         launcher.close(presented.descriptor.id)
@@ -113,7 +113,7 @@ import DroidBridgeStreaming
         let calls = URL(fileURLWithPath:modeURL.path + ".calls")
         try await wait {
             let lines = (try? String(contentsOf:calls,encoding:.utf8))?.components(separatedBy:.newlines) ?? []
-            return lines.filter { $0.contains("droidbridge-icon-") && $0.contains("push") }.count == 2
+            return lines.filter { $0.contains("droidally-icon-") && $0.contains("push") }.count == 2
         }
         // Switching away discards queued stale work; shutdown must still await
         // both canceled providers' exact temporary-file cleanup subprocesses.

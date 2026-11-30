@@ -1,5 +1,5 @@
 import Foundation
-import DroidBridgeCore
+import DroidAllyCore
 
 /// Test driver only. Secrets enter through bounded stdin, never argv or output.
 @main struct CompanionClientVerification {
@@ -34,7 +34,7 @@ import DroidBridgeCore
             case "pair":
                 guard let secret = input.pairingSecret, let raw = input.macID, let mac = UUID(uuidString: raw), input.deviceID != nil else { throw CompanionBoundaryError("invalid_probe", "Pair test needs explicit installation identity.") }
                 _ = try await client.hello()
-                let result = try await client.beginPair(secret: secret, macID: mac, name: "DroidBridge TLS verification")
+                let result = try await client.beginPair(secret: secret, macID: mac, name: "DroidAlly TLS verification")
                 emit(["status": "ok", "operation": input.operation, "pairing_status": result.status])
             default:
                 guard let credential = input.credential, let id = input.deviceID, let trust = input.trustID else { throw CompanionBoundaryError("invalid_probe", "Reconnect test needs explicit trust identity.") }

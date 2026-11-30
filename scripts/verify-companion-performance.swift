@@ -1,6 +1,6 @@
 import Foundation
 import CryptoKit
-import DroidBridgeCore
+import DroidAllyCore
 
 /// Real installed broker / phone benchmarks. Requires explicit isolated QA scope.
 /// Credentials remain in the broker; output contains only timings and byte counts.

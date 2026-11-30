@@ -14,7 +14,7 @@ import shutil
 import subprocess
 
 parser = argparse.ArgumentParser()
-parser.add_argument('--runtime', type=Path, default=Path('dist/DroidBridge.app/Contents/Resources/Runtime'))
+parser.add_argument('--runtime', type=Path, default=Path('dist/DroidAlly.app/Contents/Resources/Runtime'))
 parser.add_argument('--output', type=Path, default=Path('.build/corresponding-source'))
 args = parser.parse_args()
 args.output.mkdir(parents=True, exist_ok=True)

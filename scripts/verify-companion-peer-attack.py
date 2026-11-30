@@ -20,8 +20,8 @@ import uuid
 import re
 import xml.etree.ElementTree as ET
 
-PACKAGE = "dev.droidbridge.companion"
-ATTACKER = "dev.droidbridge.peerattack"
+PACKAGE = "com.sloopworks.droidally"
+ATTACKER = "com.sloopworks.droidally.peerattack"
 
 
 def main():
@@ -53,7 +53,7 @@ def main():
         assert "credential" not in value and "pairingSecret" not in value
         return value
     def acquire_port():
-        directory = Path.home() / "Library/Application Support/DroidBridge/StreamPorts.noindex"
+        directory = Path.home() / "Library/Application Support/DroidAlly/StreamPorts.noindex"
         assert directory.is_dir() and directory.stat().st_uid == os.getuid()
         for candidate in range(46000, 46064):
             descriptor = os.open(directory / f"{candidate}.lock", os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
@@ -166,7 +166,7 @@ def main():
         # Restore through the real exported Activity and visible button; the
         # production service is deliberately not exported to shell/other apps.
         shell("am", "start", "-n", f"{PACKAGE}/.MainActivity")
-        remote_ui = "/data/local/tmp/droidbridge-peer-restore-" + str(uuid.uuid4()) + ".xml"
+        remote_ui = "/data/local/tmp/droidally-peer-restore-" + str(uuid.uuid4()) + ".xml"
         restored = False
         try:
             for _ in range(3):

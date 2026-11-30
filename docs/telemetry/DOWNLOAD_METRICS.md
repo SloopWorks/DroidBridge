@@ -2,7 +2,7 @@
 
 Use GitHub's existing release-asset `download_count`, without adding a download
 redirect, browser cookie, tracking pixel, customer identifier, or download callback
-to DroidBridge. The [official release API](https://docs.github.com/en/rest/releases/releases#list-releases)
+to DroidAlly. The [official release API](https://docs.github.com/en/rest/releases/releases#list-releases)
 returns cumulative asset counters. No author/uploader details are required.
 
 ## Operator interface
@@ -14,7 +14,7 @@ python3 -B scripts/test-telemetry-downloads.py
 ```
 
 The script uses an operator's existing `gh api` authentication for read-only
-GitHub requests. Credentials do not ship in DroidBridge, enter its telemetry, or
+GitHub requests. Credentials do not ship in DroidAlly, enter its telemetry, or
 appear in reports. The implementation paginates both releases and each release's
 assets, bounds input, excludes drafts, includes explicitly labeled prereleases,
 and writes only a sanitized report through atomic replacement. It retains public
@@ -29,7 +29,7 @@ fetches set it only after every bounded page succeeds.
 
 ## Interpret the output
 
-- `mac_installer` (`.dmg`), `mac_archive` (DroidBridge architecture `.zip`),
+- `mac_installer` (`.dmg`), `mac_archive` (DroidAlly architecture `.zip`),
   `android_package`, `metadata`, and `other` remain separate. A release manifest
   fetch is not an app download. A customer fetching both the DMG and ZIP must not
   become two claimed customers.
@@ -47,7 +47,7 @@ fetches set it only after every bounded page succeeds.
 The current authenticated read on 2026-11-21 returned an empty published-release
 list. Its sanitized receipt and report are under
 `verification/telemetry-2026-11-21/`; this is **unavailable asset inventory**, not
-evidence that nobody downloaded or used DroidBridge.
+evidence that nobody downloaded or used DroidAlly.
 
 Retain modest administrator snapshots (for example, 13 weekly observations) if
 trend reporting is useful. No schedule, service, GitHub write, upload, or release

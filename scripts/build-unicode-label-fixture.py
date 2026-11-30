@@ -9,7 +9,7 @@ import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 SDK = Path(os.environ.get('ANDROID_HOME', str(Path.home()/'Library/Android/sdk')))
-JDK = Path(os.environ.get('DROIDBRIDGE_JAVA_HOME', '/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home'))
+JDK = Path(os.environ.get('DROIDALLY_JAVA_HOME', '/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home'))
 BT = SDK/'build-tools/35.0.0'
 PLATFORM = SDK/'platforms/android-35/android.jar'
 OUT = ROOT/'.build/unicode-label-fixture'
@@ -23,10 +23,10 @@ def main():
     OUT.mkdir(parents=True, exist_ok=True)
     key = OUT/'debug.jks'
     if not key.exists():
-        run(JDK/'bin/keytool', '-genkeypair', '-keystore', key, '-storepass', 'android', '-keypass', 'android', '-alias', 'androiddebugkey', '-dname', 'CN=DroidBridge Unicode Catalog Verification', '-keyalg', 'RSA', '-validity', '3650')
+        run(JDK/'bin/keytool', '-genkeypair', '-keystore', key, '-storepass', 'android', '-keypass', 'android', '-alias', 'androiddebugkey', '-dname', 'CN=DroidAlly Unicode Catalog Verification', '-keyalg', 'RSA', '-validity', '3650')
     variants = [
-        ('UnicodeCJK-v1', 'dev.droidbridge.unicodefixture.cjk', '界' * 86, 'CJK', '1', '30,100,210', '#1E64D2', 'M12,12L52,12L52,52L12,52Z'),
-        ('UnicodeSupplementary-v1', 'dev.droidbridge.unicodefixture.supplementary', 'a' * 255 + '😀', 'Supplementary', '1', '20,150,70', '#149646', 'M32,8L58,54L6,54Z'),
+        ('UnicodeCJK-v1', 'com.sloopworks.droidally.unicodefixture.cjk', '界' * 86, 'CJK', '1', '30,100,210', '#1E64D2', 'M12,12L52,12L52,52L12,52Z'),
+        ('UnicodeSupplementary-v1', 'com.sloopworks.droidally.unicodefixture.supplementary', 'a' * 255 + '😀', 'Supplementary', '1', '20,150,70', '#149646', 'M32,8L58,54L6,54Z'),
     ]
     results = []
     for name, package, label, short, version, rgb, color, shape in variants:

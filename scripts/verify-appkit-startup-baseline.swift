@@ -1,7 +1,7 @@
 import AppKit
 import Darwin
 
-// Test-only lower bound: no DroidBridge modules, ADB, broker or product prefs.
+// Test-only lower bound: no DroidAlly modules, ADB, broker or product prefs.
 @MainActor final class BaselineDelegate: NSObject, NSApplicationDelegate {
     var window: NSWindow?
     var phases: [String: Double]
@@ -17,7 +17,7 @@ import Darwin
         record("will_finish_launching")
         NSApp.setActivationPolicy(.regular)
         let host = NSWindow(contentRect: NSRect(x: 240, y: 180, width: 480, height: 720), styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
-        host.title = "DroidBridge AppKit Baseline"; host.isRestorable = false
+        host.title = "DroidAlly AppKit Baseline"; host.isRestorable = false
         let label = NSTextField(labelWithString: "Loading Android application…")
         label.frame = NSRect(x: 24, y: 350, width: 400, height: 24)
         host.contentView?.addSubview(label); window = host

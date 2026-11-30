@@ -1,5 +1,5 @@
 /// Disposable public CoreSpotlight/NSUserActivity diagnostic. Never links
-/// production DroidBridge, launches Android, or changes global index settings.
+/// production DroidAlly, launches Android, or changes global index settings.
 import AppKit
 import CoreSpotlight
 import UniformTypeIdentifiers
@@ -9,7 +9,7 @@ import UniformTypeIdentifiers
     var window: NSWindow!, status = NSTextField(wrappingLabelWithString: "No synthetic item indexed yet.")
     init(root: URL, identifier: String, title: String) {
         self.root = root; self.identifier = identifier; self.itemTitle = title
-        self.index = CSSearchableIndex(name: "DroidBridgeActivationQA-" + identifier)
+        self.index = CSSearchableIndex(name: "DroidAllyActivationQA-" + identifier)
         super.init()
     }
     func record(_ kind: String, _ fields: [String: Any] = [:]) {
@@ -24,7 +24,7 @@ import UniformTypeIdentifiers
     func applicationDidFinishLaunching(_ notification: Notification) {
         let menu = NSMenu(), top = NSMenuItem(); top.submenu = NSMenu(); top.submenu?.addItem(withTitle: "Quit Spotlight QA", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"); menu.addItem(top); NSApp.mainMenu = menu
         window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 640, height: 280), styleMask: [.titled, .closable], backing: .buffered, defer: false)
-        window.title = "DroidBridge Spotlight Activation QA"
+        window.title = "DroidAlly Spotlight Activation QA"
         let title = NSTextField(wrappingLabelWithString: itemTitle)
         title.setAccessibilityLabel("Synthetic Spotlight query")
         let indexButton = NSButton(title: "Index Synthetic Item", target: self, action: #selector(indexItem))
@@ -35,8 +35,8 @@ import UniformTypeIdentifiers
         record("app_started", ["bundle_id": Bundle.main.bundleIdentifier!, "item_id": identifier, "query": itemTitle])
     }
     @objc func indexItem() {
-        let attrs = CSSearchableItemAttributeSet(contentType: .text); attrs.title = itemTitle; attrs.contentDescription = "Synthetic DroidBridge QA activation item. No personal content."
-        let item = CSSearchableItem(uniqueIdentifier: identifier, domainIdentifier: "droidbridge-activation-qa", attributeSet: attrs); item.expirationDate = Date().addingTimeInterval(900)
+        let attrs = CSSearchableItemAttributeSet(contentType: .text); attrs.title = itemTitle; attrs.contentDescription = "Synthetic DroidAlly QA activation item. No personal content."
+        let item = CSSearchableItem(uniqueIdentifier: identifier, domainIdentifier: "droidally-activation-qa", attributeSet: attrs); item.expirationDate = Date().addingTimeInterval(900)
         Task { do { try await index.indexSearchableItems([item]); status.stringValue = "Synthetic index request accepted. Search its exact title in Spotlight."; record("indexed", ["item_id": identifier]) }
             catch { status.stringValue = error.localizedDescription; record("index_failed", ["error": error.localizedDescription]) } }
     }
@@ -58,12 +58,12 @@ import UniformTypeIdentifiers
 }
 @main struct SpotlightActivationQA {
     @MainActor static func main() throws {
-        guard CommandLine.arguments.count == 2, Bundle.main.bundleIdentifier?.hasPrefix("dev.droidbridge.qa.spotlight.activation.") == true else { throw NSError(domain: "Explicit isolated QA bundle required", code: 1) }
+        guard CommandLine.arguments.count == 2, Bundle.main.bundleIdentifier?.hasPrefix("com.sloopworks.droidally.qa.spotlight.activation.") == true else { throw NSError(domain: "Explicit isolated QA bundle required", code: 1) }
         let root = URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true).standardizedFileURL
         let attrs = try FileManager.default.attributesOfItem(atPath: root.path)
         guard attrs[.posixPermissions] as? Int == 0o700, attrs[.ownerAccountID] as? UInt32 == getuid() else { throw NSError(domain: "Owned private probe root required", code: 2) }
         let config = try JSONSerialization.jsonObject(with: Data(contentsOf: root.appendingPathComponent("config.json"))) as! [String: String]
-        guard let id = config["item_id"], UUID(uuidString: id) != nil, let title = config["title"], title.hasPrefix("DroidBridgeZebraQA"), title.utf8.count < 64 else { throw NSError(domain: "Synthetic probe identity required", code: 3) }
+        guard let id = config["item_id"], UUID(uuidString: id) != nil, let title = config["title"], title.hasPrefix("DroidAllyZebraQA"), title.utf8.count < 64 else { throw NSError(domain: "Synthetic probe identity required", code: 3) }
         let app = NSApplication.shared; app.setActivationPolicy(.regular)
         let delegate = SpotlightProbeDelegate(root: root, identifier: id, title: title); app.delegate = delegate; withExtendedLifetime(delegate) { app.run() }
     }

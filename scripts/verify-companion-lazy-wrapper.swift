@@ -1,5 +1,5 @@
 import AppKit
-import DroidBridgeCore
+import DroidAllyCore
 
 /// Runs shipping AppKit code with --wrapper and an owned QA root. No device,
 /// broker, clipboard, catalog migration or process admission is started.

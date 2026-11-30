@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Verify actual Swift transport -> local workerd -> durable D1 -> operator SQL."""
+import argparse
 from contextlib import closing
 import http.client
 import json
@@ -12,9 +13,13 @@ import tempfile
 import time
 
 repo = Path(__file__).resolve().parent.parent
-service = repo.parent / "sloopworksinstrumentationplatform/services/anonymous-usage/worker"
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument("--swip-root", type=Path, default=repo.parent / "sloopworksinstrumentationplatform")
+parser.add_argument("--output", type=Path, required=True)
+args = parser.parse_args()
+service = args.swip_root.resolve(strict=True) / "services/anonymous-usage/worker"
 wrangler = service.parents[2] / "packages/workerd-smoke/node_modules/.bin/wrangler"
-out = repo / "verification/telemetry-2026-11-21"
+out = args.output.resolve()
 out.mkdir(parents=True, exist_ok=True)
 env = dict(os.environ, WRANGLER_SEND_METRICS="false", CI="1")
 commands = []
@@ -28,7 +33,7 @@ def run(args, cwd=repo):
     return p.stdout
 
 
-with tempfile.TemporaryDirectory(prefix="droidbridge-swift-worker-") as scratch:
+with tempfile.TemporaryDirectory(prefix="droidally-swift-worker-") as scratch:
     root = Path(scratch)
     local = ["--local", "--persist-to", str(root / "d1"), "--config", str(service / "wrangler.jsonc")]
     run([wrangler, "d1", "migrations", "apply", "USAGE", *local], service)
@@ -40,7 +45,7 @@ with tempfile.TemporaryDirectory(prefix="droidbridge-swift-worker-") as scratch:
             for _ in range(120):
                 try:
                     with closing(http.client.HTTPConnection("127.0.0.1", port, timeout=2)) as connection:
-                        connection.request("GET", "/v1/droidbridge/usage")
+                        connection.request("GET", "/v1/droidally/usage")
                         if connection.getresponse().status == 405: break
                 except OSError:
                     pass

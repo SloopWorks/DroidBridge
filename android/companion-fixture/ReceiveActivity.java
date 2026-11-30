@@ -1,4 +1,4 @@
-package dev.droidbridge.companionfixture;
+package com.sloopworks.droidally.companionfixture;
 
 import android.app.Activity;
 import android.content.Intent;
@@ -25,8 +25,8 @@ public final class ReceiveActivity extends Activity {
             String receipt = "External UID: " + Process.myUid() + "\n";
             try {
                 if (uri == null || !"content".equals(uri.getScheme()) ||
-                    !("dev.droidbridge.companion.transfers".equals(uri.getAuthority()) ||
-                      "dev.droidbridge.companion.dev.transfers".equals(uri.getAuthority()))) {
+                    !("com.sloopworks.droidally.transfers".equals(uri.getAuthority()) ||
+                      "com.sloopworks.droidally.dev.transfers".equals(uri.getAuthority()))) {
                     throw new IllegalArgumentException("Unsupported fixture URI");
                 }
                 boolean granted = checkUriPermission(uri, Process.myPid(), Process.myUid(), Intent.FLAG_GRANT_READ_URI_PERMISSION) == PackageManager.PERMISSION_GRANTED;

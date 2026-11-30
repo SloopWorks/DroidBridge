@@ -1,4 +1,4 @@
-package dev.droidbridge.companionfixture;
+package com.sloopworks.droidally.companionfixture;
 import android.app.*;
 import android.os.*;
 import android.content.*;
@@ -7,7 +7,7 @@ import android.view.*;
 import android.widget.*;
 import android.graphics.*;
 
-/** Original deterministic verification app. Never shipped inside DroidBridge. */
+/** Original deterministic verification app. Never shipped inside DroidAlly. */
 public final class MainActivity extends Activity {
     static final String CHANNEL="verification", REPLY_KEY="verification_reply";
     private TextView receipt;
@@ -30,8 +30,8 @@ public final class MainActivity extends Activity {
         add(box,"Share deterministic 2 MiB file",()->shareFile("sample.bin","application/octet-stream"));
         add(box,"Share deterministic image",()->shareFile("sample.png","image/png"));
         add(box,"Share slow 2 MiB stream",()->shareFile("slow.bin","application/octet-stream"));
-        add(box,"Share text to companion",()->shareText("text/plain","DroidBridge phone share verification"));
-        add(box,"Share HTTPS URL to companion",()->shareText("text/plain","https://example.com/droidbridge-verification"));
+        add(box,"Share text to companion",()->shareText("text/plain","DroidAlly phone share verification"));
+        add(box,"Share HTTPS URL to companion",()->shareText("text/plain","https://example.com/droidally-verification"));
         add(box,"Start 60 Hz frame probe",()->setContentView(new FrameProbe(this)));
         setContentView(scroll);
         refresh=new Runnable(){public void run(){receipt.setText(getSharedPreferences("probe",0).getString("reply","No reply received")+"\nReply deliveries: "+getSharedPreferences("probe",0).getInt("deliveries",0)); handler.postDelayed(this,300);}};
@@ -50,11 +50,11 @@ public final class MainActivity extends Activity {
         getSystemService(NotificationManager.class).notify(42,builder.build());
     }
     private void shareFile(String name,String mime){
-        Uri uri=Uri.parse("content://dev.droidbridge.companionfixture.files/"+name);
-        Intent intent=new Intent(Intent.ACTION_SEND).setType(mime).putExtra(Intent.EXTRA_STREAM,uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION).setPackage("dev.droidbridge.companion");
+        Uri uri=Uri.parse("content://com.sloopworks.droidally.companionfixture.files/"+name);
+        Intent intent=new Intent(Intent.ACTION_SEND).setType(mime).putExtra(Intent.EXTRA_STREAM,uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION).setPackage("com.sloopworks.droidally");
         intent.setClipData(ClipData.newRawUri("Verification file",uri));startActivity(intent);
     }
-    private void shareText(String mime,String text){startActivity(new Intent(Intent.ACTION_SEND).setType(mime).putExtra(Intent.EXTRA_TEXT,text).setPackage("dev.droidbridge.companion"));}
+    private void shareText(String mime,String text){startActivity(new Intent(Intent.ACTION_SEND).setType(mime).putExtra(Intent.EXTRA_TEXT,text).setPackage("com.sloopworks.droidally"));}
     @Override protected void onDestroy(){handler.removeCallbacksAndMessages(null);super.onDestroy();}
     private static final class FrameProbe extends View implements Choreographer.FrameCallback {
         long frames; final Paint paint=new Paint(); boolean attached;

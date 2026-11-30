@@ -40,7 +40,7 @@ static BOOL validRoute(id route) {
 }
 __attribute__((constructor)) static void begin(void) {
  unsetenv("DYLD_INSERT_LIBRARIES");dispatch_async(dispatch_get_main_queue(),^{
- NSString *root=NSProcessInfo.processInfo.environment[@"DROIDBRIDGE_LAUNCHER_QA_ROOT"];if(!root.length)return;__block NSInteger previous=-1;
+ NSString *root=NSProcessInfo.processInfo.environment[@"DROIDALLY_LAUNCHER_QA_ROOT"];if(!root.length)return;__block NSInteger previous=-1;
  NSTimer *timer=[NSTimer timerWithTimeInterval:.1 repeats:YES block:^(NSTimer *t){
   NSDictionary *command=[NSJSONSerialization JSONObjectWithData:[NSData dataWithContentsOfFile:[root stringByAppendingPathComponent:@"command.json"]]?:[NSData data] options:0 error:NULL];
   if(![command isKindOfClass:NSDictionary.class] || ![command[@"id"] isKindOfClass:NSNumber.class] || ![command[@"action"] isKindOfClass:NSString.class])return;
@@ -49,7 +49,7 @@ __attribute__((constructor)) static void begin(void) {
   NSWindow *launcher=nil,*chosen=nil;NSButton *launch=nil;NSTableView *table=nil;NSSearchField *search=nil;NSPopUpButton *devices=nil,*backend=nil,*audioRoute=nil;NSTextField *audioStatus=nil;NSView *video=nil;
   NSMutableArray *windows=[NSMutableArray array],*texts=[NSMutableArray array];NSMutableDictionary *buttons=[NSMutableDictionary dictionary];
   for(NSWindow *w in NSApp.windows) {
-   if([w.title isEqual:@"DroidBridge"])launcher=w;
+   if([w.title isEqual:@"DroidAlly"])launcher=w;
    if(w.windowNumber==[command[@"window"] integerValue])chosen=w;
    [windows addObject:@{@"number":@(w.windowNumber),@"title":w.title?:@"",@"visible":@(w.visible),@"minimized":@(w.miniaturized),@"key":@(w.keyWindow),@"width":@(w.contentView.bounds.size.width),@"height":@(w.contentView.bounds.size.height)}];
    for(NSView *v in views(w.contentView)) {

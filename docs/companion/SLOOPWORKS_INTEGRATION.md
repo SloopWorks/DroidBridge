@@ -7,19 +7,19 @@ transport, discovers untrusted Macs, or carries screen/file/clipboard content.
 
 ## Dependency order and ownership
 
-1. SWIP owns `registry/products/droidbridge.yaml`,
-   `schemas/droidbridge/companion_action_finished.v1.yaml`, and generated
-   `schema-droidbridge` Kotlin/TypeScript. Generate with `pnpm swip schema gen`.
-2. DroidBridge consumes an exact copy of that generated Kotlin contract in its
+1. SWIP owns `registry/products/droidally.yaml`,
+   `schemas/droidally/companion_action_finished.v1.yaml`, and generated
+   `schema-droidally` Kotlin/TypeScript. Generate with `pnpm swip schema gen`.
+2. DroidAlly consumes an exact copy of that generated Kotlin contract in its
    debug source set. `prepare-sloopworks.py --check-generated` checks agreement.
    This is a consumer snapshot of generated code, not a second schema authority.
+   Use `--swip-root` when the generated contract is in a separate SWIP checkout.
 3. `CompanionDiagnostics` wires the generated product factory to SWIP core
    0.1.12, SWIP debug 0.1.1, and DebugDrawer/core+SWIP adapter 0.1.1. The debug
    Activity hosts the real Compose drawer; the production UI uses Material
    Components Views 1.13.0 and AndroidX Activity 1.11.0.
 4. Shipyard Deploy's Gradle plugin 0.1.0 embeds metadata into `development` only.
-   The app ID is `dev.droidbridge.companion.dev`. Release and ordinary debug IDs
-   are unchanged. `.shipyard-deploy.yaml` lives beside the Android Gradle settings.
+   The app ID is `com.sloopworks.droidally.dev`. Release and ordinary debug use `com.sloopworks.droidally`. `.shipyard-deploy.yaml` lives beside the Android Gradle settings.
 5. The Deploy CLI verifies signed APK/package/provenance and the trusted server
    before upload. Device enrollment/policy owns installation; publishing is not
    proof that a device installed it.
@@ -88,7 +88,7 @@ this development configuration.
 
 | Requirement | Authoritative evidence |
 |---|---|
-| Closed event fields and no private text | SWIP schema check and schema-droidbridge tests |
+| Closed event fields and no private text | SWIP schema check and schema-droidally tests |
 | Exact generated consumer contract | `prepare-sloopworks.py --check-generated` |
 | Actual library integration | Source staging logs, resolved graph and Android compilation |
 | No collectors in release | releaseRuntimeClasspath and APK DEX/manifest inspection |
@@ -101,6 +101,18 @@ this development configuration.
 Physical Pixel installation and acceptance are tracked by the delivery report;
 this integration's diagnostics evidence uses the dedicated emulator. Product
 Atlas acceptance is a different authority and is not implied by this integration.
+
+## Registration status (2026-11-30)
+
+The development APK for `com.sloopworks.droidally.dev` passed Deploy inspection.
+The development server refused creation of the `droidally` project with the
+current publisher token. A Deploy administrator must create the project and
+register the package and its inspected signer. The repository requests NOTIFY
+for both channel rules. Keep the server's main-channel ceiling at NOTIFY.
+
+See the [registration and inspection logs](../../verification/rename-2026-11-30/).
+The earlier evidence below describes DroidBridge artifacts under their original
+identities.
 
 ## Current operational result (2026-10-30)
 

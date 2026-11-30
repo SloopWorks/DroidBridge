@@ -168,7 +168,7 @@ notification into proof that the cross-device experience completed correctly.
 ## Frozen build3 / Android code6 independent audit
 
 The review resumed against installed Mac
-`~/Applications/DroidBridge Companion QA.app` version0.2.0/build3 and its bundled
+`~/Applications/DroidAlly Companion QA.app` version0.2.0/build3 and its bundled
 signed companion APK SHA-256
 `b17b6bcae25cb3549ec696a868675807aa93fc316ae1327bd8af9ede5dfc31f5`
 (versionCode6). The Android owner previously ran21 installed tests plus5
@@ -462,7 +462,7 @@ native file-picker QR import, matching comparison, explicit phone approval and
 pinned TLS; camera capture was not tested. An initial image captured before QR
 rendering failed and remains recorded. Actual Denied permission was read without
 changing OS settings; explicit mirroring/filter preference returned an applied
-receipt, and the UI states that items remain available in DroidBridge. This
+receipt, and the UI states that items remain available in DroidAlly. This
 accepts those specific steps only. Final catalog lifecycle, current notification
 private/revoke/re-pair behavior, interruption/recovery, fallback input,
 Spotlight search/activation and public final artifact/version binding still need

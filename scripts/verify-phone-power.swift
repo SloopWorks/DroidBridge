@@ -1,5 +1,5 @@
 import Foundation
-import DroidBridgeCore
+import DroidAllyCore
 
 /// Real shipping Core command path for isolated cross-process integration tests.
 /// Preferences/locks must be in a test-owned directory; never uses default state.
@@ -14,7 +14,7 @@ import DroidBridgeCore
             try AndroidDiscovery.validateSerial(serial)
             guard ["emulator-5580","emulator-5582"].contains(serial) else {throw BridgeError.message("Only dedicated task emulators are permitted")}
             let off=args[1]=="off",prefs=root.appendingPathComponent("preferences.json")
-            try DroidBridgePreferences.update(url:prefs) { value in
+            try DroidAllyPreferences.update(url:prefs) { value in
                 if off {value.screenOffDeviceSerials.insert(serial)} else {value.screenOffDeviceSerials.remove(serial)}
             }
             let power=PhoneDisplayPower(toolchain:Toolchain(adb:args[4]),preferencesURL:prefs,lockDirectory:root.appendingPathComponent("locks"))

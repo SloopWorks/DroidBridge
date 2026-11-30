@@ -52,7 +52,7 @@ switch to a different network protocol.
 ## C01 — USB setup
 
 Phone Home starts with one primary action, **Start connection service**, and a
-secondary **Connection setup** link. Explain the service as "Keep DroidBridge
+secondary **Connection setup** link. Explain the service as "Keep DroidAlly
 available to your trusted Mac". A separate small explanation states that
 Android debugging authorization enables the existing app/video connection.
 
@@ -64,7 +64,7 @@ The setup checklist has three individually observable steps:
    describe its broad access, and show unauthorized versus authorized. "Open
    Developer options" is a convenience, with an actionable fallback if the
    Settings activity is unavailable or developer options are disabled.
-3. **Pair DroidBridge**: offer the companion pairing flow below. Mark this
+3. **Pair DroidAlly**: offer the companion pairing flow below. Mark this
    separate from Android authorization, with **Continue without companion** on
    Mac so existing app windows remain available.
 
@@ -237,7 +237,7 @@ status and a route to pending transfers without leaving the current edit.
 Phone **Paste clipboard** and Mac **Send Clipboard** read only after that
 specific action. Show a short local preview/byte limit and selected receiver;
 never include clipboard in background status polling. Android foreground-only
-restrictions are explained with an **Open DroidBridge on phone** action when
+restrictions are explained with an **Open DroidAlly on phone** action when
 needed. Receipt creates **Text received from Alex’s Mac** with explicit Copy.
 It never replaces the receiving clipboard automatically. Invalid/oversized text
 has visible feedback; send success is based on the receipt, not local enqueue.
@@ -246,7 +246,7 @@ Received text has expiry/Clear and routine diagnostics never contain its body.
 ## C12 — Optional notifications and replies
 
 Before opening Android notification-access settings, explain the breadth of the
-OS grant and DroidBridge's narrower defaults. Keep OS access, global sharing and
+OS grant and DroidAlly's narrower defaults. Keep OS access, global sharing and
 per-Mac sharing visible as three independent observed controls; a checked app
 switch does not imply the OS grant. Pairing itself enables none of them. The
 Mac likewise requests local notification permission only after enabling alerts;
@@ -276,7 +276,7 @@ control actions still acknowledge immediately with their true pending state.
 
 ## C14 / C15 — Get Mac app and update compatibility
 
-Phone **Get DroidBridge for Mac** provides a real reachable official HTTPS
+Phone **Get DroidAlly for Mac** provides a real reachable official HTTPS
 release, release version, supported Mac architecture/minimum system, artifact
 size/checksum, and instructions to open the download on the Mac. Offer **Copy
 download link** as well as opening a browser on the phone. A releases index with

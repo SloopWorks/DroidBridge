@@ -14,7 +14,7 @@ def inventory(assets, complete=True):
     return {"inventory_complete": complete, "releases": [{"id": 1, "draft": False, "prerelease": True, "assets": assets, "author": {"email": "PRIVATE_SENTINEL"}, "body": "PRIVATE_SENTINEL"}]}
 
 
-def asset(identity, count, name="DroidBridge-0.2.0-arm64.dmg"):
+def asset(identity, count, name="DroidAlly-0.2.0-arm64.dmg"):
     return {"id": identity, "name": name, "download_count": count, "state": "uploaded", "uploader": {"email": "PRIVATE_SENTINEL"}, "browser_download_url": "https://PRIVATE_SENTINEL/"}
 
 
@@ -23,7 +23,7 @@ class DownloadMetricsTests(unittest.TestCase):
         return module.summarize(value, "SloopWorks/DroidBridge", previous, "2026-11-21")
 
     def test_no_customer_or_uploader_identity_and_formats_stay_separate(self):
-        report = self.report(inventory([asset(1, 4), asset(2, 7, "DroidBridge-0.2.0-arm64.zip"), asset(3, 9, "release-manifest.json")]))
+        report = self.report(inventory([asset(1, 4), asset(2, 7, "DroidAlly-0.2.0-arm64.zip"), asset(3, 9, "release-manifest.json")]))
         self.assertNotIn("PRIVATE_SENTINEL", json.dumps(report))
         self.assertEqual(report["cumulative_downloads_by_kind"]["mac_installer"], 4)
         self.assertEqual(report["cumulative_downloads_by_kind"]["mac_archive"], 7)

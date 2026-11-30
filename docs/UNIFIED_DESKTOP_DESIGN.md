@@ -1,4 +1,4 @@
-# Unified DroidBridge desktop design
+# Unified DroidAlly desktop design
 
 Design review: 2026-11-04. Scope: the Mac launcher and Mac Companion management experience. Android apps continue to execute on Android and open in independent native app windows or the existing scrcpy fallback. Generated Mac wrappers retain independent application identities and lifetimes.
 
@@ -12,7 +12,7 @@ The task names and exact grouping below are design recommendations. Apple does n
 
 ## Source review and duplication
 
-Reviewed `AGENTS.md`, `ARCHITECTURE.md`, `Sources/DroidBridge/Launcher.swift`, `LauncherUI.swift`, `CompanionWindow.swift`, `CompanionLauncherIntegration.swift`, `CompanionDesktopAdapter.swift` and `main.swift`.
+Reviewed `AGENTS.md`, `ARCHITECTURE.md`, `Sources/DroidAlly/Launcher.swift`, `LauncherUI.swift`, `CompanionWindow.swift`, `CompanionLauncherIntegration.swift`, `CompanionDesktopAdapter.swift` and `main.swift`.
 
 | Existing surface | Existing behavior | Unified location and disposition |
 | --- | --- | --- |
@@ -99,7 +99,7 @@ Keep frequent device operations contextual, and persistent global defaults separ
 | Settings > General | Reconnect interrupted sessions automatically | Preserve existing intent semantics; no silent migration to a different persistence scope |
 | Settings > App Windows | Native AppKit / scrcpy fallback; Show Android system decorations | New app windows only; explain Android software keyboard remains hidden |
 | Settings > Spotlight | Enable device apps in Spotlight; availability/helper information | Global enablement; bulk Add Device Apps remains in Apps |
-| Devices > Audio | Mac, Phone, Mac + Phone; status; Retry Audio; Use Phone | Device-wide, including apps outside DroidBridge; Mac route silences phone playback; capture limitations remain truthful |
+| Devices > Audio | Mac, Phone, Mac + Phone; status; Retry Audio; Use Phone | Device-wide, including apps outside DroidAlly; Mac route silences phone playback; capture limitations remain truthful |
 | Devices > Screen | Keep phone screen off during Mac sessions; Turn Screen Off; Turn Screen On | Selected physical display, persistent opt-in intent; closing the last app does not automatically wake the phone |
 | Devices > Performance | Balanced 30 fps, Responsive up to 60 fps, Battery 15 fps; apply; observed battery/thermal/network | Companion profile affects new app windows and bounded status/asset work; no promise of achieved frame rate or changed live windows |
 | Notifications > Configure | Mirror toggle, permissions, allowed apps | Phone/trust-specific task controls rather than a second global preferences copy |
@@ -119,7 +119,7 @@ If an account backend is added later, introduce Account only with actual identit
 
 ## Menus and keyboard behavior
 
-Keep normal App, Edit, View, app-specific, Window and Help ordering. Add View commands for main destinations and show/hide sidebar. App > Settings uses Command-Comma; Window > DroidBridge (or Show Main Window) reopens the one management window. Remove Companion as an alternate top-level management window command; a compatibility selector can navigate to Devices.
+Keep normal App, Edit, View, app-specific, Window and Help ordering. Add View commands for main destinations and show/hide sidebar. App > Settings uses Command-Comma; Window > DroidAlly (or Show Main Window) reopens the one management window. Remove Companion as an alternate top-level management window command; a compatibility selector can navigate to Devices.
 
 Expose primary and secondary task commands through contextual app menus with shared validation: open, create/update wrapper, bulk setup, restore, focus/close session, share, refresh, device screen/audio and diagnostics. Retain existing Cmd+F scoping so Android app text/search shortcuts are not intercepted. A menu equivalent and an on-screen control may share an action; this is expected macOS accessibility, not unwanted product duplication.
 
@@ -134,7 +134,7 @@ Official sources were browsed on 2026-11-04. Apple pages expose a linked Markdow
 | Settings command opens the main launcher rather than a settings window | Source-confirmed departure from Apple's explicit macOS Settings-window convention; `main.swift` routes to `showLauncherSettings()` | Real Settings window, Cmd+, and no forced discovery |
 | No View menu; About lacks its own separator group | Source-confirmed departures from explicit menu-bar recommendations in `main.swift` | Add View and restore standard menu grouping |
 | Many important app commands have no menu equivalent | Source-confirmed discoverability/accessibility departure: current Apps menu offers only Find App while launch/wrapper/bulk/handoff commands live in content | Shared validated command model exposed in menus |
-| Main window titled only DroidBridge; secondary management window titled DroidBridge Companion | Source-confirmed mismatch with toolbar guidance preferring content/location titles | Destination title plus device context |
+| Main window titled only DroidAlly; secondary management window titled DroidAlly Companion | Source-confirmed mismatch with toolbar guidance preferring content/location titles | Destination title plus device context |
 | Launcher sidebar primarily contains rendering/audio/Spotlight controls; Companion uses eight navigation buttons | IA preference/risk, not a blanket HIG prohibition | Task sidebar and scoped settings reduce scanning and duplicated selection |
 | Detailed protocol/runtime wording in ordinary setup | Product language concern, not a provable HIG violation by itself | Progressive help/details; retain consent-critical distinctions |
 | Fixed widths/heights and small secondary labels | Potential resizing/legibility issue requiring executed observation | Verify minimum sizes, scaling and Full Keyboard Access; do not declare clipping from source alone |
@@ -144,7 +144,7 @@ Official sources were browsed on 2026-11-04. Apple pages expose a linked Markdow
 Sources and their application:
 
 - [Apple HIG: Settings](https://developer.apple.com/design/human-interface-guidelines/settings): separate macOS Settings window, standard shortcut, stable panes and task-specific options in context. This informs configuration scope and Settings behavior.
-- [Apple HIG: Sidebars](https://developer.apple.com/design/human-interface-guidelines/sidebars): shallow hierarchy, concise groups, standard hide/show behavior and resizing. This informs task navigation; it does not mandate DroidBridge's categories.
+- [Apple HIG: Sidebars](https://developer.apple.com/design/human-interface-guidelines/sidebars): shallow hierarchy, concise groups, standard hide/show behavior and resizing. This informs task navigation; it does not mandate DroidAlly's categories.
 - [Apple HIG: Toolbars](https://developer.apple.com/design/human-interface-guidelines/toolbars): prioritize main tasks, avoid crowding, provide useful content titles, and expose toolbar commands in menus. This informs the shared device header and command placement.
 - [Apple HIG: The menu bar](https://developer.apple.com/design/human-interface-guidelines/the-menu-bar): standard ordering, stable command availability, keyboard equivalents, View/Window menus and discoverable app-specific commands. This informs menu completeness.
 - [Apple HIG: Windows](https://developer.apple.com/design/human-interface-guidelines/windows): use system windows, adapt to resizing and open additional windows when the task benefits. Separate Android app windows remain justified; duplicated management dashboards do not add equivalent task value.

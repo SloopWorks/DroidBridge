@@ -8,10 +8,10 @@ part of the assertion. Does not change preferences or accepted app bundles.
 import hashlib, json, pathlib, plistlib, subprocess, tempfile, time
 
 home = pathlib.Path.home()
-app = home / 'Applications/DroidBridge.app'
-support = home / 'Library/Application Support/DroidBridge'
-active = (home / 'Applications/DroidBridge Apps/Devices').resolve()
-logs = home / 'Library/Logs/DroidBridge'
+app = home / 'Applications/DroidAlly.app'
+support = home / 'Library/Application Support/DroidAlly'
+active = (home / 'Applications/DroidAlly Apps/Devices').resolve()
+logs = home / 'Library/Logs/DroidAlly'
 output = pathlib.Path('verification/onboarding/concurrent-managed')
 output.mkdir(parents=True, exist_ok=True)
 adb = str(app / 'Contents/Resources/Runtime/bin/adb')
@@ -20,8 +20,8 @@ def run(*args):
 def device(*args):
     return run(adb, '-s', 'emulator-5580', *args)
 def unsigned_digest(path):
-    with tempfile.TemporaryDirectory(prefix='droidbridge-code-') as directory:
-        target = pathlib.Path(directory) / 'DroidBridge'
+    with tempfile.TemporaryDirectory(prefix='droidally-code-') as directory:
+        target = pathlib.Path(directory) / 'DroidAlly'
         target.write_bytes(path.read_bytes())
         run('/usr/bin/codesign', '--remove-signature', str(target))
         return hashlib.sha256(target.read_bytes()).hexdigest()
@@ -31,7 +31,7 @@ def forwards():
     return '\n'.join(line for line in device('forward', '--list').splitlines() if line.startswith('emulator-5580 '))
 baseline = {'forwards': forwards(), 'displays': virtual_displays()}
 manifest = json.loads((support / 'ManagedApps.noindex/catalog.json').read_text())
-expected = unsigned_digest(app / 'Contents/MacOS/DroidBridge')
+expected = unsigned_digest(app / 'Contents/MacOS/DroidAlly')
 records = [next(r for r in manifest['records'].values()
                 if r['deviceSerial'] == 'emulator-5580' and r['packageName'] == package)
            for package in ['com.android.settings', 'com.android.deskclock']]
@@ -47,7 +47,7 @@ try:
         assert info['CFBundleIdentifier'] == record['bundleIdentifier']
         assert info['CFBundleVersion'] == '6' and record['backend'] == 'native'
         run('/usr/bin/codesign', '--verify', '--deep', '--strict', str(bundle))
-        executable = bundle / 'Contents/MacOS/DroidBridge'
+        executable = bundle / 'Contents/MacOS/DroidAlly'
         assert unsigned_digest(executable) == expected
         handle = (output / (record['packageName'] + '.host.log')).open('w')
         handles.append(handle)

@@ -53,8 +53,8 @@ def main():
     app, out, backend = args.app.resolve(), args.output.resolve(), args.backend
     assert app.suffix == ".app" and ".build" not in app.parts, "Use an external packaged application"
     out.mkdir(parents=True, exist_ok=True)
-    serial, package = "emulator-5580", "dev.droidbridge.testapp7"
-    executable = app / "Contents/MacOS/DroidBridge"
+    serial, package = "emulator-5580", "com.sloopworks.droidally.testapp7"
+    executable = app / "Contents/MacOS/DroidAlly"
     adb = app / "Contents/Resources/Runtime/bin/adb"
 
     def android(*cmd):
@@ -86,7 +86,7 @@ def main():
     android("shell", "wm", "dismiss-keyguard")
     baseline_forwards = forwards()
 
-    with tempfile.TemporaryDirectory(prefix="droidbridge-display-move-", dir="/private/tmp") as directory:
+    with tempfile.TemporaryDirectory(prefix="droidally-display-move-", dir="/private/tmp") as directory:
         directory = pathlib.Path(directory)
         root = directory / "qa"
         root.mkdir(mode=0o700)
@@ -96,9 +96,9 @@ def main():
         run("swiftc", quit_source, "-o", quit_app)
         logs = root / "Logs"
         command = [str(executable), "--wrapper", "--companion-qa-root", str(root), "--serial", serial,
-                   "--launch", package, "--name", "DroidBridge Display Probe", "--backend", backend, "--companion-launch-trace"]
+                   "--launch", package, "--name", "DroidAlly Display Probe", "--backend", backend, "--companion-launch-trace"]
         (out / "command.json").write_text(json.dumps(command, indent=2) + "\n")
-        env = {k: v for k, v in os.environ.items() if not k.startswith(("DROIDBRIDGE_", "DYLD_"))}
+        env = {k: v for k, v in os.environ.items() if not k.startswith(("DROIDALLY_", "DYLD_"))}
 
         def ready(exclude=None):
             for path in logs.glob("session-*.log.jsonl"):
@@ -163,7 +163,7 @@ def main():
                 for path in logs.glob("session-*.log*"):
                     shutil.copy2(path, out / path.name)
                 suffix = hashlib.sha256(str(root).encode()).hexdigest()[:12]
-                label = f"dev.droidbridge.companion.broker.qa.{suffix}"
+                label = f"com.sloopworks.droidally.broker.qa.{suffix}"
                 plist = pathlib.Path.home() / "Library/LaunchAgents" / (label + ".plist")
                 if plist.exists():
                     data = plistlib.loads(plist.read_bytes())

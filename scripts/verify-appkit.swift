@@ -1,8 +1,8 @@
 import AppKit
 import Foundation
 import CryptoKit
-import DroidBridgeCore
-import DroidBridgeStreaming
+import DroidAllyCore
+import DroidAllyStreaming
 
 /// Uses the shipping NativeWindow.swift view/controller, real decoded frames,
 /// NSWindow event dispatch, and Android logcat receipts. No screen-capture permission.
@@ -19,16 +19,16 @@ struct AppKitVerification {
     }
     @MainActor static func run() async throws {
         let env = ProcessInfo.processInfo.environment
-        let serial = env["DROIDBRIDGE_TEST_SERIAL"] ?? "emulator-5580"
+        let serial = env["DROIDALLY_TEST_SERIAL"] ?? "emulator-5580"
         guard serial != "emulator-5554" else { throw BridgeError.message("Refusing user's emulator") }
-        let root = URL(fileURLWithPath: env["DROIDBRIDGE_EVIDENCE"] ?? FileManager.default.currentDirectoryPath + "/verification/review/appkit")
+        let root = URL(fileURLWithPath: env["DROIDALLY_EVIDENCE"] ?? FileManager.default.currentDirectoryPath + "/verification/review/appkit")
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         let tools = Toolchain()
         let device = AndroidDevice(serial: serial, model: "QA dedicated emulator")
         func adb(_ args: [String]) async throws -> String { try await ProcessRunner.run(tools.adb, arguments: ["-s",serial] + args, environment: tools.environment).output }
         let baseline = try await adb(["forward","--list"])
         _ = try await adb(["logcat","-c"])
-        let probe = BridgeSession(descriptor: SessionDescriptor(device:device,application:AndroidApplication(packageName:"dev.droidbridge.testapp",name:"QA Probe"),configuration:SessionConfiguration(backend:.native)),toolchain:tools)
+        let probe = BridgeSession(descriptor: SessionDescriptor(device:device,application:AndroidApplication(packageName:"com.sloopworks.droidally.testapp",name:"QA Probe"),configuration:SessionConfiguration(backend:.native)),toolchain:tools)
         let settings = BridgeSession(descriptor: SessionDescriptor(device:device,application:AndroidApplication(packageName:"com.android.settings",name:"QA Settings"),configuration:SessionConfiguration(backend:.native)),toolchain:tools)
         let first = NativeWindowController(session:probe)
         let second = NativeWindowController(session:settings)
@@ -76,7 +76,7 @@ struct AppKitVerification {
         guard let key = NSEvent.keyEvent(with:.keyDown,location:.zero,modifierFlags:[],timestamp:0,windowNumber:first.window!.windowNumber,context:nil,characters:word,charactersIgnoringModifiers:word,isARepeat:false,keyCode:0) else { throw BridgeError.message("Cannot construct keyboard event") }
         first.window!.sendEvent(key)
         try await Task.sleep(nanoseconds:1_000_000_000)
-        let log = try await adb(["logcat","-d","-s","DroidBridgeProbe:I","*:S"])
+        let log = try await adb(["logcat","-d","-s","DroidAllyProbe:I","*:S"])
         try log.write(to:root.appendingPathComponent("appkit-input.log"),atomically:true,encoding:.utf8)
         guard log.contains("click=1"), log.contains("text=AppKitQA") else { throw BridgeError.message("NSWindow input missing Android receipts: \(log)") }
         let after = try capture(first,"appkit-probe-after.png")
@@ -93,7 +93,7 @@ struct AppKitVerification {
         _ = try await adb(["logcat","-c"])
         try click(first,x:400,y:225)
         try await Task.sleep(nanoseconds:500_000_000)
-        let resized = try await adb(["logcat","-d","-s","DroidBridgeProbe:I","*:S"])
+        let resized = try await adb(["logcat","-d","-s","DroidAllyProbe:I","*:S"])
         try resized.write(to:root.appendingPathComponent("appkit-resized-input.log"),atomically:true,encoding:.utf8)
         guard resized.contains("click=1") else { throw BridgeError.message("Input after AppKit resize failed") }
         _ = try capture(first,"appkit-probe-resized.png")

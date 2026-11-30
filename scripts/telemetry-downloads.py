@@ -45,7 +45,7 @@ def asset_kind(name):
     name = name.lower()
     if name.endswith(".dmg"):
         return "mac_installer"
-    if name.endswith(".zip") and name.startswith("droidbridge-") and re.search(r"-(?:arm64|x86_64|universal)\.zip$", name):
+    if name.endswith(".zip") and name.startswith("droidally-") and re.search(r"-(?:arm64|x86_64|universal)\.zip$", name):
         return "mac_archive"
     if name.endswith(".apk"):
         return "android_package"

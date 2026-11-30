@@ -1,4 +1,4 @@
-# DroidBridge launcher redesign
+# DroidAlly launcher redesign
 
 Status: implementation specification agreed with the lead engineer. This file
 describes the launcher; it does not change session, transport or wrapper policy.
@@ -11,9 +11,9 @@ primary task. Use two persistent panes, rather than tabs that hide active work.
 
 ```text
 ┌─────────────────────────────────────────────────────────────────────────┐
-│ Standard macOS titlebar: DroidBridge                     window controls │
+│ Standard macOS titlebar: DroidAlly                     window controls │
 ├───────────────────┬─────────────────────────────────────────────────────┤
-│ DroidBridge       │ Applications                       app/device count │
+│ DroidAlly       │ Applications                       app/device count │
 │ Android → Mac     │ Search apps or package names                        │
 │                   │ ┌─────────────────────────────────────────────────┐ │
 │ DEVICE            │ │ icon  App name                  Package         │ │
@@ -68,7 +68,7 @@ compatibility. Do not remove capabilities to fit the sketch.
 
 ## Copy and controls
 
-**Sidebar identity:** a small DroidBridge icon, `DroidBridge` at 19–20-point
+**Sidebar identity:** a small DroidAlly icon, `DroidAlly` at 19–20-point
 semibold, and optional secondary `Android apps on your Mac` at 11 points. This
 replaces the large marketing headline over the app list.
 

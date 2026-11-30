@@ -27,7 +27,7 @@ def main():
     version, build = info['CFBundleShortVersionString'], info['CFBundleVersion']
     if not re.fullmatch(r'\d+\.\d+\.\d+', version) or not re.fullmatch(r'[1-9][0-9]*', build):
         raise ValueError('Invalid app version/build')
-    if info['LSMinimumSystemVersion'] != '26.0' or args.dmg.name != f'DroidBridge-{version}-arm64.dmg':
+    if info['LSMinimumSystemVersion'] != '26.0' or args.dmg.name != f'DroidAlly-{version}-arm64.dmg':
         raise ValueError('Installer platform/name does not match the app')
     size = args.dmg.stat().st_size
     if not 0 < size <= 268435456:
@@ -45,7 +45,7 @@ def main():
         run(['/usr/sbin/spctl', '--assess', '--type', 'open', '--context', 'context:primary-signature', args.dmg])
         root = Path(__file__).resolve().parents[1]
         commit = source_revision(root)
-        if info.get('DroidBridgeSourceCommit') != commit:
+        if info.get('DroidAllySourceCommit') != commit:
             raise ValueError('App source identity differs from the current committed candidate')
         signing = 'developer_id_notarized'
         extra = {'schema_version': 2, 'team_id': args.team_id, 'source_commit': commit, 'source_dirty': False}
@@ -53,7 +53,7 @@ def main():
         raise ValueError('Developer ID artifacts need --require-notarized and --team-id; cannot mislabel signing')
     metadata = {'version': version, 'build': build, 'architecture': 'arm64', 'minimum_macos': '26.0',
         'size_bytes': size, 'sha256': digest(args.dmg), 'signing': signing,
-        'download_url': f'https://github.com/SloopWorks/DroidBridge/releases/download/v{version}/DroidBridge-{version}-arm64.dmg',
+        'download_url': f'https://github.com/SloopWorks/DroidBridge/releases/download/v{version}/DroidAlly-{version}-arm64.dmg',
         'release_url': f'https://github.com/SloopWorks/DroidBridge/releases/tag/v{version}', **extra}
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(json.dumps(metadata, indent=2) + '\n')

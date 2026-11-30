@@ -1,7 +1,7 @@
 import AppKit
 import Foundation
 import CryptoKit
-import DroidBridgeCore
+import DroidAllyCore
 
 @main struct ManagedAppsVerification {
     @MainActor static func main() {
@@ -27,15 +27,15 @@ import DroidBridgeCore
         let fm = FileManager.default, home = fm.homeDirectoryForCurrentUser
         let evidence = URL(fileURLWithPath:fm.currentDirectoryPath).appendingPathComponent("verification/onboarding")
         try fm.createDirectory(at:evidence,withIntermediateDirectories:true)
-        let host = URL(fileURLWithPath:ProcessInfo.processInfo.environment["DROIDBRIDGE_TEST_HOST"] ?? home.appendingPathComponent("Applications/DroidBridge.app").path)
+        let host = URL(fileURLWithPath:ProcessInfo.processInfo.environment["DROIDALLY_TEST_HOST"] ?? home.appendingPathComponent("Applications/DroidAlly.app").path)
         let id = UUID().uuidString
-        let paths = ManagedAppsPaths(privateRoot:home.appendingPathComponent("Library/Application Support/DroidBridge/ManagedQA-\(id).noindex"),activeRoot:home.appendingPathComponent("Applications/DroidBridge Managed QA \(id)/Devices"))
+        let paths = ManagedAppsPaths(privateRoot:home.appendingPathComponent("Library/Application Support/DroidAlly/ManagedQA-\(id).noindex"),activeRoot:home.appendingPathComponent("Applications/DroidAlly Managed QA \(id)/Devices"))
         try JSONSerialization.data(withJSONObject:["private_root":paths.privateRoot.path,"active_root":paths.activeRoot.path]).write(to:evidence.appendingPathComponent("current-test-paths.json"))
         let catalog = ManagedAppCatalog(paths:paths)
         let device = AndroidDevice(serial:"managed-qa-" + id,model:"Managed QA fixture")
         let application = AndroidApplication(packageName:"com.android.settings",name:"Managed QA Android Settings")
         let png = try Data(contentsOf:URL(fileURLWithPath:fm.currentDirectoryPath).appendingPathComponent("verification/launcher-fix/wrappers/app.droidbridge.wrapper.com.android.settings-android-icon.png"))
-        var report: [String:Any] = ["host":host.path,"host_sha256":SHA256.hash(data:try Data(contentsOf:host.appendingPathComponent("Contents/MacOS/DroidBridge"))).map{String(format:"%02x",$0)}.joined(),"private_root":paths.privateRoot.path,"active_root":paths.activeRoot.path]
+        var report: [String:Any] = ["host":host.path,"host_sha256":SHA256.hash(data:try Data(contentsOf:host.appendingPathComponent("Contents/MacOS/DroidAlly"))).map{String(format:"%02x",$0)}.joined(),"private_root":paths.privateRoot.path,"active_root":paths.activeRoot.path]
         let reservation = try catalog.reserve(device:device,application:application,backend:.native)
         let start = Date()
         _ = try await MacAppWrapper.createManaged(application:application,device:device,backend:.native,iconPNG:png,reservation:reservation,hostBundleURL:host)
@@ -115,11 +115,11 @@ import DroidBridgeCore
             try fm.createDirectory(at:inactive.appendingPathComponent("Contents/MacOS"),withIntermediateDirectories:true)
             try fm.createDirectory(at:inactive.appendingPathComponent("Contents/Resources"),withIntermediateDirectories:true)
             let bundleID = ManagedAppCatalog.bundleIdentifier(serial:device.serial,packageName:package)
-            let fixtureInfo: [String:Any] = ["DroidBridgeManagedNamingVersion":2,"CFBundleIdentifier":bundleID,"DroidBridgeManagedGeneration":first.generation.uuidString,"DroidBridgeManagedDevice":hash]
+            let fixtureInfo: [String:Any] = ["DroidAllyManagedNamingVersion":2,"CFBundleIdentifier":bundleID,"DroidAllyManagedGeneration":first.generation.uuidString,"DroidAllyManagedDevice":hash]
             try PropertyListSerialization.data(fromPropertyList:fixtureInfo,format:.xml,options:0).write(to:inactive.appendingPathComponent("Contents/Info.plist"))
             try JSONEncoder().encode(["managed_key":key,"managed_generation":first.generation.uuidString,"serial":device.serial,"package":package,"name":package,"backend":"native"]).write(to:inactive.appendingPathComponent("Contents/Resources/launch.json"))
-            try Data([0]).write(to:inactive.appendingPathComponent("Contents/MacOS/DroidBridge"))
-            try fm.setAttributes([.posixPermissions:0o700],ofItemAtPath:inactive.appendingPathComponent("Contents/MacOS/DroidBridge").path)
+            try Data([0]).write(to:inactive.appendingPathComponent("Contents/MacOS/DroidAlly"))
+            try fm.setAttributes([.posixPermissions:0o700],ofItemAtPath:inactive.appendingPathComponent("Contents/MacOS/DroidAlly").path)
             var entry = template; entry["key"] = key; entry["name"] = package; entry["packageName"] = package; entry["bundleFilename"] = ManagedAppCatalog.bundleFilename(package); entry["bundleIdentifier"] = ManagedAppCatalog.bundleIdentifier(serial:device.serial,packageName:package)
             entry["activeBundleURL"] = active.absoluteString; entry["inactiveBundleURL"] = inactive.absoluteString; entry["availability"] = "inactive"; entry["location"] = "inactive"
             entries[key] = entry

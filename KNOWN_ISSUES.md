@@ -44,7 +44,7 @@ records stay bound to their exact artifacts.
   to enforce hidden IME policy on trusted virtual displays. Older/unreadable API
   levels fail before staging. Apps control task affinity, single-instance rules,
   orientation, app-drawn keypads, capture security and secondary-display support.
-  Protected/incognito/DRM content can be blank; DroidBridge does not bypass it.
+  Protected/incognito/DRM content can be blank; DroidAlly does not bypass it.
 - Main-process native windows share one Cmd+Tab identity; generated wrapper
   bundles have separate process/application identities and Android launcher icons.
   Unique names omit hashes; real label collisions get readable disambiguation.

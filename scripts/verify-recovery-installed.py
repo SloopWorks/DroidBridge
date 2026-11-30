@@ -93,7 +93,7 @@ def disrupt(path, backend, host):
 assert android('shell', 'getprop', 'sys.boot_completed').strip() == '1'
 android('shell', 'input', '-d', '0', 'keyevent', '224')
 android('shell', 'wm', 'dismiss-keyguard')
-with tempfile.TemporaryDirectory(prefix='droidbridge-recovery-acceptance-', dir='/private/tmp') as temp:
+with tempfile.TemporaryDirectory(prefix='droidally-recovery-acceptance-', dir='/private/tmp') as temp:
     temp = pathlib.Path(temp)
     (temp/'quit.swift').write_text('import AppKit\nguard let app=NSRunningApplication(processIdentifier:Int32(CommandLine.arguments[1])!) else {exit(2)}\nif !app.terminate() {exit(1)}\n')
     run(['swiftc', temp/'quit.swift', '-o', temp/'quit'], timeout=60)
@@ -101,8 +101,8 @@ with tempfile.TemporaryDirectory(prefix='droidbridge-recovery-acceptance-', dir=
         root = temp/backend; root.mkdir(mode=0o700)
         (root/'preferences.json').write_text(json.dumps({'bulkWrapperOnboardingEnabled': False, 'deviceAudioRoutes': {serial: 'phone'}}))
         logdir = root/'Logs'
-        env = {k: v for k, v in os.environ.items() if not k.startswith('DROIDBRIDGE_') and k not in ['DYLD_INSERT_LIBRARIES', 'DYLD_LIBRARY_PATH']}
-        command = [str(app/'Contents/MacOS/DroidBridge'), '--companion-qa-root', str(root), '--serial', serial, '--launch', 'dev.droidbridge.testapp7', '--name', 'Recovery Acceptance', '--backend', backend]
+        env = {k: v for k, v in os.environ.items() if not k.startswith('DROIDALLY_') and k not in ['DYLD_INSERT_LIBRARIES', 'DYLD_LIBRARY_PATH']}
+        command = [str(app/'Contents/MacOS/DroidAlly'), '--companion-qa-root', str(root), '--serial', serial, '--launch', 'com.sloopworks.droidally.testapp7', '--name', 'Recovery Acceptance', '--backend', backend]
         (out/f'{backend}-command.json').write_text(json.dumps(command, indent=2)+'\n')
         with (out/f'{backend}-host.log').open('w') as hostlog:
             host = subprocess.Popen(command, env=env, stdout=hostlog, stderr=hostlog)
@@ -139,7 +139,7 @@ with tempfile.TemporaryDirectory(prefix='droidbridge-recovery-acceptance-', dir=
                 # Remove only this QA scope's registered helper, preserving all
                 # production broker jobs and their credentials/data.
                 suffix = hashlib.sha256(str(root).encode()).hexdigest()[:12]
-                label = f'dev.droidbridge.companion.broker.qa.{suffix}'
+                label = f'com.sloopworks.droidally.broker.qa.{suffix}'
                 plist = pathlib.Path.home()/'Library/LaunchAgents'/f'{label}.plist'
                 if plist.exists():
                     data = plistlib.loads(plist.read_bytes())
@@ -162,4 +162,4 @@ with tempfile.TemporaryDirectory(prefix='droidbridge-recovery-acceptance-', dir=
         (out/f'{backend}-cleanup.json').write_text(json.dumps(snapshots, indent=2)+'\n')
         assert 'DisplayDeviceInfo{"scrcpy"' not in android('shell', 'dumpsys', 'display'), 'Owned virtual display leaked'
         print(f'PASS packaged {backend}: interrupted stream recovered automatically with real decoded content', flush=True)
-(out/'results.json').write_text(json.dumps({'artifact': str(app), 'sha256': hashlib.sha256((app/'Contents/MacOS/DroidBridge').read_bytes()).hexdigest(), 'results': results}, indent=2)+'\n')
+(out/'results.json').write_text(json.dumps({'artifact': str(app), 'sha256': hashlib.sha256((app/'Contents/MacOS/DroidAlly').read_bytes()).hexdigest(), 'results': results}, indent=2)+'\n')

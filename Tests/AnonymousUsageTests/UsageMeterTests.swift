@@ -277,10 +277,10 @@ final class UsageMeterTests: XCTestCase {
     }
 
     func testEndpointPolicyWithoutNetwork() {
-        XCTAssertNotNil(ProductionUsageTransport(approvedEndpoint: URL(string: "https://usage.sloopworks.com/v1/droidbridge/usage")!))
+        XCTAssertNotNil(ProductionUsageTransport(approvedEndpoint: URL(string: "https://usage.sloopworks.com/v1/droidally/usage")!))
         for invalid in ["https://usage.example.com", "https://usage.sloopworks.com:443", "https://u:p@usage.sloopworks.com", "http://usage.sloopworks.com", "https://usage.sloopworks.com?foo=bar", "https://usage.sloopworks.com#ignored", "http://example.com", "https://u:p@example.com", "https://example.com:443",
                         "https://example.com/path", "https://example.com?x=", "https://example.com#x"] {
-            XCTAssertNil(ProductionUsageTransport(approvedEndpoint: URL(string: invalid + "/v1/droidbridge/usage")!))
+            XCTAssertNil(ProductionUsageTransport(approvedEndpoint: URL(string: invalid + "/v1/droidally/usage")!))
         }
     }
 }

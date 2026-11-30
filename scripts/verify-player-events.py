@@ -10,12 +10,12 @@ def android(*cmd):return subprocess.check_output([str(adb),'-s','emulator-5580',
 android('logcat','-c');baseline_forward=android('forward','--list');baseline_reverse=android('reverse','--list');baseline_display=android('shell','dumpsys','display').count('DisplayDeviceInfo{');processes=[]
 try:
  for index,word in enumerate(('CocoaOne','CocoaTwo')):
-  env=os.environ.copy();env['PATH']='/usr/bin:/bin';env['ADB']=str(adb);env['SCRCPY_SERVER_PATH']=str(runtime/'share/scrcpy/scrcpy-server');env['DYLD_INSERT_LIBRARIES']=str(shim);env['DROIDBRIDGE_QA_WORD']=word
-  log=(out/f'player-{index}.log').open('w');pkg='dev.droidbridge.testapp'+('2' if index else '')
+  env=os.environ.copy();env['PATH']='/usr/bin:/bin';env['ADB']=str(adb);env['SCRCPY_SERVER_PATH']=str(runtime/'share/scrcpy/scrcpy-server');env['DYLD_INSERT_LIBRARIES']=str(shim);env['DROIDALLY_QA_WORD']=word
+  log=(out/f'player-{index}.log').open('w');pkg='com.sloopworks.droidally.testapp'+('2' if index else '')
   command=[str(player),'--serial','emulator-5580','--new-display=720x1080/240','--flex-display','--no-audio','--start-app='+pkg,'--window-title=QA Player '+str(index),'--time-limit=16','--record='+str(out.resolve()/f'player-{index}.mkv')]
   process=subprocess.Popen(command,env=env,stdout=log,stderr=log);processes.append((process,log,pkg,word))
  time.sleep(10)
- receipt=android('logcat','-d','-s','DroidBridgeProbe:I','*:S');(out/'android-input.log').write_text(receipt)
+ receipt=android('logcat','-d','-s','DroidAllyProbe:I','*:S');(out/'android-input.log').write_text(receipt)
  results=[]
  for index,(process,log,pkg,word) in enumerate(processes):
   text=(out/f'player-{index}.log').read_text();match=re.search(r'Starting app .* on display (\d+)',text);assert match,'no real display launch'

@@ -19,7 +19,7 @@ parser.add_argument('--expected-commit', required=True)
 parser.add_argument('--output', type=Path, required=True)
 args = parser.parse_args()
 root = Path(__file__).resolve().parents[1]
-prefix = 'DroidBridge-Corresponding-Source/'
+prefix = 'DroidAlly-Corresponding-Source/'
 
 
 def require(condition, message):
@@ -40,8 +40,8 @@ subprocess.run(['/usr/bin/codesign', '--verify', '--deep', '--strict', str(args.
 app_info = plistlib.loads((args.app / 'Contents/Info.plist').read_bytes())
 signature = subprocess.check_output(['/usr/bin/codesign', '-d', '--verbose=4', str(args.app)],
                                     stderr=subprocess.STDOUT, text=True)
-if 'Authority=Developer ID Application:' in signature or app_info.get('DroidBridgeSourceCommit'):
-    require(app_info.get('DroidBridgeSourceCommit') == commit, 'Signed app source identity differs from archive candidate')
+if 'Authority=Developer ID Application:' in signature or app_info.get('DroidAllySourceCommit'):
+    require(app_info.get('DroidAllySourceCommit') == commit, 'Signed app source identity differs from archive candidate')
 with tarfile.open(args.archive) as archive:
     members = archive.getmembers()
     require(len(members) <= 10000 and sum(m.size for m in members) <= 1_073_741_824, 'Archive exceeds review bounds')
@@ -71,7 +71,7 @@ with tarfile.open(args.archive) as archive:
         return value.hexdigest()
 
     identities = json.loads(read('BUILD_IDENTITIES.json'))
-    require(identities['droidbridge_commit'] == commit, 'Wrong committed candidate')
+    require(identities['droidally_commit'] == commit, 'Wrong committed candidate')
     sums = {}
     for line in read('SOURCE-SHA256SUMS').decode().splitlines():
         sha, name = line.split('  ', 1)
@@ -93,19 +93,19 @@ with tarfile.open(args.archive) as archive:
         if name.split('/')[0] in {'verification', 'dist', 'Vendor'}:
             continue
         require(kind == 'blob' and mode in ('100644', '100755'), 'Unreviewed source object: ' + name)
-        require(files['DroidBridge/' + name].mode & 0o111 == int(mode, 8) & 0o111, 'Archived executable mode differs: ' + name)
-        actual_oid = hash_member('DroidBridge/' + name, 'sha1')
+        require(files['DroidAlly/' + name].mode & 0o111 == int(mode, 8) & 0o111, 'Archived executable mode differs: ' + name)
+        actual_oid = hash_member('DroidAlly/' + name, 'sha1')
         if name == 'AndroidCompanion/gradlew.bat':
-            attributes = read('DroidBridge/.gitattributes').decode().splitlines()
+            attributes = read('DroidAlly/.gitattributes').decode().splitlines()
             require('AndroidCompanion/gradlew.bat text eol=crlf' in attributes, 'Unapproved archive line-ending transformation')
-            raw = read('DroidBridge/' + name, 65536)
+            raw = read('DroidAlly/' + name, 65536)
             normalized = raw.replace(b'\r\n', b'\n')
             require(raw == normalized.replace(b'\n', b'\r\n'), 'Mixed Gradle Windows launcher endings')
             actual_oid = hashlib.sha1(('blob ' + str(len(normalized)) + '\0').encode() + normalized).hexdigest()
             archive_transforms.append({'path': name, 'transformation': 'Committed Git eol=crlf archive conversion; normalized Git blob verified'})
         require(actual_oid == oid, 'Archived source differs from Git candidate: ' + name)
         tracked_count += 1
-    require(not any(name.startswith(('DroidBridge/verification/', 'DroidBridge/dist/', 'DroidBridge/Vendor/')) for name in files), 'Unexpected binary/evidence/source-cache subtree')
+    require(not any(name.startswith(('DroidAlly/verification/', 'DroidAlly/dist/', 'DroidAlly/Vendor/')) for name in files), 'Unexpected binary/evidence/source-cache subtree')
 
     manifest_bytes = read('runtime-sources/MANIFEST.json')
     require(hashlib.sha256(manifest_bytes).hexdigest() == identities['runtime_manifest_sha256'], 'Source manifest binding changed')
@@ -145,7 +145,7 @@ with tarfile.open(args.archive) as archive:
     require(hash_member('scrcpy-5.0.1.tar') == identities['scrcpy_source_sha256'], 'scrcpy archive changed')
 
 result = {'status': 'passed', 'scope': 'Independent source/archive/app byte-binding review; provisional candidate, no installed interoperability or legal compliance claim',
-          'archive_sha256': digest(args.archive), 'droidbridge_commit': commit, 'archive_members': len(members), 'hashed_files': len(sums),
+          'archive_sha256': digest(args.archive), 'droidally_commit': commit, 'archive_members': len(members), 'hashed_files': len(sums),
           'git_source_blobs_verified': tracked_count, 'committed_archive_transformations': archive_transforms, 'dependency_formula_versions': sorted('/'.join(x) for x in provided),
           'adb_runtime_manifest_sha256': identities['adb_runtime_manifest_sha256'], 'adb_notices': len(provenance['notices']),
           'links_or_special_entries': 0, 'deep_strict_app_signature_verified': True}

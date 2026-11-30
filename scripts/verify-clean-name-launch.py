@@ -5,9 +5,9 @@ Requires exclusive dedicated emulator-5580 ownership; preserves emulator-5554.
 import hashlib, json, pathlib, subprocess, time
 from urllib.parse import unquote, urlparse
 
-home=pathlib.Path.home(); app=home/'Applications/DroidBridge.app'
-root=home/'Library/Application Support/DroidBridge/ManagedApps.noindex'
-logs=home/'Library/Logs/DroidBridge'; out=pathlib.Path('verification/clean-app-names'); out.mkdir(parents=True,exist_ok=True)
+home=pathlib.Path.home(); app=home/'Applications/DroidAlly.app'
+root=home/'Library/Application Support/DroidAlly/ManagedApps.noindex'
+logs=home/'Library/Logs/DroidAlly'; out=pathlib.Path('verification/clean-app-names'); out.mkdir(parents=True,exist_ok=True)
 adb=str(app/'Contents/Resources/Runtime/bin/adb')
 def run(*args):return subprocess.check_output(args,text=True,stderr=subprocess.STDOUT,timeout=20)
 def device(*args):return run(adb,'-s','emulator-5580',*args)
@@ -32,7 +32,7 @@ record=next(r for r in records if r['packageName']=='com.android.settings')
 def resources():return {'displays':device('shell','dumpsys','display').count('DisplayDeviceInfo{'),'forwards':[l for l in device('forward','--list').splitlines() if l.startswith('emulator-5580 ')],'reverse':device('reverse','--list')}
 baseline=resources(); prior=set(logs.glob('*.log.jsonl'))
 def events():return [json.loads(line) for f in set(logs.glob('*.log.jsonl'))-prior for line in f.read_text().splitlines() if line.startswith('{')]
-handle=(out/'clean-settings-host.log').open('w');child=subprocess.Popen([str(public(record)/'Contents/MacOS/DroidBridge')],stdout=handle,stderr=subprocess.STDOUT)
+handle=(out/'clean-settings-host.log').open('w');child=subprocess.Popen([str(public(record)/'Contents/MacOS/DroidAlly')],stdout=handle,stderr=subprocess.STDOUT)
 try:
     wait(lambda:any(e.get('state')=='running' for e in events()))
     wait(lambda:any(e.get('event')=='native_window_presented' for e in events()))
@@ -42,7 +42,7 @@ try:
     child.wait(timeout=25);assert child.returncode==0
     wait(lambda:resources()==baseline)
     for file in set(logs.glob('*.log.jsonl'))-prior:(out/file.name).write_bytes(file.read_bytes())
-    report={'passed':True,'installed_main_sha256':hashlib.sha256((app/'Contents/MacOS/DroidBridge').read_bytes()).hexdigest(),'spotlight_exact_paths':sorted(expected),'spotlight_display_names':metadata,'wrapper_filename':record['bundleFilename'],'native_frame_events':[e for e in facts if e.get('event')=='native_window_presented'],'resource_baseline':baseline,'resource_after':resources(),'main_panel_and_physical_focus_unverified':True}
+    report={'passed':True,'installed_main_sha256':hashlib.sha256((app/'Contents/MacOS/DroidAlly').read_bytes()).hexdigest(),'spotlight_exact_paths':sorted(expected),'spotlight_display_names':metadata,'wrapper_filename':record['bundleFilename'],'native_frame_events':[e for e in facts if e.get('event')=='native_window_presented'],'resource_baseline':baseline,'resource_after':resources(),'main_panel_and_physical_focus_unverified':True}
     (out/'launch-result.json').write_text(json.dumps(report,indent=2)+'\n');print(json.dumps(report,indent=2))
 finally:
     if child.poll() is None:child.terminate();child.wait(timeout=20)

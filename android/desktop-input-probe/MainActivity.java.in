@@ -29,7 +29,7 @@ public final class MainActivity extends Activity {
         boolean handled=super.dispatchTouchEvent(event);
         if (traceCount++ < 128) {
             View f=getCurrentFocus();
-            Log.i("DroidBridgeInputProbe", "action="+a+" x="+event.getX()+" y="+event.getY()+" source="+event.getSource()+" tool="+event.getToolType(0)+" button="+event.getButtonState()+" flags="+event.getFlags()+" down="+event.getDownTime()+" time="+event.getEventTime()+" display="+getDisplay().getDisplayId()+" mode="+getWindow().getDecorView().isInTouchMode()+" focus="+(f==null?"none":f.getClass().getSimpleName())+" handled="+handled+" taps="+taps);
+            Log.i("DroidAllyInputProbe", "action="+a+" x="+event.getX()+" y="+event.getY()+" source="+event.getSource()+" tool="+event.getToolType(0)+" button="+event.getButtonState()+" flags="+event.getFlags()+" down="+event.getDownTime()+" time="+event.getEventTime()+" display="+getDisplay().getDisplayId()+" mode="+getWindow().getDecorView().isInTouchMode()+" focus="+(f==null?"none":f.getClass().getSimpleName())+" handled="+handled+" taps="+taps);
         }
         return handled;
     }
@@ -72,7 +72,7 @@ public final class MainActivity extends Activity {
         });
         button(box, "Tap " + NAME, () -> { taps++; updateCounts(); });
         button(box, "Copy " + NAME + " sentinel", () -> {
-            getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("DroidBridge fixture", NAME.toLowerCase(java.util.Locale.ROOT) + "-clipboard-sentinel"));
+            getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("DroidAlly fixture", NAME.toLowerCase(java.util.Locale.ROOT) + "-clipboard-sentinel"));
             clipboard.setText("Copied explicit " + NAME + " sentinel");
         });
         button(box, "Read clipboard explicitly", () -> {

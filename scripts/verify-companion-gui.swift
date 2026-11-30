@@ -1,6 +1,6 @@
 import AppKit
-import DroidBridgeCore
-import DroidBridgeStreaming
+import DroidAllyCore
+import DroidAllyStreaming
 
 /// Shipping AppKit screens with an anonymous in-process NSXPC peer. No ADB,
 /// launch agent, phone credential, user's clipboard or persistent policy writes.
@@ -81,11 +81,11 @@ private final class FixtureBroker: NSObject, NSXPCListenerDelegate, CompanionBro
                 recoveryFinished = true; data = ["status": .string("approved"), "device_id": .string(device)]
             case "catalog":
                 let start = Int(p["cursor"]?.string ?? "0") ?? 0, end = min(start + 64, 1000)
-                data = ["generation": .string(catalogGeneration), "items": .array((start..<end).map { .object(["package_name": .string("dev.droidbridge.fixture.app\($0)"), "label": .string($0 == 17 ? (renamed ? "Updated Companion Search" : "Distinct Companion Search") : "Android Application \($0)"), "launchable": .bool(true), "export_to_mac": .bool(true)]) }), "next_cursor": end < 1000 ? .string(String(end)) : .null]
+                data = ["generation": .string(catalogGeneration), "items": .array((start..<end).map { .object(["package_name": .string("com.sloopworks.droidally.fixture.app\($0)"), "label": .string($0 == 17 ? (renamed ? "Updated Companion Search" : "Distinct Companion Search") : "Android Application \($0)"), "launchable": .bool(true), "export_to_mac": .bool(true)]) }), "next_cursor": end < 1000 ? .string(String(end)) : .null]
             case "catalog_changes":
                 guard p["after"]?.string == "fixture-generation" else { throw CompanionBoundaryError("stale_cursor", "Fixture delta unavailable") }
-                data = ["generation": .string(catalogGeneration), "items": .array([.object(["package_name": .string("dev.droidbridge.fixture.app17"), "label": .string("Updated Companion Search"), "launchable": .bool(true)])]), "deleted": .array([])]
-            case "inbox_list": data = ["items": .array([.object(["id": .string("d39a1ccc-7d17-4839-a17e-671b18e6ea93"), "device_id": .string(device), "kind": .string("share_text"), "payload": .object(["text": .string("Fixture text stays in the inbox until Copy is clicked.")])]), .object(["id": .string("9444cc0e-bd58-44bc-aa6c-7c23a05b7c85"), "kind": .string("notification_posted"), "payload": .object(["title": .string("Fixture notification"), "text": .string("In-app only, no OS permission requested."), "package_name": .string("dev.droidbridge.fixture"), "can_reply": .bool(false)])])])]
+                data = ["generation": .string(catalogGeneration), "items": .array([.object(["package_name": .string("com.sloopworks.droidally.fixture.app17"), "label": .string("Updated Companion Search"), "launchable": .bool(true)])]), "deleted": .array([])]
+            case "inbox_list": data = ["items": .array([.object(["id": .string("d39a1ccc-7d17-4839-a17e-671b18e6ea93"), "device_id": .string(device), "kind": .string("share_text"), "payload": .object(["text": .string("Fixture text stays in the inbox until Copy is clicked.")])]), .object(["id": .string("9444cc0e-bd58-44bc-aa6c-7c23a05b7c85"), "kind": .string("notification_posted"), "payload": .object(["title": .string("Fixture notification"), "text": .string("In-app only, no OS permission requested."), "package_name": .string("com.sloopworks.droidally.fixture"), "can_reply": .bool(false)])])])]
             case "host_command", "export_selection_set", "profile_set": data = ["status": .string("accepted")]
             case "command_status": data = ["status": .string("applied"), "result": .object(["phase": .string("fixture_effect")])]
             case "trust_list": data = ["items": .array([.object(["trust_id": .string("9bf0e385-15bd-4d61-9650-26221a8af695"), "mac_name": .string("QA Mac")])])]
@@ -134,14 +134,14 @@ private final class FixtureBroker: NSObject, NSXPCListenerDelegate, CompanionBro
         for _ in 0..<Int(seconds * 50) { if condition() { return }; try await Task.sleep(nanoseconds: 20_000_000) }; throw BridgeError.message("Fixture operation timed out")
     }
     @MainActor static func run() async throws {
-        let output = URL(fileURLWithPath: ProcessInfo.processInfo.environment["DROIDBRIDGE_GUI_EVIDENCE"] ?? URL(fileURLWithPath: FileManager.default.currentDirectoryPath).appendingPathComponent("verification/companion/macos-ui").path)
+        let output = URL(fileURLWithPath: ProcessInfo.processInfo.environment["DROIDALLY_GUI_EVIDENCE"] ?? URL(fileURLWithPath: FileManager.default.currentDirectoryPath).appendingPathComponent("verification/companion/macos-ui").path)
         try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
         let peer = FixtureBroker(), listener = NSXPCListener.anonymous(); listener.delegate = peer; listener.resume(); defer { listener.invalidate() }
         let broker = CompanionBrokerIPCClient(endpoint: listener.endpoint, nonce: "fixture-nonce")
         let launcher = LauncherController(); launcher.onboardingPending = true
         launcher.devices = [AndroidDevice(serial: "qa-companion-ui", model: "QA Phone")]; launcher.readySerials = ["qa-companion-ui"]
         var admissionChecks = 0
-        let refused = await launcher.launch(device: launcher.devices[0], app: AndroidApplication(packageName: "dev.droidbridge.fixture.expired", name: "Expired fixture"), configuration: SessionConfiguration(backend: .native), readinessChecked: true, admissionCheck: {
+        let refused = await launcher.launch(device: launcher.devices[0], app: AndroidApplication(packageName: "com.sloopworks.droidally.fixture.expired", name: "Expired fixture"), configuration: SessionConfiguration(backend: .native), readinessChecked: true, admissionCheck: {
             admissionChecks += 1
             throw CompanionBoundaryError("command_expired", "Expired before session admission")
         })
@@ -269,7 +269,7 @@ private final class FixtureBroker: NSObject, NSXPCListenerDelegate, CompanionBro
             if let deadline { value["continuous_deadline"] = .object(deadline) }; return value
         }
         let now = CompanionClock.nowMS()
-        let expired = command("open_app", deadline: ["boot_id": .string(CompanionClock.bootID), "issued_ms": .number(now - 31_000), "expires_ms": .number(now - 1_000)], payload: ["package_name": .string("dev.droidbridge.fixture.expired")])
+        let expired = command("open_app", deadline: ["boot_id": .string(CompanionClock.bootID), "issued_ms": .number(now - 31_000), "expires_ms": .number(now - 1_000)], payload: ["package_name": .string("com.sloopworks.droidally.fixture.expired")])
         peer.enqueue(expired); let expiredID = expired["id"]!.string!
         try await wait { peer.acknowledgment(expiredID) != nil }
         try require(peer.acknowledgment(expiredID)?["result"]?.object?["code"]?.string == "command_expired" && launcher.sessions.isEmpty, "Expired continuous command admitted an Android session")
@@ -278,7 +278,7 @@ private final class FixtureBroker: NSObject, NSXPCListenerDelegate, CompanionBro
         try await wait { peer.acknowledgment(completedID) != nil }
         try require(peer.acknowledgment(completedID)?["status"]?.string == "applied" && peer.acknowledgment(completedID)?["result"]?.object?["phase"]?.string == "canonical_prior_effect" && launcher.sessions.isEmpty, "Canonical prior result replayed its effect")
         let fresh = CompanionClock.nowMS()
-        let noGrant = command("open_app", deadline: ["boot_id": .string(CompanionClock.bootID), "issued_ms": .number(fresh), "expires_ms": .number(fresh + 30_000)], payload: ["package_name": .string("dev.droidbridge.fixture.repeatedadmission")])
+        let noGrant = command("open_app", deadline: ["boot_id": .string(CompanionClock.bootID), "issued_ms": .number(fresh), "expires_ms": .number(fresh + 30_000)], payload: ["package_name": .string("com.sloopworks.droidally.fixture.repeatedadmission")])
         peer.enqueue(noGrant, executionGranted: false); let noGrantID = noGrant["id"]!.string!
         try await wait { peer.admissionCalled(noGrantID) }; try await Task.sleep(nanoseconds: 600_000_000)
         try require(peer.acknowledgment(noGrantID) == nil && launcher.sessions.isEmpty, "Repeated durable admission executed or acknowledged an existing effect")
@@ -287,7 +287,7 @@ private final class FixtureBroker: NSObject, NSXPCListenerDelegate, CompanionBro
         peer.setProfile("battery"); peer.enqueue(valid); let validID = valid["id"]!.string!
         try await wait { peer.acknowledgment(validID) != nil }
         try require(peer.acknowledgment(validID)?["status"]?.string == "applied" && peer.acknowledgment(validID)?["result"]?.object?["profile"]?.string == "battery", "Valid snake-case boot-bound command was not applied")
-        let wrongBoot = command("open_app", deadline: ["boot_id": .string(UUID().uuidString), "issued_ms": .number(fresh), "expires_ms": .number(fresh + 30_000)], payload: ["package_name": .string("dev.droidbridge.fixture.wrongboot")])
+        let wrongBoot = command("open_app", deadline: ["boot_id": .string(UUID().uuidString), "issued_ms": .number(fresh), "expires_ms": .number(fresh + 30_000)], payload: ["package_name": .string("com.sloopworks.droidally.fixture.wrongboot")])
         peer.enqueue(wrongBoot); let wrongBootID = wrongBoot["id"]!.string!
         try await wait { peer.acknowledgment(wrongBootID) != nil }
         try require(peer.acknowledgment(wrongBootID)?["result"]?.object?["code"]?.string == "command_expired" && launcher.sessions.isEmpty, "A deadline from another boot caused an effect")

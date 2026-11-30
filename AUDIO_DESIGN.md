@@ -36,7 +36,7 @@ Streaming `@MainActor public final class DeviceAudioRouter`:
 
 `DeviceAudioStatus` exposes route, phase and user-readable message. Phases:
 phone, starting, ready, shared, failed. Ready means audio output initialized,
-not a claim of audible samples. Shared means another DroidBridge process owns
+not a claim of audible samples. Shared means another DroidAlly process owns
 this serial's route. All lifecycle work must be generation-fenced and bounded.
 
 ## Runtime rules

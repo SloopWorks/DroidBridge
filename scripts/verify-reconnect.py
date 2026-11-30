@@ -6,8 +6,8 @@ import argparse, json, os, pathlib, subprocess, tempfile, time
 p=argparse.ArgumentParser();p.add_argument('app',type=pathlib.Path);p.add_argument('--output',type=pathlib.Path,default=pathlib.Path('verification/review/reconnect'));p.add_argument('--backend',choices=('native','scrcpy','both'),default='both');args=p.parse_args()
 root=pathlib.Path(__file__).resolve().parents[1];unbuffered=root/'.build/qa-unbuffered.dylib'
 subprocess.run(['clang','-dynamiclib',str(root/'scripts/verify-unbuffered.c'),'-o',str(unbuffered)],check=True)
-app=args.app.resolve();exe=app/'Contents/MacOS/DroidBridge';adb=app/'Contents/Resources/Runtime/bin/adb';out=args.output;out.mkdir(parents=True,exist_ok=True)
-emulator=pathlib.Path.home()/'Library/Android/sdk/emulator/emulator';serial='emulator-5580';logs=pathlib.Path.home()/'Library/Logs/DroidBridge';results=[]
+app=args.app.resolve();exe=app/'Contents/MacOS/DroidAlly';adb=app/'Contents/Resources/Runtime/bin/adb';out=args.output;out.mkdir(parents=True,exist_ok=True)
+emulator=pathlib.Path.home()/'Library/Android/sdk/emulator/emulator';serial='emulator-5580';logs=pathlib.Path.home()/'Library/Logs/DroidAlly';results=[]
 def android(*cmd): return subprocess.check_output([str(adb),'-s',serial,*cmd],text=True,stderr=subprocess.STDOUT,timeout=10)
 def connected():
     try:return android('get-state').strip()=='device'
@@ -21,7 +21,7 @@ def running(existing,backend):
                 if not raw.exists() or 'Texture' not in raw.read_text():continue
             return file
     return None
-with tempfile.TemporaryDirectory(prefix='droidbridge-reconnect-') as temp:
+with tempfile.TemporaryDirectory(prefix='droidally-reconnect-') as temp:
     temp=pathlib.Path(temp);source=temp/'quit.swift';quitter=temp/'quit'
     source.write_text('import AppKit\nlet app=NSRunningApplication(processIdentifier:Int32(CommandLine.arguments[1])!)!\nif !app.terminate() { exit(1) }\n')
     subprocess.run(['swiftc',str(source),'-o',str(quitter)],check=True)
@@ -30,7 +30,7 @@ with tempfile.TemporaryDirectory(prefix='droidbridge-reconnect-') as temp:
         assert connected(),'dedicated emulator must be initially running'
         previous=set(logs.glob('*.jsonl'));env=os.environ.copy();env['PATH']='/usr/bin:/bin';env['DYLD_INSERT_LIBRARIES']=str(unbuffered)
         with (out/f'{backend}-host.log').open('w') as hostlog:
-            host=subprocess.Popen([str(exe),'--launch','dev.droidbridge.testapp','--serial',serial,'--backend',backend,'--name','Reconnect QA'],env=env,stdout=hostlog,stderr=hostlog)
+            host=subprocess.Popen([str(exe),'--launch','com.sloopworks.droidally.testapp','--serial',serial,'--backend',backend,'--name','Reconnect QA'],env=env,stdout=hostlog,stderr=hostlog)
             try:
                 deadline=time.monotonic()+30;first=None
                 while time.monotonic()<deadline:

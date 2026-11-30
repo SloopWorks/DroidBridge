@@ -1,4 +1,4 @@
-# DroidBridge desktop measurement plan
+# DroidAlly desktop measurement plan
 
 ## Decision
 
@@ -6,21 +6,21 @@ Start with two independent weekly series: release-asset downloads and consenting
 
 ## Platform inventory and ownership
 
-DroidBridge starts at `60f445d`. The SWIP source checkout starts at `549429a`, with unrelated local Android schema work. The reviewed upstream SWIP main is `db075de`. The existing DroidBridge source binding is an Android development-only Kotlin contract. Its local ring includes a rotating daily identifier in anonymous mode. The SWIP JS/KMP event transport carries event context, and SWIP archives can retain individual events. KMP desktop means JVM. The inspected Swift/macOS consumer had no published Swift SDK or suitable anonymous aggregate lane. The bug-report gateway handles opt-in diagnostic artifacts, Shipyard measures executions, and Shipyard Deploy distributes Android builds. Each retains its existing purpose.
+DroidAlly starts at `60f445d`. The SWIP source checkout starts at `549429a`, with unrelated local Android schema work. The reviewed upstream SWIP main is `db075de`. The existing DroidAlly source binding is an Android development-only Kotlin contract. Its local ring includes a rotating daily identifier in anonymous mode. The SWIP JS/KMP event transport carries event context, and SWIP archives can retain individual events. KMP desktop means JVM. The inspected Swift/macOS consumer had no published Swift SDK or suitable anonymous aggregate lane. The bug-report gateway handles opt-in diagnostic artifacts, Shipyard measures executions, and Shipyard Deploy distributes Android builds. Each retains its existing purpose.
 
-SWIP owns the new aggregate family in `services/anonymous-usage/contract.json`, its admission and weekly operator query, and ADR-0029. It introduces a versioned route for this use case without opening the general event gateway. DroidBridge’s `AnonymousUsage` Swift module owns the typed counter projection, consent, storage and transport. AppKit is responsible only for the lifecycle signals and choice UI. Use the local Swift module for this first consumer. If another Swift product adopts the lane, publish it from SWIP after establishing a versioned product binding, independent consumer tests and a migration path. Local builds do not imply package publication.
+SWIP owns the new aggregate family in `services/anonymous-usage/contract.json`, its admission and weekly operator query, and ADR-0029. It introduces a versioned route for this use case without opening the general event gateway. DroidAlly’s `AnonymousUsage` Swift module owns the typed counter projection, consent, storage and transport. AppKit is responsible only for the lifecycle signals and choice UI. Use the local Swift module for this first consumer. If another Swift product adopts the lane, publish it from SWIP after establishing a versioned product binding, independent consumer tests and a migration path. Local builds do not imply package publication.
 
 ## SloopWorks-managed domain
 
 The owner wants SloopWorks to operate instrumentation for its products. We recommend
 `usage.sloopworks.com` as a shared hostname, with
-`/v1/droidbridge/usage` reserved for this desktop contract. DNS, certificates,
+`/v1/droidally/usage` reserved for this desktop contract. DNS, certificates,
 routing and a privacy-reviewed ingress are still unverified. Default packages
 have no active endpoint configuration. The production transport allowlists
 this exact HTTPS origin and route so consent always names the same recipient. Register each future product through a separate decision,
 schema and route. Route to a product-specific store with scoped read access.
 The hostname supplies no reason to share identifiers or join activity across
-products. The present service accepts DroidBridge only.
+products. The present service accepts DroidAlly only.
 
 SWIP invariant 21 covers customer and product **mobile binaries**; ADR-0027
 permits a narrowly declared internal debug exception. This proposal concerns
@@ -49,7 +49,7 @@ The foreground and native metrics describe different events. A control-app sessi
 
 ## Operating the aggregate service
 
-The intended managed lane uses a Cloudflare Worker and a dedicated DroidBridge D1
+The intended managed lane uses a Cloudflare Worker and a dedicated DroidAlly D1
 database. The Python loopback service is a local reference for protocol and
 app integration checks. Both use the SWIP contract and keep the same three
 weekly sums. There is no public read route. A separate administrative read
@@ -69,5 +69,5 @@ settings alone cannot remove that history. [Cloudflare D1 recovery documentation
 1. Review and land the SWIP ADR, exact aggregate contract and strict receiver before enabling the application lane. Cross-check the client wire with that receiver. Contract changes that alter fields, privacy or metric meaning require explicit review and a new version. Keep v1 compatible for installed applications.
 2. Exercise the local receiver with synthetic reports and a packaged app copied outside its build directory. Verify a real decoded frame in a native wrapper on the dedicated emulator, main-app closure, multi-process consent and caps, withdrawal, no report before consent, invalid input refusal, ambiguous transmission, restart and aggregate readback. The loopback-only QA override requires a private QA scope, emulator-5580 and an explicit port. No customer endpoint is required for those checks.
 3. For production, establish an owner-controlled hostname, TLS and a separately reviewed ingress. Validate address, header, body and timing handling at the network provider, relay, WAF, proxies, collectors, traces, error systems and backups with synthetic traffic and privileged readback. A direct HTTPS receiver can associate a network address with a report. Disabling access logs reduces retention but does not prevent observation at ingress. For an unlinkability requirement covering the receiving infrastructure, implement and verify a split-knowledge relay with encrypted submissions, or keep remote delivery disabled. Test global capacity limits, overload behavior, no per-user keys, backup expiry, offline query permissions and rollback. No public release of statistics is part of v1.
-4. After approval, the build operator supplies `DROIDBRIDGE_USAGE_LANE=production-v1` and `DROIDBRIDGE_USAGE_ENDPOINT=https://usage.sloopworks.com/v1/droidbridge/usage` when packaging. These values are build inputs. Default builds omit the endpoint setting; recipients cannot retarget submissions via ordinary preferences. Confirm the package’s signature and configuration, run opt-in and opt-out synthetic checks in an isolated QA lane and validate the approved ingress using separately authorized synthetic traffic, then request a limited release. Neither publication, deployment, production traffic nor live ingress privacy verification is established by local tests.
+4. After approval, the build operator supplies `DROIDALLY_USAGE_LANE=production-v1` and `DROIDALLY_USAGE_ENDPOINT=https://usage.sloopworks.com/v1/droidally/usage` when packaging. These values are build inputs. Default builds omit the endpoint setting; recipients cannot retarget submissions via ordinary preferences. Confirm the package’s signature and configuration, run opt-in and opt-out synthetic checks in an isolated QA lane and validate the approved ingress using separately authorized synthetic traffic, then request a limited release. Neither publication, deployment, production traffic nor live ingress privacy verification is established by local tests.
 5. Roll back by disabling ingestion upstream and shipping the normal package with the lane off. Verify deployed wrappers are updated through their normal lifecycle, and that the stopped receiver and its proxies retain no new requests. Revisit the measurement after enough **aggregate** weeks accrue. Start with distribution and consenting usage trends; add a counter only when a stated product decision cannot be answered by those series.

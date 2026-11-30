@@ -3,21 +3,21 @@
 import json, os, pathlib, re, subprocess, time
 ROOT=pathlib.Path(__file__).resolve().parent.parent
 OUT=ROOT/'verification/android'; OUT.mkdir(parents=True,exist_ok=True)
-ADB=os.environ.get('DROIDBRIDGE_ADB',str(pathlib.Path.home()/'Library/Android/sdk/platform-tools/adb'))
-SCRCPY=os.environ.get('DROIDBRIDGE_SCRCPY','/opt/homebrew/bin/scrcpy')
-SERIAL=os.environ.get('DROIDBRIDGE_TEST_SERIAL','emulator-5580')
+ADB=os.environ.get('DROIDALLY_ADB',str(pathlib.Path.home()/'Library/Android/sdk/platform-tools/adb'))
+SCRCPY=os.environ.get('DROIDALLY_SCRCPY','/opt/homebrew/bin/scrcpy')
+SERIAL=os.environ.get('DROIDALLY_TEST_SERIAL','emulator-5580')
 def adb(*args):
  r=subprocess.run([ADB,'-s',SERIAL,*args],capture_output=True,text=True,timeout=20)
  if r.returncode: raise RuntimeError(r.stdout+r.stderr)
  return r.stdout
 assert adb('shell','getprop','sys.boot_completed').strip()=='1'
 adb('shell','logcat','-c')
-apps=['com.android.settings','org.chromium.webview_shell','dev.droidbridge.testapp']
+apps=['com.android.settings','org.chromium.webview_shell','com.sloopworks.droidally.testapp']
 processes=[]
 try:
  for i,pkg in enumerate(apps):
   log=open(OUT/f'backend-a-{i}.log','w')
-  args=[SCRCPY,'--serial',SERIAL,'--new-display=720x1080/240','--flex-display','--no-audio','--start-app='+pkg,'--window-title=DroidBridge Android Verify '+pkg,'--window-x='+str(i*400),'--window-y=60','--time-limit=35','--record='+str(OUT/f'backend-a-{i}.mp4')]
+  args=[SCRCPY,'--serial',SERIAL,'--new-display=720x1080/240','--flex-display','--no-audio','--start-app='+pkg,'--window-title=DroidAlly Android Verify '+pkg,'--window-x='+str(i*400),'--window-y=60','--time-limit=35','--record='+str(OUT/f'backend-a-{i}.mp4')]
   (OUT/f'backend-a-{i}-command.json').write_text(json.dumps(args,indent=2))
   processes.append((subprocess.Popen(args,stdout=log,stderr=subprocess.STDOUT),log))
   time.sleep(2)
@@ -36,11 +36,11 @@ try:
  # SDK input paths are display targeted; native transport is verified separately.
  adb('shell','input','-d',probe,'tap','300','225')
  adb('shell','input','-d',probe,'tap','260','295')
- adb('shell','input','-d',probe,'text','DroidBridgeInput')
+ adb('shell','input','-d',probe,'text','DroidAllyInput')
  time.sleep(1)
- log=adb('shell','logcat','-d','-s','DroidBridgeProbe:I'); (OUT/'probe-input.log').write_text(log)
+ log=adb('shell','logcat','-d','-s','DroidAllyProbe:I'); (OUT/'probe-input.log').write_text(log)
  assert 'click=1 display='+probe in log, 'display-targeted click failed'
- assert 'text=DroidBridgeInput display='+probe in log, 'display-targeted typing failed'
+ assert 'text=DroidAllyInput display='+probe in log, 'display-targeted typing failed'
  # Save host pixels when Screen Recording permission permits.
  subprocess.run(['/usr/sbin/screencapture','-x',str(OUT/'host-screenshot-unverified.png')],capture_output=True)
  before=adb('shell','wm','size','-d',probe)

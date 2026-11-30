@@ -2,7 +2,7 @@
 #import <sys/stat.h>
 #import <unistd.h>
 
-// Test-only lower bound: no DroidBridge modules, ADB, broker or product prefs.
+// Test-only lower bound: no DroidAlly modules, ADB, broker or product prefs.
 @interface BaselineDelegate : NSObject <NSApplicationDelegate>
 @property(strong) NSWindow *window;
 @property(strong) NSMutableDictionary *phases;
@@ -21,7 +21,7 @@
     self.window = [[NSWindow alloc] initWithContentRect:NSMakeRect(240, 180, 480, 720)
         styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskMiniaturizable | NSWindowStyleMaskResizable
         backing:NSBackingStoreBuffered defer:NO];
-    self.window.title = @"DroidBridge AppKit Baseline";
+    self.window.title = @"DroidAlly AppKit Baseline";
     self.window.restorable = NO;
     NSTextField *label = [NSTextField labelWithString:@"Loading Android application…"];
     label.frame = NSMakeRect(24, 350, 400, 24);

@@ -1,6 +1,6 @@
 import AppKit
-import DroidBridgeCore
-import DroidBridgeStreaming
+import DroidAllyCore
+import DroidAllyStreaming
 
 @MainActor private final class StartupAudioRouter: DeviceAudioRouting {
     var onStatusChange: ((String, DeviceAudioStatus) -> Void)?
@@ -65,9 +65,9 @@ import DroidBridgeStreaming
         defer { launcher.window?.orderOut(nil) }
         launcher.readySerials = [serial]
         let device = AndroidDevice(serial: serial, model: "QA Audio")
-        let app = AndroidApplication(packageName: "dev.droidbridge.testapp", name: "QA tone")
+        let app = AndroidApplication(packageName: "com.sloopworks.droidally.testapp", name: "QA tone")
         guard let owner = CompanionBrokerOwner.live(getpid()) else { throw BridgeError.message("Missing own process") }
-        let process = DesktopAppProcess(owner: owner, bundleURL: Bundle.main.bundleURL, bundleIdentifier: "app.droidbridge.audio-startup.fixture")
+        let process = DesktopAppProcess(owner: owner, bundleURL: Bundle.main.bundleURL, bundleIdentifier: "com.sloopworks.droidally.audio-startup.fixture")
         let encoded = try JSONSerialization.jsonObject(with: JSONEncoder().encode(process))
         func snapshot(age: TimeInterval, state: String) throws -> DesktopAppSessionSnapshot {
             let data = try JSONSerialization.data(withJSONObject: ["process": encoded, "generation": UUID().uuidString,

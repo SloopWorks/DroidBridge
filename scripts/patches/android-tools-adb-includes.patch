@@ -4,7 +4,7 @@
  add_library(libadb STATIC ${libadb_SOURCES})
  target_compile_definitions(libadb PRIVATE -D_GNU_SOURCE)
  target_compile_definitions(libadb PUBLIC -DADB_HOST=1)
-+# DroidBridge: do not depend on Protobuf's include directory incidentally being
++# DroidAlly: do not depend on Protobuf's include directory incidentally being
 +# the same Homebrew prefix as ADB's compression and test-friend headers.
 +target_include_directories(libadb PRIVATE
 +	${libbrotlicommon_INCLUDE_DIRS} ${libbrotlidec_INCLUDE_DIRS}

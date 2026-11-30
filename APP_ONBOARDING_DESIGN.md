@@ -2,9 +2,9 @@
 
 ## User behavior
 
-The default-enabled bulk-wrapper flag exposes an explicit onboarding button. No mass icon extraction or wrapper generation happens at startup. The button captures one authorized, ready device and its launchable application catalog, then creates independently launchable Mac applications with Android-rendered icons. Progress, cancellation and per-app failures remain visible. Completed applications survive cancellation; another run resumes safely. Existing matching DroidBridge wrappers are migrated only after their ownership and device identity are verified; unrelated and running applications are preserved.
+The default-enabled bulk-wrapper flag exposes an explicit onboarding button. No mass icon extraction or wrapper generation happens at startup. The button captures one authorized, ready device and its launchable application catalog, then creates independently launchable Mac applications with Android-rendered icons. Progress, cancellation and per-app failures remain visible. Completed applications survive cancellation; another run resumes safely. Existing matching DroidAlly wrappers are migrated only after their ownership and device identity are verified; unrelated and running applications are preserved.
 
-Managed apps are published under `~/Applications/DroidBridge Apps/Devices/<device hash>`. Device identity is part of their bundle identity, so two devices cannot overwrite each other's wrappers. Each copied wrapper remains a real signed application with its own process and Android icon. Spotlight and Cmd+Tab behavior require observed evidence, separately from bundle metadata.
+Managed apps are published under `~/Applications/DroidAlly Apps/Devices/<device hash>`. Device identity is part of their bundle identity, so two devices cannot overwrite each other's wrappers. Each copied wrapper remains a real signed application with its own process and Android icon. Spotlight and Cmd+Tab behavior require observed evidence, separately from bundle metadata.
 
 Visible filenames use the Android app label without hashes. Stable device/package identity stays in bundle IDs and catalog metadata. Within a device, canonical Unicode/case-insensitive name collisions and foreign occupants receive a readable package qualifier, then a number if necessary. Existing clean filenames remain pinned across updates.
 

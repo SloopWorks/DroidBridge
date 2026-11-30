@@ -42,7 +42,7 @@ static void navigationReceipt(NSString *root, NSInteger number, NSString *action
 static void dirty(NSView *v){v.needsDisplay=YES;for(NSView*s in v.subviews)dirty(s);}
 static BOOL screenshot(NSView*v,NSString*path){if(!v)return NO;[v layoutSubtreeIfNeeded];dirty(v);[v displayIfNeeded];NSBitmapImageRep*b=[v bitmapImageRepForCachingDisplayInRect:v.bounds];if(!b)return NO;[v cacheDisplayInRect:v.bounds toBitmapImageRep:b];return [[b representationUsingType:NSBitmapImageFileTypePNG properties:@{}]writeToFile:path atomically:YES];}
 __attribute__((constructor)) static void begin(void){unsetenv("DYLD_INSERT_LIBRARIES");dispatch_async(dispatch_get_main_queue(),^{
- NSString*root=NSProcessInfo.processInfo.environment[@"DROIDBRIDGE_COMPANION_ACTIONS"];
+ NSString*root=NSProcessInfo.processInfo.environment[@"DROIDALLY_COMPANION_ACTIONS"];
  if(!root.length){fprintf(stderr,"QA observer refused: missing_scope_environment\n");return;}
  NSArray<NSString*> *arguments=NSProcessInfo.processInfo.arguments;NSUInteger rootIndex=[arguments indexOfObject:@"--companion-qa-root"],serialIndex=[arguments indexOfObject:@"--serial"],rootFlags=0,serialFlags=0;
  for(NSString *argument in arguments){if([argument isEqual:@"--companion-qa-root"])rootFlags++;if([argument isEqual:@"--serial"])serialFlags++;}
@@ -62,7 +62,7 @@ __attribute__((constructor)) static void begin(void){unsetenv("DYLD_INSERT_LIBRA
   if(navigationPending)return;
   NSString*commandPath=[root stringByAppendingPathComponent:@"command.json"];NSDictionary*c=[NSJSONSerialization JSONObjectWithData:[NSData dataWithContentsOfFile:commandPath]?:NSData.data options:0 error:NULL];
   if(![c isKindOfClass:NSDictionary.class]||![c[@"id"]isKindOfClass:NSNumber.class]||![c[@"action"]isKindOfClass:NSString.class]||[c[@"id"]integerValue]<=last)return;
-  NSInteger number=[c[@"id"]integerValue];NSString*action=c[@"action"],*title=[c[@"window"]isKindOfClass:NSString.class]?c[@"window"]:nil;BOOL useWorkspace=!title||[title isEqual:@"DroidBridge"];NSWindow*chosen=nil;NSMutableArray*windows=[NSMutableArray array],*texts=[NSMutableArray array],*buttons=[NSMutableArray array],*fields=[NSMutableArray array];
+  NSInteger number=[c[@"id"]integerValue];NSString*action=c[@"action"],*title=[c[@"window"]isKindOfClass:NSString.class]?c[@"window"]:nil;BOOL useWorkspace=!title||[title isEqual:@"DroidAlly"];NSWindow*chosen=nil;NSMutableArray*windows=[NSMutableArray array],*texts=[NSMutableArray array],*buttons=[NSMutableArray array],*fields=[NSMutableArray array];
   for(NSWindow*w in NSApp.windows){[windows addObject:@{@"title":w.title?:@"",@"number":@(w.windowNumber),@"visible":@(w.visible),@"workspace_host":@(workspaceWindow(w)),@"width":@(w.contentView.bounds.size.width),@"height":@(w.contentView.bounds.size.height)}];if((useWorkspace&&workspaceWindow(w))||(!useWorkspace&&[w.title isEqual:title]))chosen=w;}
   for(NSView*v in windowViews(chosen)){
    if(v.isHiddenOrHasHiddenAncestor)continue;

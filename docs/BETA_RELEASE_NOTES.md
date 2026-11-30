@@ -1,10 +1,10 @@
-# DroidBridge 0.2.0 public beta — release draft
+# DroidAlly 0.2.0 public beta — release draft
 
 **Draft awaiting release acceptance and owner approval.** Do not publish this
 text or its download links until they describe the exact accepted artifacts.
 The build number and beta access terms must be filled in before publication.
 
-DroidBridge brings apps running on your Android device into separate windows on
+DroidAlly brings apps running on your Android device into separate windows on
 your Mac. Connect an authorized device, choose an app, and launch it using the
 native AppKit renderer or the scrcpy fallback. Android continues to run the app
 and enforce its permissions and capture restrictions.
@@ -12,15 +12,15 @@ and enforce its permissions and capture restrictions.
 The beta includes independent Mac app launchers with Android icons, explicit
 session restoration, device-wide audio routing and an optional Android companion
 for approved pairing, phone controls and deliberate text/file/link handoff.
-It does not require a DroidBridge cloud account or relay your screen through a
-DroidBridge server.
+It does not require a DroidAlly cloud account or relay your screen through a
+DroidAlly server.
 
 ## Requirements and setup
 
 - Apple Silicon Mac with macOS 26 or later.
 - Android 13 or later, with debugging enabled and this Mac authorized. The
-  optional companion is installed from DroidBridge and paired separately.
-- Download the reviewed DMG from the official release, copy DroidBridge to
+  optional companion is installed from DroidAlly and paired separately.
+- Download the reviewed DMG from the official release, copy DroidAlly to
   Applications, then launch it. Do not recommend disabling Gatekeeper or removing
   quarantine to complete installation.
 

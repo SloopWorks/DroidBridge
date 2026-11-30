@@ -1,8 +1,8 @@
 import AppKit
 import Foundation
 import CryptoKit
-import DroidBridgeCore
-import DroidBridgeStreaming
+import DroidAllyCore
+import DroidAllyStreaming
 
 /// Executes shipping Quick Access/AppKit code against the dedicated emulator.
 /// App launches use the packaged shipping host, never this QA executable.
@@ -37,12 +37,12 @@ import DroidBridgeStreaming
     }
     @MainActor static func run() async throws {
         guard let scope = CompanionQAScope.current, scope.serial == "emulator-5580",
-              let hostPath = ProcessInfo.processInfo.environment["DROIDBRIDGE_QUICK_HOST"],
-              let evidencePath = ProcessInfo.processInfo.environment["DROIDBRIDGE_GUI_EVIDENCE"] else { throw BridgeError.message("Explicit owned scope, packaged host and evidence required") }
+              let hostPath = ProcessInfo.processInfo.environment["DROIDALLY_QUICK_HOST"],
+              let evidencePath = ProcessInfo.processInfo.environment["DROIDALLY_GUI_EVIDENCE"] else { throw BridgeError.message("Explicit owned scope, packaged host and evidence required") }
         let output = URL(fileURLWithPath: evidencePath), host = URL(fileURLWithPath: hostPath)
         let launcher = LauncherController(), quick = launcher.quickAccess
         let device = AndroidDevice(serial: scope.serial, model: "Dedicated Android 15 emulator")
-        let fixture = AndroidApplication(packageName: "dev.droidbridge.testapp20261121", name: "Quick Open Test")
+        let fixture = AndroidApplication(packageName: "com.sloopworks.droidally.testapp20261121", name: "Quick Open Test")
         var observations: [String: Any] = [:], commands: [[String: Any]] = []
         var ownedApps: [NSRunningApplication] = []
         func adb(_ arguments: [String]) async throws -> String {
@@ -62,7 +62,7 @@ import DroidBridgeStreaming
             launcher.backendPicker.selectItem(at: 0)
             // Never change audio routes or device-panel preferences during video QA.
             launcher.sharedPreferences.deviceAudioRoutes[device.serial] = .phone
-            _ = try await Task.detached { try DroidBridgePreferences.update { $0.deviceAudioRoutes["emulator-5580"] = .phone } }.value
+            _ = try await Task.detached { try DroidAllyPreferences.update { $0.deviceAudioRoutes["emulator-5580"] = .phone } }.value
             try await Task.sleep(for: .milliseconds(150)) // Drain initial settings read.
             selection(device, fixture)
             let initialForwards = try await adb(["forward", "--list"])
@@ -121,7 +121,7 @@ import DroidBridgeStreaming
             try await Task.sleep(for: .milliseconds(500))
             try require(launcher.sessions.isEmpty, "Disabled pending request admitted a session")
             quick.enabled = true; quick.target = .app; quick.configure()
-            selection(device, AndroidApplication(packageName: "dev.droidbridge.missing20261121", name: "Missing QA App")); quick.saveSelection(); quick.open(host: host)
+            selection(device, AndroidApplication(packageName: "com.sloopworks.droidally.missing20261121", name: "Missing QA App")); quick.saveSelection(); quick.open(host: host)
             try await wait("missing app guidance") { quick.message.contains("no longer available") }
             try require(launcher.appLaunchTask == nil && launcher.sessions.isEmpty, "Missing app launched a task")
             observations["missing_app"] = quick.message

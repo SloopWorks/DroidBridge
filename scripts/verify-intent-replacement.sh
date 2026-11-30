@@ -1,8 +1,8 @@
 #!/bin/bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
-QA_ROOT=$(mktemp -d /tmp/droidbridge-intent.XXXXXX)
-QA_STATE="$HOME/Library/Application Support/DroidBridge/sessions-wrapper.json"
+QA_ROOT=$(mktemp -d /tmp/droidally-intent.XXXXXX)
+QA_STATE="$HOME/Library/Application Support/DroidAlly/sessions-wrapper.json"
 if [ -f "$QA_STATE" ]; then cp "$QA_STATE" "$QA_ROOT/prior-state"; fi
 cleanup() {
  if [ -f "$QA_ROOT/prior-state" ]; then cp "$QA_ROOT/prior-state" "$QA_STATE"; else rm -f "$QA_STATE"; fi
@@ -12,7 +12,7 @@ trap cleanup EXIT
 cat > "$QA_ROOT/adb" <<'ADB'
 #!/bin/sh
 if [ "$4" = getprop ]; then
- touch "$DROIDBRIDGE_QA_MARKER"
+ touch "$DROIDALLY_QA_MARKER"
  sleep 0.4
  echo 1
 else
@@ -23,8 +23,8 @@ chmod +x "$QA_ROOT/adb"
 swift build
 BIN=$(swift build --show-bin-path)
 UI_SOURCES=()
-for source in Sources/DroidBridge/*.swift; do
+for source in Sources/DroidAlly/*.swift; do
     [[ "$source" == */main.swift ]] || UI_SOURCES+=("$source")
 done
-swiftc -parse-as-library -I "$BIN/Modules" "${UI_SOURCES[@]}" scripts/verify-intent-replacement.swift "$BIN"/DroidBridgeCore.build/*.o "$BIN"/DroidBridgeStreaming.build/*.o "$BIN"/AnonymousUsage.build/*.o -o .build/verify-intent-replacement
-DROIDBRIDGE_ADB="$QA_ROOT/adb" DROIDBRIDGE_QA_MARKER="$QA_ROOT/ready" .build/verify-intent-replacement --wrapper
+swiftc -parse-as-library -I "$BIN/Modules" "${UI_SOURCES[@]}" scripts/verify-intent-replacement.swift "$BIN"/DroidAllyCore.build/*.o "$BIN"/DroidAllyStreaming.build/*.o "$BIN"/AnonymousUsage.build/*.o -o .build/verify-intent-replacement
+DROIDALLY_ADB="$QA_ROOT/adb" DROIDALLY_QA_MARKER="$QA_ROOT/ready" .build/verify-intent-replacement --wrapper

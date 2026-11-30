@@ -66,7 +66,7 @@ if package:
  extra=["--record="+str(root/"video.mkv")]
  (root/"launched-argv.json").write_text(json.dumps(argv+extra,indent=2))
  argv+=extra
- env.update(DYLD_INSERT_LIBRARIES=config["dylibs"],DYLD_LIBRARY_PATH=config["libraries"],DROIDBRIDGE_HIDDEN_IME_QA=str(root),DROIDBRIDGE_HIDDEN_INPUT="sdl",DROIDBRIDGE_AUDIO_PLAYER_CAPTURE_ROOT=str(root))
+ env.update(DYLD_INSERT_LIBRARIES=config["dylibs"],DYLD_LIBRARY_PATH=config["libraries"],DROIDALLY_HIDDEN_IME_QA=str(root),DROIDALLY_HIDDEN_INPUT="sdl",DROIDALLY_AUDIO_PLAYER_CAPTURE_ROOT=str(root))
 else:env.pop("DYLD_INSERT_LIBRARIES",None)
 os.execve(config["player"],[config["player"]]+argv,env)
 ''')
@@ -203,13 +203,13 @@ class FallbackAudioTest(native.NativeAudioTest):
         rows = self.capture(window,label)
         point = next((r for r in rows if phrase.casefold() in r['text'].casefold()),None)
         assert point, (phrase,rows)
-        before = self.android('logcat','-d','-s','DroidBridgeProbe:I','*:S')
+        before = self.android('logcat','-d','-s','DroidAllyProbe:I','*:S')
         self.player_command(package,'click',x=point['x'],y=point['y'])
         display=self.windows[package]['display']
         if phrase=='Play test tone':
             marker='tone_started frequency='+str(1499 if package.endswith('2') else 997)+' display='+str(display)
             count=before.count(marker)
-            wait('NEW display-specific SDL tone receipt',lambda:self.android('logcat','-d','-s','DroidBridgeProbe:I','*:S').count(marker)>count,10)
+            wait('NEW display-specific SDL tone receipt',lambda:self.android('logcat','-d','-s','DroidAllyProbe:I','*:S').count(marker)>count,10)
         self.assert_no_tone_failure()
         return point
 
@@ -265,20 +265,20 @@ class FallbackAudioTest(native.NativeAudioTest):
     def execute(self):
         def adapted(app,out):
             shim,proxy,ocr,client,sdl,player_proxy=prepare(app,out)
-            os.environ['DROIDBRIDGE_SCRCPY']=str(player_proxy)
+            os.environ['DROIDALLY_SCRCPY']=str(player_proxy)
             return shim,proxy,ocr,client,sdl
         native.prepare_instruments=adapted
         try:
             super().execute()
         finally:
             native.prepare_instruments=ORIGINAL_PREPARE
-            os.environ.pop('DROIDBRIDGE_SCRCPY',None)
+            os.environ.pop('DROIDALLY_SCRCPY',None)
 
 
 
 class WrapperOwnershipTest(FallbackAudioTest):
-    main_package='dev.droidbridge.testapp2'
-    wrapper_package='dev.droidbridge.testapp3'
+    main_package='com.sloopworks.droidally.testapp2'
+    wrapper_package='com.sloopworks.droidally.testapp3'
 
     def command_wrapper(self,action,**fields):
         self.wrapper_number+=1
@@ -332,9 +332,9 @@ class WrapperOwnershipTest(FallbackAudioTest):
                   if (rows:=self.wrapper_capture(label)) else None),25)
         point=next(r for r in rows if phrase.lower() in r['text'].lower())
         marker='tone_started frequency=997 display='+str(self.wrapper_display)
-        before=self.android('logcat','-d','-s','DroidBridgeProbe:I','*:S').count(marker)
+        before=self.android('logcat','-d','-s','DroidAllyProbe:I','*:S').count(marker)
         self.command_wrapper('input',window=self.wrapper_window,x=point['x'],y=point['y'])
-        if phrase=='Play test tone':wait('new native wrapper tone receipt',lambda:self.android('logcat','-d','-s','DroidBridgeProbe:I','*:S').count(marker)>before,10)
+        if phrase=='Play test tone':wait('new native wrapper tone receipt',lambda:self.android('logcat','-d','-s','DroidAllyProbe:I','*:S').count(marker)>before,10)
 
     def wrapper_video_alive(self,label):
         first=self.wrapper_capture(label)
@@ -348,7 +348,7 @@ class WrapperOwnershipTest(FallbackAudioTest):
     def baseline(self):
         self.before=self.resources();self.report['before']=self.before
         self.original_panel=self.panel()
-        self.input_before_lines=set(self.android('logcat','-d','-s','DroidBridgeProbe:I','*:S').splitlines())
+        self.input_before_lines=set(self.android('logcat','-d','-s','DroidAllyProbe:I','*:S').splitlines())
         self.settings_before=self.global_settings()
         self.system_server_before=self.android('shell','pidof','system_server').strip()
         self.report['system_server_pid_before']=self.system_server_before
@@ -374,7 +374,7 @@ class WrapperOwnershipTest(FallbackAudioTest):
         factory=prepare_wrapper_helper(self.out)
         self.wrapper_out=self.out/'independent-wrapper';self.wrapper_out.mkdir()
         self.wrapper_number=0;self.wrapper_child=None
-        self.wrapper_root=pathlib.Path.home()/'Applications/DroidBridge Audio QA'/str(uuid.uuid4())
+        self.wrapper_root=pathlib.Path.home()/'Applications/DroidAlly Audio QA'/str(uuid.uuid4())
         factory_receipt=self.out/'wrapper-factory.json'
         run(factory,self.app,self.args.serial,self.wrapper_package,self.wrapper_root,factory_receipt,timeout=120)
         created=json.loads(factory_receipt.read_text());assert created['passed'] and created['signed_and_verified']
@@ -383,7 +383,7 @@ class WrapperOwnershipTest(FallbackAudioTest):
         self.known_clients[str(wclient)]=wsdl
         assert hashlib.sha256(wclient.read_bytes()).hexdigest()==hashlib.sha256(self.client.read_bytes()).hexdigest()
         payload_hashes=[]
-        for name,source in [('host',self.binary),('wrapper',wrapper/'Contents/MacOS/DroidBridge')]:
+        for name,source in [('host',self.binary),('wrapper',wrapper/'Contents/MacOS/DroidAlly')]:
             unsigned=self.out/(name+'-unsigned-test-copy')
             shutil.copy2(source,unsigned)
             run('codesign','--remove-signature',unsigned)
@@ -401,7 +401,7 @@ class WrapperOwnershipTest(FallbackAudioTest):
         self.report['factory']=created;self.report['backend']='mixed-fallback-and-native-copied-wrapper'
         try:
             self.sessions.write_text('[]')
-            env=dict(os.environ,PATH='/usr/bin:/bin',DYLD_INSERT_LIBRARIES=str(self.shim),DROIDBRIDGE_LAUNCHER_QA_ROOT=str(self.out),DROIDBRIDGE_AUDIO_CLIENT=str(self.proxy),DROIDBRIDGE_SCRCPY=str(player_proxy))
+            env=dict(os.environ,PATH='/usr/bin:/bin',DYLD_INSERT_LIBRARIES=str(self.shim),DROIDALLY_LAUNCHER_QA_ROOT=str(self.out),DROIDALLY_AUDIO_CLIENT=str(self.proxy),DROIDALLY_SCRCPY=str(player_proxy))
             self.main_log=(self.out/'host.log').open('w')
             self.child=subprocess.Popen([str(self.binary),'--serial',self.args.serial],env=env,stdout=self.main_log,stderr=self.main_log)
             wait('main installed catalog',lambda:self.command('status')['rows']>0,60)
@@ -412,9 +412,9 @@ class WrapperOwnershipTest(FallbackAudioTest):
             assert first['client']==str(self.client)
             self.click(self.main_package,'Play test tone','main-1499')
             self.sample_phase('main-owner-fallback-1499',wanted=(1499,),absent=(997,))
-            wenv=dict(os.environ,PATH='/usr/bin:/bin',DYLD_INSERT_LIBRARIES=str(wshim),DROIDBRIDGE_LAUNCHER_QA_ROOT=str(self.wrapper_out),DROIDBRIDGE_AUDIO_CLIENT=str(wproxy))
+            wenv=dict(os.environ,PATH='/usr/bin:/bin',DYLD_INSERT_LIBRARIES=str(wshim),DROIDALLY_LAUNCHER_QA_ROOT=str(self.wrapper_out),DROIDALLY_AUDIO_CLIENT=str(wproxy))
             self.wrapper_log=(self.wrapper_out/'host.log').open('w')
-            self.wrapper_child=subprocess.Popen([str(wrapper/'Contents/MacOS/DroidBridge')],env=wenv,stdout=self.wrapper_log,stderr=self.wrapper_log)
+            self.wrapper_child=subprocess.Popen([str(wrapper/'Contents/MacOS/DroidAlly')],env=wenv,stdout=self.wrapper_log,stderr=self.wrapper_log)
             event=wait('independent actual native wrapper decoded frame',lambda:next((e for e in reversed(self.events()) if e.get('package')==self.wrapper_package and e.get('backend')=='native' and e.get('state')=='running'),None),60)
             window_event=wait('wrapper native window mapping',lambda:next((e for e in self.events() if e.get('session')==event['session'] and e.get('event')=='loading_window_presented'),None))
             self.wrapper_window=int(window_event['details']['window_number'])
@@ -472,28 +472,28 @@ class WrapperOwnershipTest(FallbackAudioTest):
             # Remove only the owned unique QA wrapper; no managed registry is read.
             lsregister='/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister'
             subprocess.run([lsregister,'-u',str(wrapper)],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
-            if self.wrapper_root.parent==pathlib.Path.home()/'Applications/DroidBridge Audio QA':shutil.rmtree(self.wrapper_root,ignore_errors=True)
+            if self.wrapper_root.parent==pathlib.Path.home()/'Applications/DroidAlly Audio QA':shutil.rmtree(self.wrapper_root,ignore_errors=True)
 
 
 class DisconnectRecoveryTest(FallbackAudioTest):
-    main_package='dev.droidbridge.testapp2'
+    main_package='com.sloopworks.droidally.testapp2'
     baseline=WrapperOwnershipTest.baseline
 
     def execute(self):
         assert self.args.serial=='emulator-5582','Actual restart is restricted to owned API37 port5582'
-        assert self.android('emu','avd','name').splitlines()[0]=='DroidBridge_API37'
+        assert self.android('emu','avd','name').splitlines()[0]=='DroidAlly_API37'
         self.shim,self.proxy,self.ocr,self.client,self.sdl,player_proxy=prepare(self.app,self.out)
         self.baseline()
         self.report['scenario']='Actual owned emulator shutdown/reboot; explicit audio Retry if latched'
         original_boot=self.android('shell','cat','/proc/sys/kernel/random/boot_id').strip()
         emulator=pathlib.Path.home()/'Library/Android/sdk/emulator/emulator'
-        arguments=['-avd','DroidBridge_API37','-port','5582','-no-window','-no-snapshot','-gpu','auto']
+        arguments=['-avd','DroidAlly_API37','-port','5582','-no-window','-no-snapshot','-gpu','auto']
         self.report['emulator_restart_argv']=[str(emulator),*arguments]
         host_output=(self.out/'host.log').open('w');emulator_output=None
         self.emulator_process=None
         try:
             self.sessions.write_text('[]')
-            env=dict(os.environ,PATH='/usr/bin:/bin',DYLD_INSERT_LIBRARIES=str(self.shim),DROIDBRIDGE_LAUNCHER_QA_ROOT=str(self.out),DROIDBRIDGE_AUDIO_CLIENT=str(self.proxy),DROIDBRIDGE_SCRCPY=str(player_proxy))
+            env=dict(os.environ,PATH='/usr/bin:/bin',DYLD_INSERT_LIBRARIES=str(self.shim),DROIDALLY_LAUNCHER_QA_ROOT=str(self.out),DROIDALLY_AUDIO_CLIENT=str(self.proxy),DROIDALLY_SCRCPY=str(player_proxy))
             self.child=subprocess.Popen([str(self.binary),'--serial',self.args.serial],env=env,stdout=host_output,stderr=host_output)
             wait('main installed GUI device catalog',lambda:self.command('status')['rows']>0,60)
             self.command('select_device',serial=self.args.serial);self.panel_checkbox(False);self.set_panel('ON')
@@ -569,16 +569,16 @@ class DisconnectRecoveryTest(FallbackAudioTest):
 def prepare_wrapper_helper(output):
     binary=output/'wrapper-factory'
     build=pathlib.Path(run('swift','build','--show-bin-path').strip())
-    objects=sorted((build/'DroidBridgeCore.build').glob('*.o'))
+    objects=sorted((build/'DroidAllyCore.build').glob('*.o'))
     assert objects,'Build Core before preparing wrapper factory'
-    run('swiftc','-parse-as-library','-I',build/'Modules',REPO/'Sources/DroidBridge/MacAppWrapper.swift',
+    run('swiftc','-parse-as-library','-I',build/'Modules',REPO/'Sources/DroidAlly/MacAppWrapper.swift',
         REPO/'scripts/verify-audio-wrappers.swift',*objects,'-o',binary,timeout=60)
     return binary
 
 
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--app',type=pathlib.Path,default=pathlib.Path.home()/'Applications/DroidBridge.app')
+    parser.add_argument('--app',type=pathlib.Path,default=pathlib.Path.home()/'Applications/DroidAlly.app')
     parser.add_argument('--serial',choices=['emulator-5580','emulator-5582'],default='emulator-5580')
     parser.add_argument('--output',type=pathlib.Path,required=True)
     parser.add_argument('--prepare-only',action='store_true')
@@ -597,7 +597,7 @@ def main():
         print('Prepared fallback/audio/wrapper instruments only; no device or preferences operations')
         return
     if args.expected_sha256:
-        assert hashlib.sha256((args.app/'Contents/MacOS/DroidBridge').read_bytes()).hexdigest()==args.expected_sha256
+        assert hashlib.sha256((args.app/'Contents/MacOS/DroidAlly').read_bytes()).hexdigest()==args.expected_sha256
     if not args.wrappers_only and not args.disconnect_only:
         test=FallbackAudioTest(args);test.execute()
         print(json.dumps(test.report,indent=2));assert test.report['passed']

@@ -18,22 +18,22 @@ def main():
     args = parser.parse_args()
     repo = Path(__file__).resolve().parents[1]
     output = args.output.resolve(); output.mkdir(parents=True, exist_ok=False)
-    scratch = Path(tempfile.mkdtemp(prefix='droidbridge-keychain-update-', dir=repo / '.build'))
+    scratch = Path(tempfile.mkdtemp(prefix='droidally-keychain-update-', dir=repo / '.build'))
     scope = scratch / 'qa'; scope.mkdir(mode=0o700)
-    subprocess.run(['swift','build','--target','DroidBridgeCore'],cwd=repo,check=True)
+    subprocess.run(['swift','build','--target','DroidAllyCore'],cwd=repo,check=True)
     binary_dir = Path(subprocess.check_output(['swift','build','--show-bin-path'],cwd=repo,text=True).strip())
-    objects = sorted((binary_dir / 'DroidBridgeCore.build').glob('*.swift.o')); assert objects
+    objects = sorted((binary_dir / 'DroidAllyCore.build').glob('*.swift.o')); assert objects
     source = repo / 'scripts/verify-companion-keychain-update.swift'
-    snapshots = {str(p.relative_to(repo)):hashlib.sha256(p.read_bytes()).hexdigest() for p in sorted((repo/'Sources/DroidBridgeCore').glob('*.swift'))}
+    snapshots = {str(p.relative_to(repo)):hashlib.sha256(p.read_bytes()).hexdigest() for p in sorted((repo/'Sources/DroidAllyCore').glob('*.swift'))}
     helpers = {}
     report = {'scope':'Different-code-hash and different-path ad-hoc-signed Core-linked helpers using one random isolated QA service/account; not yet installed broker update evidence','unrelated_keychain_record_access':False,'legacy_process_ui_policy_disabled':args.disable_keychain_ui,'source_sha256':snapshots,'source_driver_sha256':hashlib.sha256(source.read_bytes()).hexdigest(),'helpers':{},'actions':[]}
     for generation in ['A','B']:
-        target = scratch / ('generation-' + generation) / 'DroidBridgeCompanionBroker'; target.parent.mkdir()
+        target = scratch / ('generation-' + generation) / 'DroidAllyCompanionBroker'; target.parent.mkdir()
         command = ['swiftc','-parse-as-library','-I',str(binary_dir/'Modules'),str(source),*map(str,objects),'-o',str(target)]
         if generation == 'B': command[1:1] = ['-D','GENERATION_B']
         if args.disable_keychain_ui: command[1:1] = ['-D','NO_KEYCHAIN_UI']
         subprocess.run(command,cwd=repo,check=True)
-        subprocess.run(['/usr/bin/codesign','--force','--sign','-','--identifier','dev.droidbridge.companion.broker',str(target)],capture_output=True,check=True)
+        subprocess.run(['/usr/bin/codesign','--force','--sign','-','--identifier','com.sloopworks.droidally.broker',str(target)],capture_output=True,check=True)
         subprocess.run(['/usr/bin/codesign','--verify','--strict',str(target)],capture_output=True,check=True)
         display = subprocess.run(['/usr/bin/codesign','-d','--verbose=4',str(target)],capture_output=True,text=True,check=True).stderr
         cdhash = next(line.removeprefix('CDHash=') for line in display.splitlines() if line.startswith('CDHash='))

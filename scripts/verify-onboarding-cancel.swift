@@ -1,5 +1,5 @@
 import AppKit
-import DroidBridgeCore
+import DroidAllyCore
 
 @main struct VerifyOnboardingCancel {
  @MainActor static func main() {
@@ -15,7 +15,7 @@ import DroidBridgeCore
     launcher.readySerials.insert(device.serial)
     launcher.sharedPreferences.bulkWrapperOnboardingEnabled=true
     launcher.onboardDeviceApps()
-    let marker=ProcessInfo.processInfo.environment["DROIDBRIDGE_QA_MARKER"]!
+    let marker=ProcessInfo.processInfo.environment["DROIDALLY_QA_MARKER"]!
     for _ in 0..<200 {if FileManager.default.fileExists(atPath:marker){break};try await Task.sleep(for:.milliseconds(5))}
     guard FileManager.default.fileExists(atPath:marker) else {throw BridgeError.message("Did not reach readiness await")}
     launcher.cancelOnboarding()

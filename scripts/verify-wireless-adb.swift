@@ -1,7 +1,7 @@
 import AppKit
 import CoreImage
-import DroidBridgeCore
-import DroidBridgeStreaming
+import DroidAllyCore
+import DroidAllyStreaming
 import ImageIO
 import UniformTypeIdentifiers
 import Vision
@@ -16,7 +16,7 @@ import Vision
             do {
                 let args = CommandLine.arguments
                 guard let scope = CompanionQAScope.current, scope.serial == "emulator-5580",
-                      scope.root.path.hasPrefix("/private/tmp/droidbridge-wireless-qa-"),
+                      scope.root.path.hasPrefix("/private/tmp/droidally-wireless-qa-"),
                       let socket = ProcessInfo.processInfo.environment["ADB_SERVER_SOCKET"], socket.hasPrefix("tcp:"), socket != "tcp:5037",
                       args.count >= 2 else { throw BridgeError.message("Private dedicated emulator scope and isolated ADB server required") }
                 let toolchain = Toolchain()
@@ -91,7 +91,7 @@ import Vision
 
     @MainActor static func video(_ tools: Toolchain, serial: String) async throws {
         let descriptor = SessionDescriptor(device: AndroidDevice(serial: serial, model: "Dedicated wireless AVD"),
-            application: AndroidApplication(packageName: "dev.droidbridge.testapp7", name: "Wireless ADB Video Probe"),
+            application: AndroidApplication(packageName: "com.sloopworks.droidally.testapp7", name: "Wireless ADB Video Probe"),
             configuration: SessionConfiguration(backend: .native))
         let session = BridgeSession(descriptor: descriptor, toolchain: tools)
         let host = NativeWindowController(session: session)
@@ -108,7 +108,7 @@ import Vision
                 try await Task.sleep(for: .milliseconds(350))
             }
             guard session.state == .running, let frame = displayed else { throw BridgeError.message("Native view did not show the deterministic app controls over wireless ADB") }
-            let destination = URL(fileURLWithPath: ProcessInfo.processInfo.environment["DROIDBRIDGE_WIRELESS_EVIDENCE"]!).appendingPathComponent("wireless-decoded-frame.png")
+            let destination = URL(fileURLWithPath: ProcessInfo.processInfo.environment["DROIDALLY_WIRELESS_EVIDENCE"]!).appendingPathComponent("wireless-decoded-frame.png")
             try write(frame, to: destination)
             print("PASS: saved phone rediscovered at a different endpoint after a fresh process; \(session.metrics.frames) decoded native frames at \(frame.width)x\(frame.height), with the Android probe controls visible")
             await session.stopAndWait()

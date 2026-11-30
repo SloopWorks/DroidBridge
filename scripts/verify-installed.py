@@ -1,15 +1,15 @@
 #!/usr/bin/env python3
 """Exercise running-session parent death, child failure, and graceful AppKit termination.
-Requires exclusive DroidBridge UI on the dedicated emulator, never emulator5554.
+Requires exclusive DroidAlly UI on the dedicated emulator, never emulator5554.
 """
 import argparse, atexit, json, os, pathlib, plistlib, re, signal, subprocess, tempfile, time
 p=argparse.ArgumentParser(); p.add_argument('app',type=pathlib.Path); p.add_argument('--serial',default='emulator-5580'); p.add_argument('--output',type=pathlib.Path,default=pathlib.Path('verification/review/installed')); p.add_argument('--wrapper',action='store_true'); p.add_argument('--mode',choices=('crash','quit','child-crash')); args=p.parse_args()
 assert args.serial=='emulator-5580','only dedicated test emulator is authorized'
-app=args.app.resolve(); exe=app/'Contents/MacOS/DroidBridge'; runtime=app/'Contents/Resources/Runtime'; adb=runtime/'bin/adb'; out=args.output; out.mkdir(parents=True,exist_ok=True)
+app=args.app.resolve(); exe=app/'Contents/MacOS/DroidAlly'; runtime=app/'Contents/Resources/Runtime'; adb=runtime/'bin/adb'; out=args.output; out.mkdir(parents=True,exist_ok=True)
 # Preserve existing user's launch intents while the exact installed app writes its
 # real persistence file during these controlled lifecycle cases.
 bundle_id=plistlib.loads((app/'Contents/Info.plist').read_bytes())['CFBundleIdentifier']
-persistence=pathlib.Path.home()/'Library/Application Support/DroidBridge'/('sessions-'+bundle_id+'.json' if args.wrapper else 'sessions.json')
+persistence=pathlib.Path.home()/'Library/Application Support/DroidAlly'/('sessions-'+bundle_id+'.json' if args.wrapper else 'sessions.json')
 prior_intent=persistence.read_bytes() if persistence.exists() else None
 def restore_intent():
     if prior_intent is None: persistence.unlink(missing_ok=True)
@@ -21,17 +21,17 @@ def android(*command): return run(adb,'-s',args.serial,*command)
 def forwards(): return set(android('forward','--list').splitlines())
 def reverses(): return set(android('reverse','--list').splitlines())
 def displays(): return android('shell','dumpsys','display').count('DisplayDeviceInfo{')
-def icon_files(): return set(android('shell','find','/data/local/tmp','-maxdepth','1','-name','droidbridge-icon-*').splitlines())
+def icon_files(): return set(android('shell','find','/data/local/tmp','-maxdepth','1','-name','droidally-icon-*').splitlines())
 def processes():
     rows={}
     for line in run('/bin/ps','-axo','pid,ppid,state,pcpu,rss,command').splitlines()[1:]:
         parts=line.strip().split(None,5)
         if len(parts)==6: rows[int(parts[0])]={'parent':int(parts[1]),'state':parts[2],'cpu_percent':float(parts[3]),'rss_kib':int(parts[4]),'command':parts[5]}
     return rows
-assert not any(r['command'].startswith(str(exe)+' ') or r['command']==str(exe) for r in processes().values()),'close installed DroidBridge before QA'
+assert not any(r['command'].startswith(str(exe)+' ') or r['command']==str(exe) for r in processes().values()),'close installed DroidAlly before QA'
 assert android('shell','getprop','sys.boot_completed').strip()=='1'
-logs=pathlib.Path.home()/'Library/Logs/DroidBridge'; results=[]
-with tempfile.TemporaryDirectory(prefix='droidbridge-quit-') as temporary:
+logs=pathlib.Path.home()/'Library/Logs/DroidAlly'; results=[]
+with tempfile.TemporaryDirectory(prefix='droidally-quit-') as temporary:
     temporary=pathlib.Path(temporary); source=temporary/'quit.swift'; quitter=temporary/'quit'
     source.write_text('import AppKit\nlet pid = Int32(CommandLine.arguments[1])!\nguard let app = NSRunningApplication(processIdentifier:pid), app.terminate() else { exit(1) }\n')
     subprocess.run(['swiftc',str(source),'-o',str(quitter)],check=True)
@@ -41,7 +41,7 @@ with tempfile.TemporaryDirectory(prefix='droidbridge-quit-') as temporary:
             before_forwards=forwards(); before_reverses=reverses(); before_displays=displays(); before_icons=icon_files(); existing=set(logs.glob('*.jsonl'))
             env=os.environ.copy(); env['PATH']='/usr/bin:/bin'
             with (out/f'{backend}-{mode}-host.log').open('w') as host_log:
-                process=subprocess.Popen([str(exe),'--launch','dev.droidbridge.testapp','--serial',args.serial,'--backend',backend,'--name','Installed QA'] + (['--wrapper'] if args.wrapper else []),env=env,stdout=host_log,stderr=host_log)
+                process=subprocess.Popen([str(exe),'--launch','com.sloopworks.droidally.testapp','--serial',args.serial,'--backend',backend,'--name','Installed QA'] + (['--wrapper'] if args.wrapper else []),env=env,stdout=host_log,stderr=host_log)
                 owned=set(); session_log=None
                 try:
                     deadline=time.monotonic()+30

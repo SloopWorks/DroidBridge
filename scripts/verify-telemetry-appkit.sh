@@ -16,8 +16,8 @@ BIN=$(swift build --show-bin-path)
 QA_APP="$QA_SCOPE/TelemetryFixture.app"
 ditto "$HOST_APP" "$QA_APP"
 /usr/libexec/PlistBuddy -c 'Set :CFBundleExecutable VerifyTelemetry' "$QA_APP/Contents/Info.plist"
-/usr/libexec/PlistBuddy -c 'Set :CFBundleIdentifier app.droidbridge.qa.telemetry' "$QA_APP/Contents/Info.plist"
+/usr/libexec/PlistBuddy -c 'Set :CFBundleIdentifier com.sloopworks.droidally.qa.telemetry' "$QA_APP/Contents/Info.plist"
 UI_SOURCES=()
-while IFS= read -r source; do UI_SOURCES+=("$source"); done < <(rg --files Sources/DroidBridge | rg '\.swift$' | rg -v '/main\.swift$' | sort)
-swiftc -parse-as-library -I "$BIN/Modules" "${UI_SOURCES[@]}" scripts/verify-telemetry-appkit.swift "$BIN"/DroidBridgeCore.build/*.o "$BIN"/DroidBridgeStreaming.build/*.o "$BIN"/AnonymousUsage.build/*.o -o "$QA_APP/Contents/MacOS/VerifyTelemetry"
-DROIDBRIDGE_GUI_EVIDENCE="$EVIDENCE" DROIDBRIDGE_TELEMETRY_HOST="$HOST_APP" DROIDBRIDGE_TELEMETRY_MAIN_PID="$MAIN_PID" "$QA_APP/Contents/MacOS/VerifyTelemetry" --companion-qa-root "$QA_SCOPE" --serial emulator-5580 --usage-loopback-port "$LOOPBACK_PORT"
+while IFS= read -r source; do UI_SOURCES+=("$source"); done < <(rg --files Sources/DroidAlly | rg '\.swift$' | rg -v '/main\.swift$' | sort)
+swiftc -parse-as-library -I "$BIN/Modules" "${UI_SOURCES[@]}" scripts/verify-telemetry-appkit.swift "$BIN"/DroidAllyCore.build/*.o "$BIN"/DroidAllyStreaming.build/*.o "$BIN"/AnonymousUsage.build/*.o -o "$QA_APP/Contents/MacOS/VerifyTelemetry"
+DROIDALLY_GUI_EVIDENCE="$EVIDENCE" DROIDALLY_TELEMETRY_HOST="$HOST_APP" DROIDALLY_TELEMETRY_MAIN_PID="$MAIN_PID" "$QA_APP/Contents/MacOS/VerifyTelemetry" --companion-qa-root "$QA_SCOPE" --serial emulator-5580 --usage-loopback-port "$LOOPBACK_PORT"

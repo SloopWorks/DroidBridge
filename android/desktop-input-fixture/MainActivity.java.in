@@ -60,7 +60,7 @@ public final class MainActivity extends Activity {
         });
         button(box, "Tap " + NAME, () -> { taps++; updateCounts(); });
         button(box, "Copy " + NAME + " sentinel", () -> {
-            getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("DroidBridge fixture", NAME.toLowerCase(java.util.Locale.ROOT) + "-clipboard-sentinel"));
+            getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("DroidAlly fixture", NAME.toLowerCase(java.util.Locale.ROOT) + "-clipboard-sentinel"));
             clipboard.setText("Copied explicit " + NAME + " sentinel");
         });
         button(box, "Read clipboard explicitly", () -> {

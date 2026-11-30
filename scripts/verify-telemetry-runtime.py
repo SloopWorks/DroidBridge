@@ -28,7 +28,7 @@ parser.add_argument("--collector", type=Path, required=True)
 parser.add_argument("--evidence", type=Path, required=True)
 args = parser.parse_args()
 evidence = args.evidence.resolve(); evidence.mkdir(parents=True, exist_ok=True)
-root = Path(tempfile.mkdtemp(prefix="droidbridge-telemetry-", dir="/private/tmp")); root.chmod(0o700)
+root = Path(tempfile.mkdtemp(prefix="droidally-telemetry-", dir="/private/tmp")); root.chmod(0o700)
 app = args.app.resolve()
 captures = []
 (evidence / "wire-captures.json").unlink(missing_ok=True)
@@ -65,7 +65,7 @@ proxy_port = proxy.server_port
 thread = threading.Thread(target=proxy.serve_forever, daemon=True); thread.start()
 with (app / "Contents/Info.plist").open("rb") as stream:
     info = plistlib.load(stream)
-assert "DroidBridgeUsageEndpoint" not in info and info.get("DroidBridgeUsageLane", "off") == "off", "Default package must not enable production delivery"
+assert "DroidAllyUsageEndpoint" not in info and info.get("DroidAllyUsageLane", "off") == "off", "Default package must not enable production delivery"
 preferences = root / "preferences.json"
 preferences.write_text(json.dumps({"bulkWrapperOnboardingEnabled": False, "deviceAudioRoutes": {"emulator-5580": "phone"}})); preferences.chmod(0o600)
 for _ in range(100):
@@ -75,10 +75,10 @@ for _ in range(100):
         raise RuntimeError("Collector exited before startup")
     time.sleep(.05)
 assert database.exists()
-command = [str(app / "Contents/MacOS/DroidBridge"), "--companion-qa-root", str(root), "--serial", "emulator-5580", "--usage-loopback-port", str(proxy_port)]
+command = [str(app / "Contents/MacOS/DroidAlly"), "--companion-qa-root", str(root), "--serial", "emulator-5580", "--usage-loopback-port", str(proxy_port)]
 app_log = (evidence / "application.log").open("w")
 main = subprocess.Popen(command, stdout=app_log, stderr=subprocess.STDOUT)
-state = {"scope": str(root), "app": str(app), "main_pid": main.pid, "collector_pid": collector.pid, "proxy_port": proxy_port, "origin_port": origin_port, "command": command, "executable_sha256": hashlib.sha256((app / "Contents/MacOS/DroidBridge").read_bytes()).hexdigest(), "production_endpoint_absent": True}
+state = {"scope": str(root), "app": str(app), "main_pid": main.pid, "collector_pid": collector.pid, "proxy_port": proxy_port, "origin_port": origin_port, "command": command, "executable_sha256": hashlib.sha256((app / "Contents/MacOS/DroidAlly").read_bytes()).hexdigest(), "production_endpoint_absent": True}
 (evidence / "runtime-state.json").write_text(json.dumps(state, indent=2) + "\n")
 print(json.dumps(state, indent=2), flush=True)
 try:

@@ -2,14 +2,14 @@ import Foundation
 import CoreGraphics
 import ImageIO
 import UniformTypeIdentifiers
-import DroidBridgeCore
-import DroidBridgeStreaming
+import DroidAllyCore
+import DroidAllyStreaming
 
 /// Real Android17-emulator smoke. Does not claim physical Pixel/ChatGPT coverage.
 @main struct API37NativeVerification {
     @MainActor static func main() async throws {
         let tools = Toolchain()
-        let serial = ProcessInfo.processInfo.environment["DROIDBRIDGE_TEST_SERIAL"] ?? "emulator-5582"
+        let serial = ProcessInfo.processInfo.environment["DROIDALLY_TEST_SERIAL"] ?? "emulator-5582"
         let device = AndroidDevice(serial:serial,model:"Android17 QA emulator")
         let output = URL(fileURLWithPath:FileManager.default.currentDirectoryPath).appendingPathComponent("verification/launcher-fix/qa/api37")
         try FileManager.default.createDirectory(at:output,withIntermediateDirectories:true)

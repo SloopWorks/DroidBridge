@@ -1,8 +1,8 @@
 #!/bin/bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
-QA_ROOT=$(mktemp -d /tmp/droidbridge-launch-ux.XXXXXX)
-QA_STATE="$HOME/Library/Application Support/DroidBridge/sessions-wrapper.json"
+QA_ROOT=$(mktemp -d /tmp/droidally-launch-ux.XXXXXX)
+QA_STATE="$HOME/Library/Application Support/DroidAlly/sessions-wrapper.json"
 if [ -f "$QA_STATE" ]; then cp -p "$QA_STATE" "$QA_ROOT/prior-state"; fi
 cleanup() {
   if [ -f "$QA_ROOT/mode.listener-pids" ]; then
@@ -23,12 +23,12 @@ printf '%s' native-present > "$QA_ROOT/mode"
 swift build
 BIN=$(swift build --show-bin-path)
 UI_SOURCES=()
-for source in Sources/DroidBridge/*.swift; do
+for source in Sources/DroidAlly/*.swift; do
     [[ "$source" == */main.swift ]] || UI_SOURCES+=("$source")
 done
-swiftc -parse-as-library -I "$BIN/Modules" "${UI_SOURCES[@]}" scripts/verify-launch-ux.swift "$BIN"/DroidBridgeCore.build/*.o "$BIN"/DroidBridgeStreaming.build/*.o "$BIN"/AnonymousUsage.build/*.o -o .build/qa-launch-ux
-QA_OUT="${DROIDBRIDGE_QA_OUTPUT:-verification/launch-ux/qa}"
+swiftc -parse-as-library -I "$BIN/Modules" "${UI_SOURCES[@]}" scripts/verify-launch-ux.swift "$BIN"/DroidAllyCore.build/*.o "$BIN"/DroidAllyStreaming.build/*.o "$BIN"/AnonymousUsage.build/*.o -o .build/qa-launch-ux
+QA_OUT="${DROIDALLY_QA_OUTPUT:-verification/launch-ux/qa}"
 mkdir -p "$QA_OUT"
 rm -f "$QA_OUT/results.json"
-DROIDBRIDGE_ICON_HELPER="$QA_ROOT/server" DROIDBRIDGE_QA_BLACK_H264="$QA_ROOT/black.h264" DROIDBRIDGE_QA_H264="$QA_ROOT/frame.h264" DROIDBRIDGE_ADB="$QA_ROOT/adb" DROIDBRIDGE_SCRCPY="$QA_ROOT/scrcpy" DROIDBRIDGE_SERVER="$QA_ROOT/server" DROIDBRIDGE_QA_MODE="$QA_ROOT/mode" .build/qa-launch-ux --wrapper --launch dev.droidbridge.testapp --serial qa-no-device --name 'Launch UX Probe' 2>&1 | tee "$QA_OUT/run.log"
+DROIDALLY_ICON_HELPER="$QA_ROOT/server" DROIDALLY_QA_BLACK_H264="$QA_ROOT/black.h264" DROIDALLY_QA_H264="$QA_ROOT/frame.h264" DROIDALLY_ADB="$QA_ROOT/adb" DROIDALLY_SCRCPY="$QA_ROOT/scrcpy" DROIDALLY_SERVER="$QA_ROOT/server" DROIDALLY_QA_MODE="$QA_ROOT/mode" .build/qa-launch-ux --wrapper --launch com.sloopworks.droidally.testapp --serial qa-no-device --name 'Launch UX Probe' 2>&1 | tee "$QA_OUT/run.log"
 rg -q '^PASS: launch UX' "$QA_OUT/run.log"

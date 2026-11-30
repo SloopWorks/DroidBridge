@@ -1,6 +1,6 @@
-# DroidBridge as-built architecture
+# DroidAlly as-built architecture
 
-DroidBridge is a Swift/AppKit application. Android executes every application on an authorized USB ADB device or emulator. App sessions create their own Android virtual display and task; explicit current-screen sessions mirror physical display 0 without launching an Android task. Device video remains on the local Android/Mac connection; no external service receives screen content or input.
+DroidAlly is a Swift/AppKit application. Android executes every application on an authorized USB ADB device or emulator. App sessions create their own Android virtual display and task; explicit current-screen sessions mirror physical display 0 without launching an Android task. Device video remains on the local Android/Mac connection; no external service receives screen content or input.
 
 ## Modules
 
@@ -46,9 +46,9 @@ DebugDrawer privacy; release collectors are absent. Development distribution use
 Shipyard Deploy's separate `.dev` package. See
 `docs/companion/SLOOPWORKS_INTEGRATION.md`.
 
-`DroidBridgeCore` contains Codable device/application/session descriptors, backend selection, strict external-input validation, aspect-fit coordinate transforms, bundled-first tool resolution, and asynchronous bounded subprocess execution. The process runner uses executable/argument arrays rather than a shell and stages combined output in bounded temporary files.
+`DroidAllyCore` contains Codable device/application/session descriptors, backend selection, strict external-input validation, aspect-fit coordinate transforms, bundled-first tool resolution, and asynchronous bounded subprocess execution. The process runner uses executable/argument arrays rather than a shell and stages combined output in bounded temporary files.
 
-`DroidBridgeStreaming` owns `@MainActor BridgeSession`, state transitions, logs/metrics, startup fencing, scrcpy protocol serialization, socket transport, H.264 decoding, and recovery receipts. The public session operations are async `start()`, synchronous `resize(width:height:)`, `sendInput(_:)`, `stop()`, and async `stopAndWait()`. Frame/state/metric callbacks return to the main actor; socket and decoder work runs on background queues. A stopped session is terminal; restoration creates a new session.
+`DroidAllyStreaming` owns `@MainActor BridgeSession`, state transitions, logs/metrics, startup fencing, scrcpy protocol serialization, socket transport, H.264 decoding, and recovery receipts. The public session operations are async `start()`, synchronous `resize(width:height:)`, `sendInput(_:)`, `stop()`, and async `stopAndWait()`. Frame/state/metric callbacks return to the main actor; socket and decoder work runs on background queues. A stopped session is terminal; restoration creates a new session.
 
 `LauncherUI` composes one native split-view management window: Apps, Sessions, Handoff, Notifications and Devices share a live ADB selection and one visible application catalog. `CompanionWindowController` supplies retained embedded task views without creating a second management NSWindow. It receives explicit host visibility, route and selected-transport context; close/navigation cancels or fences selection-bound work. Devices retains an explicit Saved Pairing selector for offline local trust management without retargeting live ADB actions. Local session cards and independent broker registrations share Sessions; exact local IDs are excluded from the independent list. Session presentation and restore intent are scoped to the selected device's authenticated aliases, with all-device recovery when no device is selected.
 
@@ -56,9 +56,9 @@ Shipyard Deploy's separate `.dev` package. See
 
 Presentation refresh performs no network, catalog or process admission. Sidebar and session documents track their own scroll viewport widths. A per-session presentation fingerprint preserves control identity and keyboard focus during unchanged polling. App discovery uses explicit loading/error serials plus a request-generation fence; superseded selection tasks are retained and all are drained on shutdown. Launch and Spotlight setup enablement share their action predicates, and numeric app counts require an authorized, ready, matching loaded catalog. Return routes only from search/table; Find App and workspace navigation shortcuts leave Android-window shortcuts alone.
 
-`DroidBridge` owns the native launcher, device/app search, session registry, native rendering views/windows, keyboard/mouse mapping, persistence, reconnect polling, menus and application wrappers. No video decoding or blocking ADB command runs in UI composition.
+`DroidAlly` owns the native launcher, device/app search, session registry, native rendering views/windows, keyboard/mouse mapping, persistence, reconnect polling, menus and application wrappers. No video decoding or blocking ADB command runs in UI composition.
 
-`DroidBridgeSupervisor` is a small C executable outside the GUI's lifetime. It launches the exact session child in a dedicated process group, monitors its original parent and child, and stops only its owned process group when the GUI exits or crashes. Native sessions supply exact ADB forward and remote-JAR cleanup arguments. Cleanup is bounded and uses argument arrays.
+`DroidAllySupervisor` is a small C executable outside the GUI's lifetime. It launches the exact session child in a dedicated process group, monitors its original parent and child, and stops only its owned process group when the GUI exits or crashes. Native sessions supply exact ADB forward and remote-JAR cleanup arguments. Cleanup is bounded and uses argument arrays.
 
 
 ## Desktop usage instrumentation
@@ -73,7 +73,7 @@ privacy, deployment dependencies and verification.
 ## Open on device connection
 
 General Settings owns an opt-in automatic-opening choice, off by default, bound
-to an explicitly saved ADB device and one target: the DroidBridge control window,
+to an explicitly saved ADB device and one target: the DroidAlly control window,
 a specific Android app, or the current device screen. The same action is available
 in Window → Quick Access and through Command-Shift-D while the main app runs.
 Shortcut reservation failures remain actionable in Settings and do not disable
@@ -87,7 +87,7 @@ closed. The availability helper observes only the saved serial and opens the exa
 user-owned saved main bundle when no copy at that exact URL is running. The GUI
 owns presentation when already running. Each observer consumes one authorized,
 ready connection edge; missing/offline/unauthorized transport re-arms it, while a
-readiness fluctuation alone does not. Starting DroidBridge with its saved device
+readiness fluctuation alone does not. Starting DroidAlly with its saved device
 already connected counts as its initial connection. Failed effects are visible
 and require explicit retry or a new connection; polling never repeats an uncertain
 app launch. Disabling or changing the target fences pending admission.
@@ -102,7 +102,7 @@ phone tasks or changing the phone display configuration.
 
 ## Two backends, one session model
 
-The **scrcpy** backend starts the pinned upstream 5.0.1 client with `--new-display`, `--start-app`, `--flex-display`, H.264 and no audio. Upstream SDL windows own their event and resize handling. DroidBridge tracks the supervised client lifecycle and offers launch/close controls. Concurrent fallback clients receive distinct host TCP ports from cross-process leases. The supervisor inherits each lease through stdin and retains it through parent-crash cleanup, avoiding the pinned client’s reverse-tunnel/bind startup race. Foreign listeners are skipped. External windows have standard upstream controls; the launcher's native Focus action is disabled for this backend.
+The **scrcpy** backend starts the pinned upstream 5.0.1 client with `--new-display`, `--start-app`, `--flex-display`, H.264 and no audio. Upstream SDL windows own their event and resize handling. DroidAlly tracks the supervised client lifecycle and offers launch/close controls. Concurrent fallback clients receive distinct host TCP ports from cross-process leases. The supervisor inherits each lease through stdin and retains it through parent-crash cleanup, avoiding the pinned client’s reverse-tunnel/bind startup race. Foreign listeners are skipped. External windows have standard upstream controls; the launcher's native Focus action is disabled for this backend.
 
 The **native** backend pushes the matching scrcpy 5.0.1 server, obtains a random session ID and dynamic loopback ADB forward, and starts the server on Android. Separate video/control connections use scrcpy's version-specific protocol. Session/codec headers and bounded packet lengths are validated. Android MediaCodec emits H.264 Annex-B data; VideoToolbox decodes it, CoreImage creates CGImages, and an AppKit NSView renders those live frames. The native Swift process does not link FFmpeg.
 
@@ -132,7 +132,7 @@ Launcher button, Return and double-click launches resolve an exact phone/package
 wrapper before opening video. All matching live wrappers take precedence over stopped
 managed/manual candidates. Current stopped wrappers are signature- and executable-checked;
 otherwise a device/backend-specific application is built under
-`~/Library/Application Support/DroidBridge/Launchers.noindex`. These on-demand apps
+`~/Library/Application Support/DroidAlly/Launchers.noindex`. These on-demand apps
 do not enable Spotlight or alter saved manual launch settings. Android's full-size
 launcher icon supplies each independent Mac application's Dock and switcher identity.
 Captured launch intent has a tracked cancellation/drain task and a persistent progress
@@ -160,9 +160,9 @@ Icon requests persist an ownership receipt before any remote staging. The tracke
 
 Bulk onboarding is explicit and controlled by a default-enabled shared preference. A captured device/application cohort runs with at most two workers; completed wrappers persist across cancellation. `ManagedAppCatalog` in Core owns a bounded local manifest, cross-process locking, generation-fenced reservations/publication and durable Launch Services actions. The off-main wrapper factory clones runtime files using copy-on-write where available, signs/verifies a private generation and publishes only complete bundles. Existing matching manual wrappers require ownership validation before migration; unrelated or running apps remain protected.
 
-Managed identities include a device hash and Android package. Public bundles live below `~/Applications/DroidBridge Apps/Devices`; unavailable bundles and previous generations live below `~/Library/Application Support/DroidBridge/ManagedApps.noindex`. Availability is positive authorization plus boot/package-service readiness. Missing, unauthorized, failed probes and feature-off state fail closed. Exact owned bundles move atomically; Launch Services work runs outside catalog locks and is reconciled through durable receipts. Launch admission checks also protect against stale indexed results.
+Managed identities include a device hash and Android package. Public bundles live below `~/Applications/DroidAlly Apps/Devices`; unavailable bundles and previous generations live below `~/Library/Application Support/DroidAlly/ManagedApps.noindex`. Availability is positive authorization plus boot/package-service readiness. Missing, unauthorized, failed probes and feature-off state fail closed. Exact owned bundles move atomically; Launch Services work runs outside catalog locks and is reconciled through durable receipts. Launch admission checks also protect against stale indexed results.
 
-`DroidBridgeAvailability` is a Core-only executable installed as an owned per-user LaunchAgent after the first explicit onboarding. Its stable helper/runtime survives host-bundle movement and GUI quit. It probes only device/catalog readiness and reconciles the same catalog, with bounded work and retries. Shared atomic preferences are read by the GUI, wrappers and helper. Turning bulk onboarding off retains history while hiding managed apps and stopping Android polling. See `APP_ONBOARDING_DESIGN.md` for contracts and `BUILD.md` for uninstall steps.
+`DroidAllyAvailability` is a Core-only executable installed as an owned per-user LaunchAgent after the first explicit onboarding. Its stable helper/runtime survives host-bundle movement and GUI quit. It probes only device/catalog readiness and reconciles the same catalog, with bounded work and retries. Shared atomic preferences are read by the GUI, wrappers and helper. Turning bulk onboarding off retains history while hiding managed apps and stopping Android polling. See `APP_ONBOARDING_DESIGN.md` for contracts and `BUILD.md` for uninstall steps.
 
 Managed wrapper filenames contain only the Android label, with readable package disambiguation for actual same-device collisions. A main-GUI-only bounded maintenance controller upgrades incompatible copied executables before changing any hashed paths, then republishes signed clean-name bundles using saved icons and launch options. Durable retired-path ownership compensates delayed Launch Services callbacks after filename changes; IDs and offline admission remain stable.
 
@@ -225,7 +225,7 @@ TOFU, bare-secret enrollment or plaintext fallback is supported. Ad-hoc updates
 can make an old Mac Keychain ACL inaccessible; the store fails promptly without
 UI, and explicit Forget/re-pair preserves separate export/profile intent.
 
-`DroidBridgeCompanionBroker` is a per-user NSXPC service and the single owner of
+`DroidAllyCompanionBroker` is a per-user NSXPC service and the single owner of
 companion credentials, pinned connections and event polling. Its private runtime
 is installed independently of the GUI bundle. Requests are bounded JSON,
 authenticated by same-user peer identity plus a private nonce. The broker owns a

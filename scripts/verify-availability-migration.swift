@@ -1,6 +1,6 @@
 import Foundation
 import Darwin
-import DroidBridgeCore
+import DroidAllyCore
 
 @main struct AvailabilityMigrationFixture {
     static func main() async {
@@ -21,7 +21,7 @@ import DroidBridgeCore
         var bootstrapped = false
         do {
             try FileManager.default.createDirectory(at: parent, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-            _ = try DroidBridgePreferences.update(url: scope.preferencesURL) { $0.bulkWrapperOnboardingEnabled = false }
+            _ = try DroidAllyPreferences.update(url: scope.preferencesURL) { $0.bulkWrapperOnboardingEnabled = false }
             let fakeSources = root.appendingPathComponent("fake-adb-sources")
             try FileManager.default.createDirectory(at: fakeSources, withIntermediateDirectories: true)
             let logLiteral = String(data: try JSONEncoder().encode(root.appendingPathComponent("fake-adb-calls.log").path), encoding: .utf8)!
@@ -40,7 +40,7 @@ import DroidBridgeCore
                 withExtendedLifetime(lease) {}; old.append(generation)
             }
             report["before_count"] = try FileManager.default.contentsOfDirectory(atPath: parent.path).count
-            let oldHelper = old[0].appendingPathComponent("DroidBridgeAvailability")
+            let oldHelper = old[0].appendingPathComponent("DroidAllyAvailability")
             let oldArguments = [oldHelper.path, "--adb", old[0].appendingPathComponent("adb").path, "--private-root", scope.managedPaths.privateRoot.path, "--active-root", scope.managedPaths.activeRoot.path, "--preferences", scope.preferencesURL.path]
             let plist: [String: Any] = ["Label": CoreAvailabilityAuthority.label, "ProgramArguments": oldArguments, "RunAtLoad": true, "KeepAlive": true, "ThrottleInterval": 30, "StandardOutPath": "/dev/null", "StandardErrorPath": "/dev/null"]
             try FileManager.default.createDirectory(at: CoreAvailabilityAuthority.plistURL.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -63,7 +63,7 @@ import DroidBridgeCore
             try await DeviceOnboardingAgent.ensureInstalled(hostBundleURL: installedApp, toolchain: Toolchain(adb: adbs[8].path), paths: scope.managedPaths)
             try await CoreAvailabilityAuthority.requireCompanionPolicySafe(paths: scope.managedPaths)
             let entries = try FileManager.default.contentsOfDirectory(at: parent, includingPropertiesForKeys: nil)
-            let helper = installedApp.appendingPathComponent("Contents/Resources/Runtime/bin/DroidBridgeAvailability")
+            let helper = installedApp.appendingPathComponent("Contents/Resources/Runtime/bin/DroidAllyAvailability")
             let desired = try AvailabilityRuntimeStore.identity(helper: helper, adb: adbs[8])
             guard entries.count == 8, FileManager.default.fileExists(atPath: parent.appendingPathComponent(desired).path), FileManager.default.fileExists(atPath: old[0].path) else { throw BridgeError.message("The bounded runtime upgrade did not preserve its current pin.") }
             report["after_count"] = entries.count; report["current_old_generation_preserved"] = true; report["new_policy_pid_verified"] = true

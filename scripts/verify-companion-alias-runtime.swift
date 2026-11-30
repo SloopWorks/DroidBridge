@@ -6,8 +6,8 @@
 import Foundation
 import Darwin
 import AppKit
-@testable import DroidBridgeCore
-import DroidBridgeStreaming
+@testable import DroidAllyCore
+import DroidAllyStreaming
 
 @main struct Runtime {
  @MainActor static func main() async {
@@ -20,10 +20,10 @@ import DroidBridgeStreaming
    let candidate=try JSONSerialization.jsonObject(with:Data(contentsOf:root.appendingPathComponent("candidate.json"))) as! [String:Any]
    guard let appPath=candidate["app_path"] as? String,appPath.hasPrefix("/") else {throw BridgeError.message("Exact signed installed candidate required")}
    let toolsRoot=URL(fileURLWithPath:appPath).appendingPathComponent("Contents/Resources/Runtime")
-   let packagedSupervisor=toolsRoot.appendingPathComponent("bin/DroidBridgeSupervisor").path
-   let toolchain=Toolchain(adb:toolsRoot.appendingPathComponent("bin/adb").path,scrcpy:toolsRoot.appendingPathComponent("Player.app/Contents/MacOS/scrcpy").path,server:toolsRoot.appendingPathComponent("share/scrcpy/scrcpy-server").path,audioClient:toolsRoot.appendingPathComponent("bin/DroidBridgeAudioClient").path)
+   let packagedSupervisor=toolsRoot.appendingPathComponent("bin/DroidAllySupervisor").path
+   let toolchain=Toolchain(adb:toolsRoot.appendingPathComponent("bin/adb").path,scrcpy:toolsRoot.appendingPathComponent("Player.app/Contents/MacOS/scrcpy").path,server:toolsRoot.appendingPathComponent("share/scrcpy/scrcpy-server").path,audioClient:toolsRoot.appendingPathComponent("bin/DroidAllyAudioClient").path)
    if CommandLine.arguments.contains("--crash-child") {
-    let session=BridgeSession(descriptor:.init(device:.init(serial:scope.serial,model:"QA35"),application:.init(packageName:"dev.droidbridge.companionfixture",name:"M6 crash fixture"),configuration:.init(width:480,height:720,backend:.native)),toolchain:toolchain)
+    let session=BridgeSession(descriptor:.init(device:.init(serial:scope.serial,model:"QA35"),application:.init(packageName:"com.sloopworks.droidally.companionfixture",name:"M6 crash fixture"),configuration:.init(width:480,height:720,backend:.native)),toolchain:toolchain)
     sessions=[session];session.onFrame={_ in}
     try await session.start();try await until{session.metrics.frames>0}
     try Data("ready".utf8).write(to:root.appendingPathComponent("crash-ready"))
@@ -61,7 +61,7 @@ import DroidBridgeStreaming
     let registration:[String:CompanionJSON] = ["device_id":.string(id),"serial":.string(scope.serial),"role":.string("launcher"),"command_protocol":.number(2),"generation":.number(1),"sessions":.array([row])]
     _ = try await call("session_publish",registration)
     let captureBefore=try await captureState(toolchain:toolchain,serial:scope.serial),framesBefore=native.metrics.frames
-    _ = try await ProcessRunner.run(toolchain.adb,arguments:["-s",scope.serial,"shell","am","force-stop","dev.droidbridge.companion"],environment:toolchain.environment,timeout:5)
+    _ = try await ProcessRunner.run(toolchain.adb,arguments:["-s",scope.serial,"shell","am","force-stop","com.sloopworks.droidally"],environment:toolchain.environment,timeout:5)
     let downDeadline=Date().addingTimeInterval(45);var disconnected=false
     while Date()<downDeadline {
      let state=try await call("status"),device=state["devices"]!.array!.compactMap(\.object).first{$0["device_id"]?.string==id}!
@@ -103,7 +103,7 @@ import DroidBridgeStreaming
    guard Set(device["aliases"]!.array!.compactMap(\.string)) == Set([scope.serial,alias]) else {throw BridgeError.message("Verified aliases not persisted")}
    print("Actual broker authenticated both TLS aliases; private QA catalog committed");fflush(stdout)
    func make(_ serial:String,_ package:String)->BridgeSession {let s=BridgeSession(descriptor:.init(device:.init(serial:serial,model:"QA35"),application:.init(packageName:package,name:"M6 actual runtime"),configuration:.init(width:480,height:720,backend:.native)),toolchain:toolchain);s.onFrame={_ in};sessions.append(s);return s}
-   let settings=make(scope.serial,"com.android.settings"),fixture=make(scope.serial,"dev.droidbridge.companionfixture")
+   let settings=make(scope.serial,"com.android.settings"),fixture=make(scope.serial,"com.sloopworks.droidally.companionfixture")
    try await settings.start();try await fixture.start();try await until{settings.metrics.frames>0 && fixture.metrics.frames>0}
    let firstCounts=[settings.metrics.frames,fixture.metrics.frames]
    try await refuses(alias:alias)
@@ -120,7 +120,7 @@ import DroidBridgeStreaming
    router.reconcile(activeSerials:[scope.serial],connectedSerials:[scope.serial,alias],routes:phoneRoutes)
    try await until(timeout:25){router.status(for:scope.serial).phase == .phone}
    await router.shutdown();audio=nil
-   let wifi=make(alias,"dev.droidbridge.companionfixture");try await wifi.start();try await until{wifi.metrics.frames>0}
+   let wifi=make(alias,"com.sloopworks.droidally.companionfixture");try await wifi.start();try await until{wifi.metrics.frames>0}
    try await refuses(alias:scope.serial)
    await wifi.stopAndWait()
    print("Actual concurrent native frames, resize, audio-drain fence and alias switch passed");fflush(stdout)
@@ -136,11 +136,11 @@ import DroidBridgeStreaming
    }
    let leaseDrainSeconds=Date().timeIntervalSince(crashStart)
    child.waitUntilExit();crashHost=nil;guard drained,refused>0 else {throw BridgeError.message("GUI crash did not demonstrate retained teardown lease")}
-   let recovered=make(alias,"dev.droidbridge.companionfixture");try await recovered.start();try await until{recovered.metrics.frames>0};await recovered.stopAndWait()
+   let recovered=make(alias,"com.sloopworks.droidally.companionfixture");try await recovered.start();try await until{recovered.metrics.frames>0};await recovered.stopAndWait()
    var cycles:[[String:Any]]=[]
    for index in 0..<5 {
     let serial=index.isMultiple(of:2) ? scope.serial : alias
-    let session=make(serial,"dev.droidbridge.companionfixture"),started=Date()
+    let session=make(serial,"com.sloopworks.droidally.companionfixture"),started=Date()
     try await session.start();try await until{session.metrics.frames>0}
     let firstFrameSeconds=Date().timeIntervalSince(started),frames=session.metrics.frames
     let stopped=Date();await session.stopAndWait()

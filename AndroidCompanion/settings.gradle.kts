@@ -32,5 +32,5 @@ dependencyResolutionManagement {
         }
     }
 }
-rootProject.name = "DroidBridgeCompanion"
+rootProject.name = "DroidAllyCompanion"
 include(":app", ":attacker")

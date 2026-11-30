@@ -1,4 +1,4 @@
-# DroidBridge Android companion
+# DroidAlly Android companion
 
 Ordinary Android 13+ application; no root or privileged app-streaming permissions.
 Use `./build.sh :app:assembleDebug :app:assembleDebugAndroidTest :app:testDebugUnitTest` with
@@ -25,7 +25,7 @@ phone’s **Pair a new Mac** QR still pairs companion sharing separately.
 For an installable locally signed release:
 
 ```
-DROIDBRIDGE_ANDROID_SIGNING="$(./prepare-local-signing.py)" ./build.sh :app:assembleRelease
+DROIDALLY_ANDROID_SIGNING="$(./prepare-local-signing.py)" ./build.sh :app:assembleRelease
 ```
 
 The private signing identity lives in the current user's Library/Application
@@ -40,7 +40,7 @@ Runtime/instrumentation verification must use only the coordinated owned AVDs,
 never the user's physical phone or unrelated emulator. The independent boundary
 contract and capability report are in `docs/companion/`.
 
-For release-signed instrumentation, also set `DROIDBRIDGE_TEST_BUILD_TYPE=release`
+For release-signed instrumentation, also set `DROIDALLY_TEST_BUILD_TYPE=release`
 and build `:app:assembleReleaseAndroidTest`; the test APK uses the same private
 local signer. The QA attacker module is never bundled into the product.
 
@@ -87,7 +87,7 @@ available:
 ./build.sh -PsloopworksLocalMaven="$PWD/build/sloopworks-maven" :app:assembleDevelopment
 ```
 
-`development` has application ID `dev.droidbridge.companion.dev`, preserving the
+`development` has application ID `com.sloopworks.droidally.dev`, preserving the
 ordinary companion install. Its connection service must not run beside another
 companion service on the same Android user because both own loopback port37841.
 Shipyard Deploy embeds development build identity before signing; its repository
