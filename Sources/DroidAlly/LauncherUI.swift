@@ -67,6 +67,9 @@ import DroidAllyStreaming
     private let detailHost = NSView(), appsPage = NSView(), sessionsPage = NSView(), independentSessionsHost = NSView()
     private let navigationTable = NSTableView()
     private weak var connectionContext: NSView?, statusFooter: NSView?
+    private lazy var connectionAction = ClosureButton(title: "Connection…") { [weak self] in
+        self?.controller?.showWorkspace(.devices)
+    }
     private let favorite = NSButton(title: "Favorite", target: nil, action: nil)
     private let retryExport = NSButton(title: "Retry Mac App", target: nil, action: nil)
     private let export = NSButton(checkboxWithTitle: "Available in Spotlight", target: nil, action: nil)
@@ -149,7 +152,6 @@ import DroidAllyStreaming
         let separator=NSBox();separator.boxType = .separator
         let footer=Self.column([separator,c.status],spacing:8);statusFooter=footer
         connection.font = .systemFont(ofSize:12);connection.textColor = .secondaryLabelColor;connection.maximumNumberOfLines=3;connection.isSelectable=true
-        let connectionAction=ClosureButton(title:"Connection…") { [weak c] in c?.showWorkspace(.devices) }
         let sharedContext=NSStackView(views:[connection,connectionAction]);sharedContext.spacing=12;sharedContext.alignment = .centerY
         connectionContext=sharedContext
         appLaunchSpinner.style = .spinning;appLaunchSpinner.controlSize = .small;appLaunchSpinner.isIndeterminate = true
@@ -287,6 +289,15 @@ import DroidAllyStreaming
         let blankLabel = (view as? NSTextField).map { !$0.isEditable && $0.stringValue.isEmpty } ?? false
         if !blankLabel && view.canBecomeKeyView { return view }
         return view.subviews.lazy.compactMap { self.firstKeyView(in: $0) }.first
+    }
+    func handoffNavigationKeyView(in window: NSWindow) -> NSView? {
+        guard currentSection == .handoff else { return nil }
+        if splitController.splitViewItems.first?.isCollapsed == false,
+           navigationTable.window === window, !navigationTable.isHiddenOrHasHiddenAncestor {
+            return navigationTable
+        }
+        guard connectionAction.window === window, connectionAction.isEnabled, !connectionAction.isHiddenOrHasHiddenAncestor else { return nil }
+        return connectionAction
     }
     private func prepareCompanion()->CompanionWindowController {
         let panel=controller!.companion.ensureEmbeddedController()

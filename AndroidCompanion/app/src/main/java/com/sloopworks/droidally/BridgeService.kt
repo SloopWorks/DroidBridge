@@ -15,20 +15,26 @@ import android.os.SystemClock
 import android.service.quicksettings.TileService
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.locks.ReentrantLock
 
 internal const val CONNECTION_NOTIFICATION_CHANNEL = "connection"
 
+private class PreviousConnectionStopping : IllegalStateException()
+
 internal fun connectionStartupMessage(failure: Throwable): String = when (failure) {
     is CompanionSocketBindException -> "DroidAlly couldn’t open its local connection port. If DroidBridge is still running on this phone, open it and tap Stop connection service. Then tap Start connection service in DroidAlly."
+    is PreviousConnectionStopping -> "The previous connection service is still stopping. Wait a moment, then tap Start connection service to retry."
     else -> "Connection service could not start. Tap Start connection service to retry."
 }
 
 class BridgeService : Service() {
+    private data class RunningConnection(val store: BridgeStore, val server: BridgeHttpServer)
+
     private val startedAtMs = SystemClock.elapsedRealtime()
     private val closing = java.util.concurrent.atomic.AtomicBoolean(false)
-    @Volatile private var server: BridgeHttpServer? = null
+    private var connection: RunningConnection? = null
     private val work = Executors.newSingleThreadScheduledExecutor()
-    private var notificationFingerprint: String? = null
+    @Volatile private var notificationFingerprint: String? = null
     private val changes = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
             if (closing.get() || intent.action == Intent.ACTION_PACKAGE_REMOVED &&
@@ -38,6 +44,7 @@ class BridgeService : Service() {
     }
     override fun onCreate() {
         super.onCreate()
+        synchronized(ownerLock) { owner = this }
         try {
             getSystemService(NotificationManager::class.java).createNotificationChannel(NotificationChannel(CONNECTION_NOTIFICATION_CHANNEL, "Mac connection", NotificationManager.IMPORTANCE_LOW))
             // Foreground admission happens immediately; state remains Waiting until authenticated heartbeat.
@@ -49,27 +56,67 @@ class BridgeService : Service() {
             failStart(failure)
             return
         }
-        work.execute {
-            val store = BridgeStore.get(this)
-            runCatching {
-                if (closing.get()) return@execute
-                val created = BridgeHttpServer(store); server = created
-                if (closing.get()) { created.close(); return@execute }
-                created.start(); store.running = true
-                if (closing.get()) { store.running = false; created.close(); return@execute }
-                store.lastError = null
-                store.requestCatalogRefresh()
-                refreshPresentation()
-            }.onFailure(::failStart)
-        }
+        work.execute(::startConnection)
         work.scheduleWithFixedDelay({ if (!closing.get()) runCatching { refreshPresentation() } }, 2, 2, TimeUnit.SECONDS)
     }
-    private fun failStart(failure: Throwable) {
-        if (closing.get()) return
+    private fun isCurrentOwner() = synchronized(ownerLock) { owner === this && !closing.get() }
+
+    private fun startConnection() {
+        var store: BridgeStore? = null
+        try {
+            // A stopped instance can still be inside TLS/bind. Keep its worker
+            // responsible for closing an unpublished listener before a retry.
+            if (!startupLock.tryLock(5, TimeUnit.SECONDS)) throw PreviousConnectionStopping()
+            try {
+                if (!isCurrentOwner()) return
+                val state = BridgeStore.get(this)
+                store = state
+                if (!isCurrentOwner()) return
+                val created = BridgeHttpServer(state)
+                var adopted = false
+                try {
+                    if (!isCurrentOwner()) return
+                    created.start()
+                    adopted = synchronized(ownerLock) {
+                        if (owner !== this || closing.get()) false
+                        else {
+                            connection = RunningConnection(state, created)
+                            state.running = true
+                            state.lastError = null
+                            startupFailure = null
+                            true
+                        }
+                    }
+                } finally {
+                    if (!adopted) runCatching { created.close() }
+                }
+                if (!adopted) return
+            } finally {
+                startupLock.unlock()
+            }
+            if (isCurrentOwner()) {
+                store.requestCatalogRefresh()
+                refreshPresentation()
+            }
+        } catch (failure: Exception) {
+            failStart(failure, store)
+        }
+    }
+
+    private fun failStart(failure: Throwable, store: BridgeStore? = null) {
+        if (!isCurrentOwner()) return
         val message = connectionStartupMessage(failure)
-        startupFailure = ConnectionStartupFailure(startedAtMs, message)
-        BridgeStore.get(this).lastError = message
-        stopSelf()
+        val state = store ?: runCatching { BridgeStore.get(this) }.getOrNull()
+        synchronized(ownerLock) {
+            if (owner !== this || closing.get()) return
+            closing.set(true)
+            startupFailure = ConnectionStartupFailure(startedAtMs, message)
+            state?.running = false
+            state?.lastError = message
+        }
+        mainExecutor.execute {
+            if (synchronized(ownerLock) { owner === this }) stopSelf()
+        }
     }
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
@@ -87,7 +134,7 @@ class BridgeService : Service() {
             .apply { if (total > 0) setProgress(total, progress, false) else if (total < 0) setProgress(0, 0, true) }.build()
     }
     private fun refreshPresentation() {
-        if (closing.get()) return
+        if (!isCurrentOwner()) return
         val store = BridgeStore.get(this); val peer = store.peerStatus()
         val connected = peer.optBoolean("connected")
         val title = QuickAccessState.label(store.running, connected)
@@ -100,17 +147,37 @@ class BridgeService : Service() {
         val preparing = active.any { it.optString("status") == "staging" }
         val text = if (active.isEmpty()) detail else if (preparing) "$detail · Preparing ${active.size} file(s)" else "$detail · ${active.size} transfer(s), ${acceptedBytes / 1024} / ${totalBytes / 1024} KiB"
         val fingerprint = "$title:$text:$progress"
-        if (fingerprint != notificationFingerprint) {
-            getSystemService(NotificationManager::class.java).notify(1, notification(title, text, progress, if (preparing) -1 else if (totalBytes > 0) 1000 else 0))
-            notificationFingerprint = fingerprint
-            TileService.requestListeningState(this, ComponentName(this, ConnectionTileService::class.java))
-            BridgeWidget.refresh(this)
+        if (fingerprint == notificationFingerprint || !isCurrentOwner()) return
+        val update = notification(title, text, progress, if (preparing) -1 else if (totalBytes > 0) 1000 else 0)
+        // Android dispatches service creation and destruction on this same
+        // thread, so an earlier instance cannot replace the successor's ID 1.
+        mainExecutor.execute {
+            if (!isCurrentOwner() || fingerprint == notificationFingerprint) return@execute
+            runCatching {
+                getSystemService(NotificationManager::class.java).notify(1, update)
+                notificationFingerprint = fingerprint
+                TileService.requestListeningState(this, ComponentName(this, ConnectionTileService::class.java))
+                work.execute { if (isCurrentOwner()) runCatching { BridgeWidget.refresh(this) } }
+            }
         }
     }
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int) = START_NOT_STICKY
     override fun onDestroy() {
-        closing.set(true); BridgeStore.get(this).running = false
-        runCatching { unregisterReceiver(changes) }; runCatching { server?.close() }; work.shutdownNow()
+        val retired = synchronized(ownerLock) {
+            closing.set(true)
+            val previous = connection
+            connection = null
+            if (owner === this) {
+                owner = null
+                previous?.store?.running = false
+            }
+            previous
+        }
+        runCatching { unregisterReceiver(changes) }
+        // An adopted listener is closed before another main-thread lifecycle
+        // callback can submit a new bind. Unpublished listeners stay on the worker.
+        runCatching { retired?.server?.close() }
+        work.shutdownNow()
         TileService.requestListeningState(this, ComponentName(this, ConnectionTileService::class.java))
         // Widget refresh does not restart the service or dispatch commands.
         Thread { BridgeWidget.refresh(applicationContext) }.start()
@@ -118,6 +185,9 @@ class BridgeService : Service() {
     }
     override fun onBind(intent: Intent?): IBinder? = null
     companion object {
+        private val startupLock = ReentrantLock()
+        private val ownerLock = Any()
+        private var owner: BridgeService? = null
         @Volatile internal var startupFailure: ConnectionStartupFailure? = null
             private set
     }

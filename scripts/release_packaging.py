@@ -15,7 +15,8 @@ import zipfile
 
 from release_artifacts import (APP_NAME, MAX_INSTALLER_BYTES, RELEASE_VERSION_PATTERN, app_inventory, application_payload,
                                inventory_digest, publish_cohort, validate_zip_layout)
-from release_signing import configuration, digest, notarize, run, sign, source_revision, verify, verify_notary_access
+from release_signing import (configuration, digest, notarize, recover_notary_submission, run, sign,
+                             source_revision, verify, verify_notary_access)
 
 RECORD = 'resume-release.json'
 UPLOAD_RECOVERY = ('Restore the original signed app and notarization.zip in the retained stage, '
@@ -149,7 +150,7 @@ def resume_inputs(stage, config):
     return record
 
 
-def finish(root, stage, inputs, config, *, resuming=False, prepare_signed=False):
+def finish(root, stage, inputs, config, *, resuming=False, prepare_signed=False, recovery=None):
     version, build = inputs['version'], inputs['build']
     if not re.fullmatch(RELEASE_VERSION_PATTERN, version) or not re.fullmatch(r'[1-9][0-9]*', build):
         raise ValueError('Invalid package version or build.')
@@ -162,6 +163,8 @@ def finish(root, stage, inputs, config, *, resuming=False, prepare_signed=False)
         raise ValueError('Private preparation requires a new Developer ID stage.')
     if prepare_signed and output.resolve().is_relative_to(stage):
         raise ValueError('Choose a release output outside the retained private stage.')
+    if recovery is not None and (not resuming or not developer or recovery[0] not in ('app', 'dmg')):
+        raise ValueError('Submission recovery requires a Developer ID resume stage and an app or dmg upload kind.')
     source_binding = None
     try:
         info = plistlib.loads((app / 'Contents/Info.plist').read_bytes())
@@ -194,6 +197,15 @@ def finish(root, stage, inputs, config, *, resuming=False, prepare_signed=False)
                                                legacy=legacy)
         if not resuming or legacy:
             save_resume_record(stage, inputs, config, upload_hash, source_binding)
+        if recovery is not None:
+            kind, submitted = recovery
+            if kind == 'app':
+                recovered = recover_notary_submission(upload, app, evidence, config, submitted)
+            else:
+                disk_image = f'DroidAlly-{version}-arm64.dmg'
+                recovered = recover_notary_submission(stage / disk_image, cohort / disk_image, evidence, config, submitted)
+            print(f'Recovered submission {recovered}. Continue with scripts/package.sh --resume "{stage}"', flush=True)
+            return None
         print(f'Continue this candidate with scripts/package.sh --resume "{stage}"', flush=True)
         if prepare_signed:
             return None
@@ -259,7 +271,10 @@ def main():
     parser.add_argument('--output', type=Path)
     parser.add_argument('--adb')
     parser.add_argument('--source-commit')
+    parser.add_argument('--recover-submission', nargs=2, metavar=('KIND', 'UUID'))
     args = parser.parse_args()
+    if args.recover_submission is not None and not args.resume:
+        parser.error('--recover-submission requires --resume with the original stage')
     root = Path(__file__).resolve().parents[1]
     stage = args.stage.resolve(strict=True)
     if (args.stage.is_symlink() or not stage.is_dir() or stage.parent != (root / '.build').resolve()
@@ -280,9 +295,11 @@ def main():
                 parser.error('Preparing a new stage requires version, build, output and ADB inputs.')
             inputs = dict(version=args.version, build=args.build, output=str(args.output.absolute()),
                           adb=args.adb, source_commit=args.source_commit)
-        published = finish(root, stage, inputs, config, resuming=args.resume, prepare_signed=args.prepare_signed)
+        published = finish(root, stage, inputs, config, resuming=args.resume,
+                           prepare_signed=args.prepare_signed, recovery=args.recover_submission)
         if args.prepare_signed:
             print(f'Prepared private Developer ID stage without notarization: {stage}')
+        if published is None:
             return
         shutil.rmtree(stage)
     print(f'Packaged {published / APP_NAME} ({config["mode"]})')

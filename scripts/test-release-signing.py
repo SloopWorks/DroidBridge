@@ -15,7 +15,7 @@ from unittest.mock import patch
 
 from release_artifacts import app_inventory, inventory_digest, normalize_app_permissions
 from release_packaging import finish, resume_inputs
-from release_signing import configuration, digest, main, notarize, preflight, run, sign, source_revision, verify
+from release_signing import configuration, digest, main, notarize, preflight, recover_notary_submission, run, sign, source_revision, verify
 
 
 PREFLIGHT_CONFIG = {
@@ -277,6 +277,88 @@ class NotarizationRecoveryTests(unittest.TestCase):
                     notarize(self.archive, self.archive, self.evidence, self.config)
             tool.assert_called_once()
             staple.assert_not_called()
+
+    def interrupted_delivery(self):
+        delivery = self.archive.with_name('delivery.dmg')
+        delivery.write_bytes(self.archive.read_bytes())
+        with (patch('release_signing.subprocess.run', side_effect=subprocess.TimeoutExpired([], 300)) as tool,
+              patch('release_signing.run') as staple):
+            with self.assertRaisesRegex(ValueError, 'No submission ID was confirmed'):
+                notarize(self.archive, delivery, self.evidence, self.config)
+            tool.assert_called_once()
+            self.assertEqual(tool.call_args.args[0][2], 'submit')
+            staple.assert_not_called()
+        return delivery
+
+    def apple_log(self, payload, argv, **_):
+        self.assertEqual(argv[:-1], ['/usr/bin/xcrun', 'notarytool', 'log', self.submission,
+                                     '--keychain-profile', self.config['profile']])
+        Path(argv[-1]).write_text(json.dumps(payload))
+
+    def test_lost_submission_recovers_from_exact_accepted_log_then_resumes_without_submit(self):
+        delivery = self.interrupted_delivery()
+        payload = {'jobId': self.submission.upper(), 'sha256': digest(self.archive).upper(), 'status': 'Accepted'}
+        original_state = json.loads(self.journal.read_bytes())
+        with (patch('release_signing.run', side_effect=lambda argv, **kw: self.apple_log(payload, argv, **kw)) as log,
+              patch('release_signing.subprocess.run') as tool):
+            self.assertEqual(recover_notary_submission(self.archive, delivery, self.evidence, self.config,
+                                                       self.submission.upper()), self.submission)
+            log.assert_called_once()
+            tool.assert_not_called()
+        self.assertEqual(json.loads(self.journal.read_bytes()), {**original_state, 'submission_id': self.submission})
+        self.assertEqual(json.loads((self.evidence / 'candidate.dmg.notary-recovery.json').read_bytes()), payload)
+        with (patch('release_signing.subprocess.run', return_value=self.response('Accepted')) as tool,
+              patch('release_signing.run', return_value='validated') as staple):
+            notarize(self.archive, delivery, self.evidence, self.config)
+            tool.assert_called_once()
+            self.assertEqual(tool.call_args.args[0][2:4], ['wait', self.submission])
+            self.assertEqual([call.args[0][2] for call in staple.call_args_list], ['staple', 'validate'])
+
+    def test_mismatched_or_unaccepted_log_preserves_unknown_submission(self):
+        delivery = self.interrupted_delivery()
+        state = self.journal.read_bytes()
+        accepted = {'jobId': self.submission, 'sha256': digest(self.archive), 'status': 'Accepted'}
+        for override, reason in [({'jobId': '0' * 8 + self.submission[8:]}, 'requested submission UUID'),
+                                 ({'sha256': '0' * 64}, 'exact retained upload SHA-256'),
+                                 ({'sha256': None}, 'exact retained upload SHA-256'),
+                                 ({'status': 'In Progress'}, 'has not accepted')]:
+            with (self.subTest(override=override),
+                  patch('release_signing.run', side_effect=lambda argv, **kw: self.apple_log({**accepted, **override}, argv, **kw)) as log,
+                  patch('release_signing.subprocess.run') as tool):
+                with self.assertRaisesRegex(ValueError, reason):
+                    recover_notary_submission(self.archive, delivery, self.evidence, self.config, self.submission)
+                log.assert_called_once()
+                tool.assert_not_called()
+                self.assertEqual(self.journal.read_bytes(), state)
+                self.assertFalse((self.evidence / 'candidate.dmg.notary-recovery.json').exists())
+
+    def test_recovery_rejects_missing_or_wrong_stage_and_lane_before_log(self):
+        delivery = self.interrupted_delivery()
+        original = self.journal.read_bytes()
+        state = json.loads(original)
+        other_target = delivery.with_name('another.dmg')
+        other_target.write_bytes(delivery.read_bytes())
+        with patch('release_signing.run') as log, patch('release_signing.subprocess.run') as tool:
+            for target, config, uuid, reason in [
+                    (delivery, self.config, 'not-a-uuid', 'exact notarization submission UUID'),
+                    (delivery, {'mode': 'adhoc'}, self.submission, 'explicit developer-id mode'),
+                    (other_target, self.config, self.submission, 'different archive, target or team'),
+                    (delivery.parent, self.config, self.submission, 'original notarization upload')]:
+                with self.subTest(reason=reason), self.assertRaisesRegex(ValueError, reason):
+                    recover_notary_submission(self.archive, target, self.evidence, config, uuid)
+                self.assertEqual(self.journal.read_bytes(), original)
+            self.journal.unlink()
+            with self.assertRaisesRegex(ValueError, 'No unresolved notarization journal'):
+                recover_notary_submission(self.archive, delivery, self.evidence, self.config, self.submission)
+            self.assertFalse(self.journal.exists())
+            del state['submission_id']
+            self.journal.write_text(json.dumps(state))
+            incomplete = self.journal.read_bytes()
+            with self.assertRaisesRegex(ValueError, 'journal is incomplete'):
+                recover_notary_submission(self.archive, delivery, self.evidence, self.config, self.submission)
+            self.assertEqual(self.journal.read_bytes(), incomplete)
+            log.assert_not_called()
+            tool.assert_not_called()
 
     def test_new_bytes_cannot_inherit_existing_submission(self):
         with patch('release_signing.subprocess.run',
@@ -544,6 +626,40 @@ class PackagingResumeTests(unittest.TestCase):
         self.app_upload.write_bytes(b'other app upload')
         with self.assertRaisesRegex(ValueError, 'archive changed'):
             resume_inputs(self.stage, self.config)
+
+    def test_recovery_checks_existing_signed_stage_and_only_fetches_selected_upload(self):
+        submission = NotarizationRecoveryTests.submission
+        with (patch('release_packaging.source_revision', return_value=self.source) as revision,
+              patch('release_packaging.verify') as verify_app,
+              patch('release_packaging.notarize', side_effect=ValueError('fixture stopped')) as notary,
+              patch('release_packaging.recover_notary_submission', return_value=submission) as recover,
+              patch('release_packaging.publish_cohort') as publish):
+            with self.assertRaisesRegex(ValueError, 'fixture stopped'):
+                finish(self.root, self.stage, self.inputs, self.config)
+            notary.reset_mock()
+            inputs = resume_inputs(self.stage, self.config)
+            for config, resuming, kind in [(self.config, False, 'app'), ({'mode': 'adhoc'}, True, 'app'),
+                                          (self.config, True, 'zip')]:
+                with self.subTest(config=config, resuming=resuming, kind=kind), self.assertRaisesRegex(ValueError, 'Developer ID resume stage'):
+                    finish(self.root, self.stage, inputs, config, resuming=resuming, recovery=(kind, submission))
+            revision.return_value = 'c' * 40
+            with self.assertRaisesRegex(ValueError, 'committed source revision'):
+                finish(self.root, self.stage, inputs, self.config, resuming=True, recovery=('app', submission))
+            recover.assert_not_called()
+            verify_app.assert_not_called()
+            revision.return_value = self.source
+            for kind, archive, target in [('app', self.app_upload, self.app), ('dmg', self.stage / self.dmg_name, self.dmg)]:
+                with self.subTest(kind=kind), redirect_stdout(StringIO()) as printed:
+                    self.assertIsNone(finish(self.root, self.stage, inputs, self.config, resuming=True,
+                                             recovery=(kind, submission)))
+                    self.assertIn(f'Recovered submission {submission}', printed.getvalue())
+                    recover.assert_called_once_with(archive, target, self.evidence, self.config, submission)
+                    recover.reset_mock()
+            verify_app.assert_called_with(self.app, self.config['team'])
+            self.assertEqual(verify_app.call_count, 2)
+            notary.assert_not_called()
+            publish.assert_not_called()
+        self.assertEqual(resume_inputs(self.stage, self.config), inputs)
 
     def test_fresh_and_resumed_packaging_refuse_same_size_signed_app_drift(self):
         with (patch('release_packaging.source_revision', return_value=self.source),

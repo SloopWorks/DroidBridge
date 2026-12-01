@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Developer ID signing/notarization helpers. Never create or export credentials."""
 import argparse
+from contextlib import contextmanager
 import fcntl
 import hashlib
 import json
@@ -226,37 +227,95 @@ def _write_notary_state(path, state):
             temporary.unlink(missing_ok=True)
 
 
-def notarize(archive, staple_target, evidence, config):
+@contextmanager
+def _locked_notary_paths(archive, staple_target, evidence, config, *, prepare):
     if config['mode'] != 'developer-id':
         raise ValueError('Notarization requires explicit developer-id mode')
     validated_notary_profile(config['profile'])
     archive = archive.resolve(strict=True)
     staple_target = staple_target.resolve(strict=True)
-    evidence.mkdir(parents=True, exist_ok=True)
+    if prepare:
+        evidence.mkdir(parents=True, exist_ok=True)
     state_path = evidence / (archive.name + '.notary-submission.json')
+    if not prepare and (evidence.is_symlink() or not state_path.is_file() or state_path.is_symlink()):
+        raise ValueError('No unresolved notarization journal was retained for this upload and stage.')
     with (evidence / (archive.name + '.notary.lock')).open('ab') as lock:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             raise ValueError('Notarization for this staged artifact is already running.') from None
+        yield archive, staple_target, state_path
+
+
+def _notary_identity(archive, staple_target, config):
+    return {'schema': 1, 'team': config['team'], 'archive_path': str(archive), 'staple_target': str(staple_target)}
+
+
+def _read_notary_state(state_path, identity, archive_hash, *, allow_stapled):
+    try:
+        state = json.loads(state_path.read_text())
+    except (OSError, ValueError):
+        raise ValueError(f'The retained notarization receipt is unreadable. Inspect {state_path} before resubmitting.') from None
+    if not isinstance(state, dict) or any(state.get(key) != value for key, value in identity.items()):
+        raise ValueError('The retained notarization receipt belongs to a different archive, target or team.')
+    hashes = (state.get('archive_sha256'), state.get('stapled_archive_sha256')) if allow_stapled else (state.get('archive_sha256'),)
+    if archive_hash not in hashes:
+        raise ValueError('The retained notarization receipt belongs to a different archive, target or team.')
+    return state
+
+
+def recover_notary_submission(archive, staple_target, evidence, config, recovered_id):
+    submission_id = _submission_id(recovered_id)
+    if submission_id is None:
+        raise ValueError('Supply the exact notarization submission UUID from Apple’s history.')
+    if (archive.is_symlink() or not archive.is_file() or staple_target.is_symlink() or
+            not (archive.suffix == '.zip' and staple_target.suffix == '.app' and staple_target.is_dir() or
+                 archive.suffix == '.dmg' and staple_target.suffix == '.dmg' and staple_target.is_file())):
+        raise ValueError('Restore the original notarization upload and its staged staple target before recovery.')
+    with _locked_notary_paths(archive, staple_target, evidence, config, prepare=False) as (archive, staple_target, state_path):
+        archive_hash = digest(archive)
+        state = _read_notary_state(state_path, _notary_identity(archive, staple_target, config), archive_hash, allow_stapled=False)
+        if 'submission_id' not in state or 'stapled_archive_sha256' in state:
+            raise ValueError('The retained notarization journal is incomplete or has already been stapled. Inspect the original stage.')
+        if state['submission_id'] is not None:
+            raise ValueError('A submission ID is already recorded for this archive. Resume the retained stage normally.')
+        with tempfile.TemporaryDirectory(prefix='.notary-recovery-', dir=evidence) as directory:
+            proof = Path(directory) / 'apple-log.json'
+            try:
+                run(['/usr/bin/xcrun', 'notarytool', 'log', submission_id,
+                     '--keychain-profile', config['profile'], proof], timeout=90)
+                if proof.is_symlink() or not proof.is_file() or not 0 < proof.stat().st_size <= 8_388_608:
+                    raise ValueError('Invalid notarization log file')
+                data = json.loads(proof.read_bytes())
+            except (OSError, ValueError, subprocess.CalledProcessError, subprocess.TimeoutExpired):
+                raise ValueError('Could not read Apple’s notarization log. Check the UUID and wait until Apple finishes processing it.') from None
+            if not isinstance(data, dict) or _submission_id(data.get('jobId')) != submission_id:
+                raise ValueError('Apple’s notarization log does not identify the requested submission UUID.')
+            if data.get('status') != 'Accepted':
+                raise ValueError('Apple has not accepted this submission. Check its status before recovering it.')
+            received_hash = data.get('sha256')
+            if not isinstance(received_hash, str) or received_hash.lower() != archive_hash or digest(archive) != archive_hash:
+                raise ValueError('Apple’s notarization log does not match the exact retained upload SHA-256.')
+            proof.replace(evidence / (archive.name + '.notary-recovery.json'))
+        state['submission_id'] = submission_id
+        _write_notary_state(state_path, state)
+    return submission_id
+
+
+def notarize(archive, staple_target, evidence, config):
+    with _locked_notary_paths(archive, staple_target, evidence, config, prepare=True) as (archive, staple_target, state_path):
         _notarize_staged(archive, staple_target, evidence, state_path, config)
 
 
 def _notarize_staged(archive, staple_target, evidence, state_path, config):
     archive_hash = digest(archive)
-    identity = {'schema': 1, 'team': config['team'], 'archive_path': str(archive),
-                'staple_target': str(staple_target)}
+    identity = _notary_identity(archive, staple_target, config)
     options = ['--keychain-profile', config['profile'], '--output-format', 'json']
     upload_unknown = ('No submission ID was confirmed. Inspect Apple’s notarization history and the upload '
-                      f'log before submitting again. Retained evidence is in {evidence}.')
+                      'log before submitting again. If Apple accepted the upload, use the retained stage’s '
+                      f'--recover-submission command. Retained evidence is in {evidence}.')
     if state_path.exists():
-        try:
-            state = json.loads(state_path.read_text())
-        except (OSError, ValueError):
-            raise ValueError(f'The retained notarization receipt is unreadable. Inspect {state_path} before resubmitting.') from None
-        if (not isinstance(state, dict) or any(state.get(key) != value for key, value in identity.items())
-                or archive_hash not in (state.get('archive_sha256'), state.get('stapled_archive_sha256'))):
-            raise ValueError('The retained notarization receipt belongs to a different archive, target or team.')
+        state = _read_notary_state(state_path, identity, archive_hash, allow_stapled=True)
         submission_id = _submission_id(state.get('submission_id'))
         if submission_id is None:
             raise ValueError(upload_unknown)

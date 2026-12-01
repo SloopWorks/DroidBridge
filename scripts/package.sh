@@ -11,10 +11,12 @@ cd "$(dirname "$0")/.."
 PREPARE_SIGNED=0
 if [[ $# -eq 2 && "$1" == --resume ]]; then
     exec "$PACKAGE_PYTHON" scripts/release_packaging.py --stage "$2" --resume
+elif [[ $# -eq 5 && "$1" == --resume && "$3" == --recover-submission ]]; then
+    exec "$PACKAGE_PYTHON" scripts/release_packaging.py --stage "$2" --resume --recover-submission "$4" "$5"
 elif [[ $# -eq 1 && "$1" == --prepare-signed ]]; then
     PREPARE_SIGNED=1
 elif [[ $# -ne 0 ]]; then
-    echo 'Usage: scripts/package.sh [--prepare-signed | --resume /path/to/private/signing/stage]' >&2
+    echo 'Usage: scripts/package.sh [--prepare-signed | --resume STAGE [--recover-submission {app|dmg} UUID]]' >&2
     exit 2
 fi
 VERSION="${DROIDALLY_VERSION:-0.2.0}"

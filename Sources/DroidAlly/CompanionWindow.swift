@@ -159,7 +159,7 @@ struct CompanionAppPresentation {
     private lazy var dismissConfirmationButton = button("Dismiss File Confirmation") { [weak self] in self?.transfers.dismissConfirmation() }
     private lazy var revealFileButton = button("Reveal Saved File") { [weak self] in self?.transfers.revealSavedFile() }
     private lazy var clearInboxButton = button("Clear Inbox…") { [weak self] in self?.clearInbox() }
-    private let outgoing = NSTextView()
+    private let outgoing = HandoffDraftTextView()
     private let profile = NSPopUpButton()
     private lazy var performanceAvailability = label("")
     private lazy var applyProfileButton = button("Apply to New App Windows") { [weak self] in self?.setProfile() }
@@ -871,6 +871,7 @@ struct CompanionAppPresentation {
     }
     private func buildHandoff() {
         outgoing.isRichText = false; outgoing.font = .systemFont(ofSize: 13); outgoing.setAccessibilityLabel("Text or web link to share with phone")
+        outgoing.setAccessibilityHelp("Use Tab and Shift-Tab to move between controls. Return adds a new line. Option-Tab inserts a tab.")
         let editor = NSScrollView(); editor.documentView = outgoing; editor.hasVerticalScroller = true; editor.borderType = .bezelBorder; editor.heightAnchor.constraint(equalToConstant: 100).isActive = true
         handoffAvailability.setAccessibilityLabel("Handoff connection status")
         let dismissHelp = "Keep the saved file and stop trying to confirm it with the phone."
@@ -886,6 +887,19 @@ struct CompanionAppPresentation {
             label("Received from phone", heading: true),
             row([taskButton(.refreshInbox) { [weak self] in Task { await self?.loadInbox(force: true) } }, clearInboxButton]), inbox
         ]))
+        outgoing.focusFallback = { [weak self] forward in
+            guard let self else { return nil }
+            let commands: [CompanionTaskCommand] = [.sendText, .sendWebLink, .sendClipboard, .sendFile, .refreshInbox]
+            let ordered = forward ? commands : Array(commands.reversed())
+            if let action = ordered.lazy.compactMap({ self.taskButtons[$0] }).first(where: {
+                $0.isEnabled && !$0.isHiddenOrHasHiddenAncestor
+            }) { return action }
+            if self.embedded {
+                guard let window = self.hostWindow else { return nil }
+                return self.adapter.launcher?.launcherUI?.handoffNavigationKeyView(in: window)
+            }
+            return self.navigationButtons.first { $0.isEnabled && !$0.isHiddenOrHasHiddenAncestor }
+        }
     }
     private func buildNotifications() {
         notificationOptIn.target = self; notificationOptIn.action = #selector(notificationDraftChanged)
@@ -2423,6 +2437,22 @@ struct CompanionAppPresentation {
         resetSetupProbe()
         releaseTask?.cancel()
         stopped = true; action?.cancel(); refresh?.cancel(); catalogTask?.cancel(); pairingTask?.cancel(); scanner?.close(); wireless?.shutdown(); transfers.shutdown(); for task in iconTasks.values { task.cancel() }; iconQueue.removeAll(); adapter.onChange = nil
+    }
+}
+
+@MainActor private final class HandoffDraftTextView: NSTextView {
+    var focusFallback: ((Bool) -> NSView?)?
+
+    override func insertTab(_ sender: Any?) { moveFocus(forward: true) }
+    override func insertBacktab(_ sender: Any?) { moveFocus(forward: false) }
+
+    private func moveFocus(forward: Bool) {
+        guard let window else { return }
+        if forward { window.selectNextKeyView(self) }
+        else { window.selectPreviousKeyView(self) }
+        if window.firstResponder === self, let control = focusFallback?(forward), control.window === window {
+            window.makeFirstResponder(control)
+        }
     }
 }
 

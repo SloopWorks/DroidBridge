@@ -119,10 +119,24 @@ scripts/package.sh --resume "/absolute/path/to/.build/droidally-package.…"
 
 The resume command reuses the exact submitted archive and its saved ID.
 It staples the accepted app and disk image, verifies the final artifacts, and
-publishes locally to the original output directory. If upload ended before an
-ID could be recorded, inspect the upload log and Apple’s notarization history
-before attempting another upload. Installed runtime and clean-Mac acceptance
-use the final copied package.
+publishes locally to the original output directory. Installed runtime and
+clean-Mac acceptance use the final copied package.
+
+If the upload ended before its submission ID was recorded, keep the original
+private stage. Use Apple’s notarization history and the retained upload log to
+identify the accepted submission UUID. Recover the app ZIP with `app` or the
+disk image with `dmg`.
+
+```sh
+scripts/package.sh --resume "/absolute/path/to/retained/stage" \
+  --recover-submission app "<accepted-submission-uuid>"
+```
+
+Recovery checks the UUID, acceptance status and SHA-256 in Apple’s log against
+the retained upload. It records the verified ID and exits. Then run the normal
+`--resume` command to continue the candidate. If Apple is still processing the
+upload, wait for its result. Preserve the original upload and journal if the
+UUID or digest differs.
 [Apple notarization workflow](https://developer.apple.com/documentation/security/customizing-the-notarization-workflow)
 
 ## Moving from DroidBridge development builds
