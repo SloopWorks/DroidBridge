@@ -262,6 +262,100 @@ final class NativeInputQueueTests: XCTestCase {
         XCTAssertTrue(closed && videoClosed)
     }
 
+    func testGracefulStopSendsOnlyWireHeldReleasesAfterBlockedWriterResumes() async throws {
+        let transport = NativeTransport()
+        let gate = ControlWriteGate(blockedWrite: 3)
+        transport.testingBeforeControlWrite = gate.pause
+        transport.onFailure = { error in XCTFail("Graceful stop reported a failure: \(error)") }
+        defer { transport.stop(); gate.open() }
+        let connection = try await connect(transport)
+        let keyDown = AndroidInputEvent.key(action: 0, keycode: 66, metastate: 0)
+        let touchDown = touch(0, x: 100)
+        let touchUp = touch(1, x: 100)
+        let keyUp = AndroidInputEvent.key(action: 1, keycode: 66, metastate: 0)
+        let downs = encoded([keyDown, touchDown])
+        let ups = encoded([touchUp, keyUp])
+
+        transport.send(keyDown)
+        transport.send(touchDown)
+        transport.send(.text("Unstarted even though the writer selected it"))
+        await fulfillment(of: [gate.entered], timeout: 2)
+        let observedDowns = try await connection.peer.read(downs.count, from: connection.control)
+        XCTAssertEqual(observedDowns, downs)
+        transport.send(touchUp)
+        transport.send(keyUp)
+        transport.send(.back)
+        let closing = try XCTUnwrap(transport.stopGracefully())
+        let repeated = try XCTUnwrap(transport.stopGracefully())
+        transport.send(.text("Fenced by user stop"))
+        transport.resize(width: 800, height: 600)
+
+        gate.open()
+        let observedUps = try await connection.peer.read(ups.count, from: connection.control)
+        XCTAssertEqual(observedUps, ups)
+        let controlWriteClosed = try await connection.peer.observedClose(of: connection.control)
+        XCTAssertTrue(controlWriteClosed)
+        XCTAssertFalse(transport.isStopped, "Keep video alive while the peer consumes the ordered control FIN")
+        XCTAssertEqual(Darwin.shutdown(connection.control, SHUT_WR), 0)
+        let completions = expectation(description: "Both callers observe closed channels")
+        Task { await closing.value; await repeated.value; completions.fulfill() }
+        await fulfillment(of: [completions], timeout: 1)
+        let videoClosed = try await connection.peer.observedClose(of: connection.video)
+        XCTAssertTrue(videoClosed && transport.isStopped)
+        print("Graceful stop delivered the \(observedUps.count) expected release bytes and no other input before closing both channels.")
+    }
+
+    func testGracefulStopDeadlineClosesSocketsWhenWriterNeverResumes() async throws {
+        let transport = NativeTransport()
+        let gate = ControlWriteGate(blockedWrite: 2)
+        transport.testingBeforeControlWrite = gate.pause
+        transport.onFailure = { error in XCTFail("Graceful deadline reported a failure: \(error)") }
+        defer { transport.stop(); gate.open() }
+        let connection = try await connect(transport)
+        let keyDown = AndroidInputEvent.key(action: 0, keycode: 66, metastate: 0)
+        let down = encoded([keyDown])
+        transport.send(keyDown)
+        transport.send(.text("Held for the whole deadline"))
+        await fulfillment(of: [gate.entered], timeout: 2)
+        let observed = try await connection.peer.read(down.count, from: connection.control)
+        XCTAssertEqual(observed, down)
+
+        let requested = ProcessInfo.processInfo.systemUptime
+        let closing = try XCTUnwrap(transport.stopGracefully())
+        let completed = expectation(description: "Deadline completed stop without the writer")
+        Task { await closing.value; completed.fulfill() }
+        await fulfillment(of: [completed], timeout: 1)
+        let elapsed = ProcessInfo.processInfo.systemUptime - requested
+        let controlClosed = try await connection.peer.observedClose(of: connection.control)
+        let videoClosed = try await connection.peer.observedClose(of: connection.video)
+        XCTAssertTrue(controlClosed && videoClosed && transport.isStopped)
+        XCTAssertGreaterThanOrEqual(elapsed, 0.15)
+        XCTAssertLessThan(elapsed, 1)
+        print("Graceful stop closed both channels with the writer still blocked after \(elapsed) seconds.")
+    }
+
+    func testGracefulStopDeadlineClosesVideoWhenPeerDoesNotAnswerControlFIN() async throws {
+        let transport = NativeTransport()
+        transport.onFailure = { error in XCTFail("Graceful deadline reported a failure: \(error)") }
+        defer { transport.stop() }
+        let connection = try await connect(transport)
+        let requested = ProcessInfo.processInfo.systemUptime
+        let closing = try XCTUnwrap(transport.stopGracefully())
+        let controlWriteClosed = try await connection.peer.observedClose(of: connection.control)
+        XCTAssertTrue(controlWriteClosed)
+        XCTAssertFalse(transport.isStopped, "The peer may still be processing its final control input")
+
+        let completed = expectation(description: "Deadline completed stop without a peer reply")
+        Task { await closing.value; completed.fulfill() }
+        await fulfillment(of: [completed], timeout: 1)
+        let elapsed = ProcessInfo.processInfo.systemUptime - requested
+        let videoClosed = try await connection.peer.observedClose(of: connection.video)
+        XCTAssertTrue(videoClosed && transport.isStopped)
+        XCTAssertGreaterThanOrEqual(elapsed, 0.15)
+        XCTAssertLessThan(elapsed, 1)
+        print("Graceful stop received no peer reply to the control FIN and closed video after \(elapsed) seconds.")
+    }
+
     func testTooManyHeldKeysReleasesOnlyTheWrittenKeysInReversePressOrder() async throws {
         let transport = NativeTransport()
         let failure = overloadExpectation(for: transport)
@@ -359,7 +453,7 @@ private final class ControlWriteGate: @unchecked Sendable {
 }
 #endif
 
-private final class StartupLoopback: @unchecked Sendable {
+final class StartupLoopback: @unchecked Sendable {
     private enum Failure: Error { case socket(Int32), timeout }
     private let listener: Int32
     let port: UInt16

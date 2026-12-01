@@ -3,15 +3,49 @@ import Darwin
 import CoreGraphics
 import DroidAllyCore
 
+/// A client reported by the supervisor is only usable while its original
+/// kernel identity and both links in its parent chain still match.
+struct SupervisedSessionClient: Sendable {
+    let child: CompanionBrokerOwner
+    let guardian: CompanionBrokerOwner?
+
+    private static func kernelProcess(_ pid: Int32) -> (owner: CompanionBrokerOwner, parent: UInt32)? {
+        guard pid > 1 else { return nil }
+        var info = proc_bsdinfo()
+        let size = MemoryLayout<proc_bsdinfo>.stride
+        guard proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, Int32(size)) == size,
+              info.pbi_uid == geteuid(), info.pbi_status != SZOMB else { return nil }
+        return (.init(pid: pid, start: info.pbi_start_tvsec * 1_000_000 + info.pbi_start_tvusec), info.pbi_ppid)
+    }
+
+    init?(childPID: Int32, guardianPID: Int32?, supervisorPID: Int32) {
+        guard supervisorPID > 1, let child = Self.kernelProcess(childPID) else { return nil }
+        if let guardianPID {
+            guard let guardProcess = Self.kernelProcess(guardianPID), guardProcess.parent == UInt32(supervisorPID),
+                  child.parent == UInt32(guardianPID) else { return nil }
+            guardian = guardProcess.owner
+        } else {
+            guard child.parent == UInt32(supervisorPID) else { return nil }
+            guardian = nil
+        }
+        self.child = child.owner
+    }
+
+    func isLive(supervisedBy pid: Int32) -> Bool {
+        Self(childPID: child.pid, guardianPID: guardian?.pid, supervisorPID: pid).map {
+            $0.child == child && $0.guardian == guardian
+        } == true
+    }
+}
+
 @MainActor
 public final class BridgeSession {
     public let descriptor: SessionDescriptor
-    private var externalChildPID:Int32?
+    private var externalClient: SupervisedSessionClient?
     public var externalApplicationPID:Int32? {
-        guard let pid=externalChildPID,let process,process.isRunning else {return nil}
-        var info=proc_bsdinfo()
-        guard proc_pidinfo(pid,PROC_PIDTBSDINFO,0,&info,Int32(MemoryLayout<proc_bsdinfo>.stride)) == MemoryLayout<proc_bsdinfo>.stride,info.pbi_ppid == UInt32(process.processIdentifier) else {return nil}
-        return pid
+        guard let externalClient, let process, process.isRunning,
+              externalClient.isLive(supervisedBy: process.processIdentifier) else { return nil }
+        return externalClient.child.pid
     }
     public var onExternalWindowFrame: ((CGRect) -> Void)?
     private var externalWindowTask: Task<Void,Never>?
@@ -161,7 +195,7 @@ public final class BridgeSession {
             else { try await startNative(token:token) }
         } catch {
             if generation == token {
-                stop(reason: "startup_failure")
+                stop(reason: "startup_failure", releasingInput: false)
                 recoveryReason = (error as? SessionConnectionError)?.recoveryReason
                 transition(.failed,error.localizedDescription)
             }
@@ -206,7 +240,7 @@ public final class BridgeSession {
                     ? "Native session process ended before the first decoded video frame (\(reason)). See \(self.logURL.path)"
                     : beforeReady ? "Fallback session process ended before Android confirmed the application display (\(reason)). See \(self.logURL.path)" : "Session process exited (\(reason)). See \(self.logURL.path)"
                 if beforeReady { self.startupTerminalMessage = message }
-                self.stop(reason: "session_process_exit")
+                self.stop(reason: "session_process_exit", releasingInput: false)
                 let clean = code == 0 && terminated.terminationReason == .exit && !beforeReady && self.descriptor.configuration.backend == .scrcpy
                 // An upstream SDL window closing normally is an explicit end.
                 // Unexpected child exits are finite recovery candidates.
@@ -352,30 +386,37 @@ public final class BridgeSession {
         guard let supervisor=process else {return}
         let url=logURL,parent=getpid(),supervisorPID=supervisor.processIdentifier
         externalWindowTask=Task { [weak self] in
-            var child:Int32?
+            var child: SupervisedSessionClient?
             var previous:CGRect?
             while !Task.isCancelled {
                 guard let self,self.generation==token,self.state == .running,supervisor.isRunning else {return}
-                let result=await Task.detached(priority:.utility) { () -> (Int32?,CGRect?) in
-                    var pid=child
-                    if pid == nil,let handle=try? FileHandle(forReadingFrom:url) {
+                let result=await Task.detached(priority:.utility) { () -> (SupervisedSessionClient?,CGRect?) in
+                    var candidate = child
+                    if candidate == nil, let handle = try? FileHandle(forReadingFrom: url) {
                         defer {try? handle.close()}
                         let data=(try? handle.read(upToCount:8192)) ?? Data()
                         for line in String(decoding:data,as:UTF8.self).split(separator:"\n") {
-                            if let object=(try? JSONSerialization.jsonObject(with:Data(line.utf8))) as? [String:Any],object["event"] as? String == "supervisor_started",object["parent"] as? Int32 == parent {pid=object["child"] as? Int32;break}
+                            guard let event = (try? JSONSerialization.jsonObject(with: Data(line.utf8))) as? [String: Any],
+                                  event["event"] as? String == "supervisor_started", event["parent"] as? Int32 == parent,
+                                  let pid = event["child"] as? Int32 else { continue }
+                            let guardian = event["guard"] as? Int32
+                            if event["guard"] != nil && guardian == nil { continue }
+                            // Never turn a guarded receipt into a direct-child receipt.
+                            candidate = SupervisedSessionClient(childPID: pid, guardianPID: guardian, supervisorPID: supervisorPID)
+                            break
                         }
                     }
-                    guard let pid,pid>0 else {return (nil,nil)}
-                    var processInfo=proc_bsdinfo()
-                    guard proc_pidinfo(pid,PROC_PIDTBSDINFO,0,&processInfo,Int32(MemoryLayout<proc_bsdinfo>.stride)) == MemoryLayout<proc_bsdinfo>.stride,processInfo.pbi_ppid == UInt32(supervisorPID) else {return (nil,nil)}
-                    guard let windows=CGWindowListCopyWindowInfo(.optionAll,kCGNullWindowID) as? [[String:Any]] else {return (pid,nil)}
+                    guard let candidate, candidate.isLive(supervisedBy: supervisorPID) else { return (nil,nil) }
+                    let pid = candidate.child.pid
+                    guard let windows=CGWindowListCopyWindowInfo(.optionAll,kCGNullWindowID) as? [[String:Any]] else {return (candidate,nil)}
                     for info in windows where (info[kCGWindowOwnerPID as String] as? Int32) == pid && (info[kCGWindowLayer as String] as? Int)==0 {
-                        if let dictionary=info[kCGWindowBounds as String] as? [String:Any],let bounds=CGRect(dictionaryRepresentation:dictionary as CFDictionary),[bounds.minX,bounds.minY,bounds.width,bounds.height].allSatisfy({$0.isFinite}),bounds.width>=240,bounds.height>=240,bounds.width<=8192,bounds.height<=8192 {return (pid,bounds)}
+                        if let dictionary=info[kCGWindowBounds as String] as? [String:Any],let bounds=CGRect(dictionaryRepresentation:dictionary as CFDictionary),[bounds.minX,bounds.minY,bounds.width,bounds.height].allSatisfy({$0.isFinite}),bounds.width>=240,bounds.height>=240,bounds.width<=8192,bounds.height<=8192 {return (candidate,bounds)}
                     }
-                    return (pid,nil)
+                    return (candidate,nil)
                 }.value
                 guard self.generation==token,!Task.isCancelled else {return}
-                child=result.0;self.externalChildPID=result.0
+                if child == nil { child = result.0 }
+                self.externalClient=result.0
                 if let bounds=result.1,bounds != previous {previous=bounds;self.onExternalWindowFrame?(bounds)}
                 do {try await Task.sleep(for:.milliseconds(500))} catch {return}
             }
@@ -437,7 +478,7 @@ public final class BridgeSession {
             guard let self,self.generation == token else { return }
             let diagnostic = self.transport?.startupDiagnostic ?? "video diagnostics unavailable"
             if self.state == .starting { self.startupTerminalMessage = "\(error.localizedDescription) (\(diagnostic))" }
-            self.stop(reason: "transport_failure")
+            self.stop(reason: "transport_failure", releasingInput: false)
             self.recoveryReason = (error as? SessionConnectionError)?.recoveryReason
             self.transition(.failed,"\(error.localizedDescription) (\(diagnostic))")
         } }
@@ -475,11 +516,32 @@ public final class BridgeSession {
         guard scid.range(of:"^[0-7][0-9a-f]{7}$",options:.regularExpression) != nil else {return nil}
         return "localabstract:scrcpy_"+scid
     }
-    private func cleanup(forward: String?, remote: String?, receipt: URL? = nil, aliasLease: CanonicalAliasLease? = nil) {
+    private func cleanup(forward: String?, remote: String?, receipt: URL? = nil,
+                         process: Process? = nil, portLease: ScrcpyPortLease? = nil,
+                         aliasLease: CanonicalAliasLease? = nil, inputDrain: Task<Void, Never>? = nil) {
+        guard process != nil || inputDrain != nil || forward != nil || remote != nil || receipt != nil else { return }
         let tools = toolchain; let serial = descriptor.device.serial
         let taskID = UUID()
         cleanupTasks[taskID] = Task.detached(priority:.utility) {
-            defer { withExtendedLifetime(aliasLease) {} }
+            defer { withExtendedLifetime((portLease, aliasLease)) {} }
+            if let inputDrain { await inputDrain.value }
+            // The supervisor can remove the forward while terminating. Drain
+            // input before asking it to stop. In the normal case the owner
+            // finishes before we verify the fallback cleanup.
+            if let process, process.isRunning {
+                let owner = CompanionBrokerOwner.live(process.processIdentifier)
+                process.terminate()
+                let deadline = ContinuousClock.now + .seconds(20)
+                while process.isRunning && ContinuousClock.now < deadline { try? await Task.sleep(for: .milliseconds(50)) }
+                if process.isRunning, let owner, owner.isAlive {
+                    kill(owner.pid, SIGKILL)
+                    let reapDeadline = ContinuousClock.now + .seconds(1)
+                    while process.isRunning && ContinuousClock.now < reapDeadline { try? await Task.sleep(for: .milliseconds(50)) }
+                }
+                // An unconfirmed exit leaves the receipt and the supervisor's
+                // own cleanup leases in place for recovery.
+                guard !process.isRunning else { return }
+            }
             var complete = true
             if let forward {
                 do {
@@ -524,41 +586,36 @@ public final class BridgeSession {
             for (id,task) in pending { await task.value; cleanupTasks.removeValue(forKey:id) }
         }
     }
-    public func stop(reason: String = "requested") {
-        end(reason: reason, finalState: .stopped)
+    public func stop(reason: String = "requested", releasingInput: Bool = true) {
+        end(reason: reason, finalState: .stopped, releasingInput: releasingInput)
     }
 
-    private func end(reason: String, finalState: SessionState, message: String? = nil) {
+    private func end(reason: String, finalState: SessionState, message: String? = nil, releasingInput: Bool = false) {
         // Closing an intent is terminal. A reconnect creates a new BridgeSession;
         // a previously queued start must never resurrect a closed window.
         admissionOpen = false
+        guard state != .stopping else { return }
         recoveryReason = nil
         appDisplayTask?.cancel(); appDisplayTask = nil
-        externalWindowTask?.cancel();externalWindowTask=nil;externalChildPID=nil
+        externalWindowTask?.cancel();externalWindowTask=nil;externalClient=nil
         guard state != .stopped || process != nil || forward != nil || remotePath != nil else { return }
         appendEvent(["event": "session_stop_requested", "reason": String(reason.prefix(128))])
+        let drainLiveInput = releasingInput && state == .running && process?.isRunning != false
         generation = UUID(); transition(.stopping)
         frameMailbox?.cancel(); frameMailbox = nil
-        transport?.stop(); transport = nil
+        let inputDrain: Task<Void, Never>?
+        if drainLiveInput { inputDrain = transport?.stopGracefully() }
+        else { transport?.stop(); inputDrain = nil }
+        transport = nil
         let portLease = externalPortLease; externalPortLease = nil
         let aliasLease = canonicalAliasLease; canonicalAliasLease = nil
-        if let process,process.isRunning {
-            process.terminate()
-            let taskID = UUID()
-            cleanupTasks[taskID] = Task.detached(priority:.utility) {
-                let deadline = Date().addingTimeInterval(20)
-                while process.isRunning && Date() < deadline { try? await Task.sleep(nanoseconds:50_000_000) }
-                if process.isRunning { kill(process.processIdentifier,SIGKILL) }
-                process.waitUntilExit()
-                withExtendedLifetime(portLease) {}
-                withExtendedLifetime(aliasLease) {}
-            }
-        }
+        let cleanupProcess = process
         process = nil; try? logHandle?.close(); logHandle = nil
         let cleanupForward = forward; let cleanupRemote = remotePath
         let cleanupReceipt = startupInFlight == 0 ? receiptURL : nil
         forward = nil; remotePath = nil; receiptURL = nil
-        cleanup(forward:cleanupForward,remote:cleanupRemote,receipt:cleanupReceipt,aliasLease:aliasLease)
+        cleanup(forward: cleanupForward, remote: cleanupRemote, receipt: cleanupReceipt,
+                process: cleanupProcess, portLease: portLease, aliasLease: aliasLease, inputDrain: inputDrain)
         transition(finalState, message)
     }
 }

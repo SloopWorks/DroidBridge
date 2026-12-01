@@ -2,6 +2,11 @@ import AppKit
 import DroidAllyCore
 import DroidAllyStreaming
 
+struct CompanionCatalogIdentity: Equatable {
+    let deviceID: String
+    let trustID: String
+}
+
 struct CompanionDesktopDevice: Equatable {
     let id: String, name: String, serial: String
     let aliases: [String], capabilities: Set<String>
@@ -57,10 +62,17 @@ struct CompanionDesktopPendingPairing: Equatable {
         return try await self.readCurrentStatus(operation, payload: payload).data
     }, deliver: { [weak self] demand, snapshot in
         guard let self else { return }
-        if demand.consumer == "launcher" { self.launcher?.acceptCompanionCatalog(serial: demand.serial, apps: snapshot.apps) }
-        else { self.windowController?.acceptCatalog(snapshot, phone: demand.phone, complete: true) }
+        if demand.consumer == "launcher" {
+            guard let trustID = demand.phone.trustID else { return }
+            let origin = CompanionCatalogIdentity(deviceID: demand.phone.id, trustID: trustID)
+            self.launcher?.acceptCompanionCatalog(serial: demand.serial, origin: origin, apps: snapshot.apps)
+        } else { self.windowController?.acceptCatalog(snapshot, phone: demand.phone, complete: true) }
     }, report: { [weak self] demand, message in
         if demand.consumer == "companion" { self?.windowController?.catalogStatus(message, phone: demand.phone) }
+        else if let trustID = demand.phone.trustID {
+            let origin = CompanionCatalogIdentity(deviceID: demand.phone.id, trustID: trustID)
+            self?.launcher?.reportCompanionCatalogStatus(message, serial: demand.serial, origin: origin)
+        }
     }, progress: { [weak self] demand, snapshot in
         if demand.consumer == "companion" { self?.windowController?.acceptCatalog(snapshot, phone: demand.phone, complete: false) }
     }, isVisible: { [weak self] demand in
@@ -226,12 +238,21 @@ struct CompanionDesktopPendingPairing: Equatable {
         return reply
     }
     func device(for serial: String) -> CompanionDesktopDevice? { devices.first { $0.aliases.contains(serial) } }
+    func catalogIdentity(for serial: String) -> CompanionCatalogIdentity? {
+        guard !stopped, brokerUnavailableMessage == nil, let phone = device(for: serial),
+              phone.connected, phone.paired, let trustID = phone.trustID else { return nil }
+        return CompanionCatalogIdentity(deviceID: phone.id, trustID: trustID)
+    }
     func configuration(_ value: SessionConfiguration, serial: String) -> SessionConfiguration { device(for: serial)?.profile.applying(to: value) ?? value }
     private var catalogDemands: [CompanionCatalogSync.Demand] {
         guard let launcher, !launcher.isWrapper, !stopped, brokerUnavailableMessage == nil else { return [] }
         var result: [CompanionCatalogSync.Demand] = []
-        if launcher.deviceDiscoveryIssue == nil, launcher.window?.isVisible == true, launcher.window?.isMiniaturized != true, launcher.launcherUI?.currentSection == .apps, let serial = launcher.selectedDevice?.serial, launcher.readySerials.contains(serial), let phone = device(for: serial) {
-            result.append(.init(phone: phone, serial: serial, consumer: "launcher"))
+        if launcher.deviceDiscoveryIssue == nil, launcher.window?.isVisible == true,
+           launcher.window?.isMiniaturized != true, launcher.launcherUI?.currentSection == .apps,
+           let device = launcher.selectedDevice, launcher.readySerials.contains(device.serial),
+           launcher.hasCheckedAndroidAPI(for: device), launcher.unsupportedAppAPI == nil,
+           let phone = self.device(for: device.serial) {
+            result.append(.init(phone: phone, serial: device.serial, consumer: "launcher"))
         }
         if let panel = windowController, let id = panel.catalogDeviceID, let phone = devices.first(where: { $0.id == id }), let serial = (launcher.selectedDevice?.serial).flatMap({ phone.aliases.contains($0) ? $0 : nil }) ?? phone.aliases.first(where: { alias in launcher.devices.contains { $0.serial == alias && $0.state == "device" } }) {
             result.append(.init(phone: phone, serial: serial, consumer: "companion", receivesPartialCatalog: panel.catalogReceivesPartialResults))
@@ -242,8 +263,11 @@ struct CompanionDesktopPendingPairing: Equatable {
         if brokerUnavailableMessage != nil { return 1.5 }
         return catalogDemands.isEmpty ? statusWorkInterval : min(1, statusWorkInterval)
     }
-    func catalogVisibilityChanged() { catalogSync.reconcile(catalogDemands) }
-    func refreshCatalog(deviceID: String) { catalogSync.reconcile(catalogDemands); catalogSync.refresh(deviceID: deviceID) }
+    func catalogVisibilityChanged() {
+        launcher?.reconcileCompanionAppCatalog(using: self)
+        catalogSync.reconcile(catalogDemands)
+    }
+    func refreshCatalog(deviceID: String) { catalogSync.refresh(deviceID: deviceID, demands: catalogDemands) }
     var statusWorkInterval: TimeInterval {
         guard let launcher else { return CompanionPerformanceProfile.balanced.statusInterval }
         let serials = Set(launcher.sessions.values.map { $0.descriptor.device.serial } + [launcher.preferredSerial].compactMap { $0 })

@@ -237,41 +237,162 @@ static int acquire_alias(const char *gate_path,const char *lock_path,const char 
     if (!accepted) {close(fd);return -1;}
     return fd;
 }
-static int same_child(pid_t pid,const struct proc_bsdinfo *original) {
-    struct proc_bsdinfo current;
-    return original->pbi_pid==(uint32_t)pid && proc_pidinfo(pid,PROC_PIDTBSDINFO,0,&current,sizeof(current))==sizeof(current)
-        && current.pbi_start_tvsec==original->pbi_start_tvsec && current.pbi_start_tvusec==original->pbi_start_tvusec
-        && current.pbi_uid==getuid() && getpgid(pid)==pid;
+struct session_options {
+    pid_t parent;
+    char **command;
+    char *adb, *serial, *forward, *forward_remote, *remote;
+    char *failure_file, *failure_tag;
+    int output_master, output_slave;
+};
+
+static void cleanup_session(const struct session_options *options) {
+    if (options->forward) cleanup_forward(options->adb, options->serial, options->forward, options->forward_remote);
+    if (options->remote) {
+        char *args[] = {options->adb, "-s", options->serial, "shell", "rm", "-f", options->remote, NULL};
+        cleanup_command(args);
+    }
 }
-/* A tiny non-exec guard retains the inherited alias/port/owner descriptors.
- * It sees explicit completion only AFTER supervisor cleanup. Unexpected EOF
- * means a supervisor crash, and never grants a second alias over a live child. */
-static pid_t crash_guard(pid_t child,int *completion,char *adb,char *serial,char *forward,char *forward_remote,char *remote,char *failure_file,char *failure_tag,int output_master) {
-    int pipes[2]; if(pipe(pipes)!=0) return -1;
-    if(fcntl(pipes[0],F_SETFD,FD_CLOEXEC)!=0 || fcntl(pipes[1],F_SETFD,FD_CLOEXEC)!=0) {close(pipes[0]);close(pipes[1]);return -1;}
-    struct proc_bsdinfo original; memset(&original,0,sizeof(original));
-    if(proc_pidinfo(child,PROC_PIDTBSDINFO,0,&original,sizeof(original))!=sizeof(original) || original.pbi_ppid!=(uint32_t)getpid()) memset(&original,0,sizeof(original));
-    pid_t guard=fork();
-    if(guard==0) {
-        setpgid(0,0); close(pipes[1]); if(output_master>=0)close(output_master);
-        char byte=0; ssize_t count;
-        do {count=read(pipes[0],&byte,1);} while(count<0 && errno==EINTR);
-        close(pipes[0]);
-        if(count==1 && byte=='C') _exit(0);
-        fprintf(stderr,"{\"event\":\"supervisor_crash_guard_cleanup\",\"child\":%d}\n",child);
-        if(same_child(child,&original)) {
-            kill(-child,SIGTERM); double deadline=monotonic_seconds()+2.0;
-            while(same_child(child,&original) && monotonic_seconds()<deadline) pause_tick();
-            if(same_child(child,&original)) kill(-child,SIGKILL);
+
+enum session_end { SESSION_CONTINUES, CHILD_EXIT, STOP_SIGNAL, PARENT_EXIT, WAIT_ERROR, SUPERVISOR_EXIT };
+
+static const char *end_name(enum session_end reason) {
+    switch (reason) {
+    case STOP_SIGNAL: return "stop_signal";
+    case PARENT_EXIT: return "parent_exit";
+    case WAIT_ERROR: return "wait_error";
+    case SUPERVISOR_EXIT: return "supervisor_exit";
+    default: return "child_exit";
+    }
+}
+
+static void report_stopped(const char *reason, int status) {
+    char exit_value[16] = "null", signal_value[16] = "null", request_value[16] = "null";
+    if (WIFEXITED(status)) snprintf(exit_value, sizeof(exit_value), "%d", WEXITSTATUS(status));
+    if (WIFSIGNALED(status)) snprintf(signal_value, sizeof(signal_value), "%d", WTERMSIG(status));
+    if (stop_signal) snprintf(request_value, sizeof(request_value), "%d", (int)stop_signal);
+    fprintf(stderr, "{\"event\":\"supervisor_stopped\",\"reason\":\"%s\",\"exit_status\":%s,\"signal\":%s,\"requested_signal\":%s}\n",
+            reason, exit_value, signal_value, request_value);
+}
+
+static int child_result(int status) {
+    return WIFEXITED(status) ? WEXITSTATUS(status) : (WIFSIGNALED(status) ? 128 + WTERMSIG(status) : 1);
+}
+
+/* A private one-byte channel carries the requested signal from the public
+ * supervisor. Zero means its original GUI exited. EOF means the supervisor
+ * itself exited. This receiver owns the real child and is always its reaper. */
+static enum session_end requested_end(pid_t parent, int control) {
+    if (control >= 0) {
+        unsigned char command;
+        ssize_t count = read(control, &command, 1);
+        if (count == 1) {
+            if (command == 0) return PARENT_EXIT;
+            if (command == SIGUSR1) latch_failure = 1;
+            stop_signal = command;
+            return STOP_SIGNAL;
         }
-        if(forward) cleanup_forward(adb,serial,forward,forward_remote);
-        if(remote) {char *args[]={(char *)adb,"-s",(char *)serial,"shell","rm","-f",(char *)remote,NULL};cleanup_command(args);}
-        if(failure_file) failure_receipt(failure_file,failure_tag);
-        _exit(0);
+        if (count == 0 || getppid() != parent) return SUPERVISOR_EXIT;
+        if (errno != EINTR && errno != EAGAIN && errno != EWOULDBLOCK) return WAIT_ERROR;
+    }
+    if (stopping) return STOP_SIGNAL;
+    if (getppid() != parent) return PARENT_EXIT;
+    return SESSION_CONTINUES;
+}
+
+static int run_session(const struct session_options *options, pid_t parent, int control) {
+    enum session_end reason = requested_end(parent, control);
+    if (reason != SESSION_CONTINUES) {
+        cleanup_session(options);
+        report_stopped("parent_missing_before_launch", -1);
+        return 75;
+    }
+    pid_t child = launch_output(options->command, options->output_slave);
+    if (options->output_slave >= 0) close(options->output_slave);
+    if (child < 0) {
+        perror("DroidAlly supervisor fork");
+        cleanup_session(options);
+        return 71;
+    }
+    if (control >= 0) {
+        fprintf(stderr, "{\"event\":\"supervisor_started\",\"parent\":%d,\"child\":%d,\"guard\":%d}\n",
+                options->parent, child, getpid());
+    } else {
+        fprintf(stderr, "{\"event\":\"supervisor_started\",\"parent\":%d,\"child\":%d}\n", options->parent, child);
+    }
+    int status = -1;
+    for (;;) {
+        relay_output(options->output_master);
+        reason = requested_end(parent, control);
+        if (reason == SESSION_CONTINUES) {
+            int exited = child_exit_state(child);
+            if (exited > 0) reason = CHILD_EXIT;
+            if (exited < 0) reason = WAIT_ERROR;
+        }
+        if (reason != SESSION_CONTINUES) break;
+        pause_tick();
+    }
+    if (reason == SUPERVISOR_EXIT) {
+        fprintf(stderr, "{\"event\":\"supervisor_crash_guard_cleanup\",\"child\":%d}\n", child);
+    }
+    terminate_child(child, &status);
+    relay_output(options->output_master);
+    if (options->output_master >= 0) close(options->output_master);
+    if (control >= 0) close(control);
+    cleanup_session(options);
+    if (options->failure_file && (reason == CHILD_EXIT || reason == SUPERVISOR_EXIT || latch_failure)) {
+        failure_receipt(options->failure_file, options->failure_tag);
+    }
+    report_stopped(end_name(reason), status);
+    return child_result(status);
+}
+
+/* The persistent guard is the client's parent from launch onward. It retains
+ * the inherited leases through cleanup and pins the group leader until the
+ * last signal, including after the public supervisor disappears. */
+static int run_guarded_session(const struct session_options *options) {
+    int pipes[2];
+    if (pipe(pipes) != 0) goto guard_failed;
+    pid_t supervisor = getpid();
+    pid_t guard = -1;
+    if (fcntl(pipes[0], F_SETFD, FD_CLOEXEC) == 0 && fcntl(pipes[1], F_SETFD, FD_CLOEXEC) == 0 &&
+        fcntl(pipes[0], F_SETFL, O_NONBLOCK) == 0) guard = fork();
+    if (guard == 0) {
+        close(pipes[1]);
+        if (setpgid(0, 0) != 0) {
+            cleanup_session(options);
+            _exit(71);
+        }
+        _exit(run_session(options, supervisor, pipes[0]));
     }
     close(pipes[0]);
-    if(guard<0){close(pipes[1]);return -1;}
-    *completion=pipes[1]; return guard;
+    if (guard < 0) { close(pipes[1]); goto guard_failed; }
+    if (options->output_master >= 0) close(options->output_master);
+    if (options->output_slave >= 0) close(options->output_slave);
+    int sent = 0, status = -1;
+    for (;;) {
+        pid_t result = waitpid(guard, &status, WNOHANG);
+        if (result == guard) break;
+        if (result < 0 && errno != EINTR) break;
+        if (!sent && (stopping || getppid() != options->parent)) {
+            unsigned char command = stopping ? (unsigned char)stop_signal : 0;
+            ssize_t written;
+            do { written = write(pipes[1], &command, 1); } while (written < 0 && errno == EINTR);
+            sent = 1;
+        }
+        pause_tick();
+    }
+    close(pipes[1]);
+    if (WIFSIGNALED(status)) {
+        fprintf(stderr, "{\"event\":\"supervisor_guard_exited\",\"signal\":%d}\n", WTERMSIG(status));
+        cleanup_session(options);
+        if (options->failure_file) failure_receipt(options->failure_file, options->failure_tag);
+    }
+    return child_result(status);
+
+guard_failed:
+    fprintf(stderr, "{\"event\":\"supervisor_crash_guard_failed\"}\n");
+    cleanup_session(options);
+    return 71;
 }
 int main(int argc, char **argv) {
     pid_t parent = 0; char *adb = NULL, *serial = NULL, *forward = NULL, *remote = NULL, *forward_remote = NULL;
@@ -319,16 +440,15 @@ int main(int argc, char **argv) {
     signal(SIGPIPE,SIG_IGN);
     sigaction(SIGTERM, &action, NULL); sigaction(SIGINT, &action, NULL); sigaction(SIGHUP, &action, NULL);
     if (failure_file) {struct sigaction failure_action=action;failure_action.sa_handler=request_failure;sigaction(SIGUSR1,&failure_action,NULL);}
+    struct session_options options = {
+        .parent = parent, .command = &argv[command], .adb = adb, .serial = serial,
+        .forward = forward, .forward_remote = forward_remote, .remote = remote,
+        .failure_file = failure_file, .failure_tag = failure_tag, .output_master = -1, .output_slave = -1,
+    };
     /* Refuse to launch after the original GUI has already exited. */
     if (getppid() != parent) {
-        if (forward) {
-            cleanup_forward(adb,serial,forward,forward_remote);
-        }
-        if (remote) {
-            char *args[] = {adb, "-s", serial, "shell", "rm", "-f", remote, NULL};
-            cleanup_command(args);
-        }
-        fprintf(stderr, "{\"event\":\"supervisor_stopped\",\"reason\":\"parent_missing_before_launch\",\"exit_status\":null,\"signal\":null}\n");
+        cleanup_session(&options);
+        report_stopped("parent_missing_before_launch", -1);
         return 75;
     }
     if (alias_lock) {
@@ -364,64 +484,20 @@ int main(int argc, char **argv) {
         if (owner_token && (ftruncate(owner_fd,0)!=0 || pwrite(owner_fd,owner_token,strlen(owner_token),0)!=(ssize_t)strlen(owner_token))) {close(owner_fd);return 73;}
         fprintf(stderr, "{\"event\":\"supervisor_owner_acquired\"}\n");
     }
-    int output_master = -1, output_slave = -1;
     if (terminal_output) {
-        if (openpty(&output_master, &output_slave, NULL, NULL, NULL) < 0) { perror("DroidAlly output terminal"); return 71; }
+        if (openpty(&options.output_master, &options.output_slave, NULL, NULL, NULL) < 0) { perror("DroidAlly output terminal"); return 71; }
         struct termios settings;
-        if (tcgetattr(output_slave, &settings) < 0) return 71;
+        if (tcgetattr(options.output_slave, &settings) < 0) return 71;
         cfmakeraw(&settings);
-        if (tcsetattr(output_slave, TCSANOW, &settings) < 0
-                || fcntl(output_master, F_SETFD, FD_CLOEXEC) < 0
-                || fcntl(output_slave, F_SETFD, FD_CLOEXEC) < 0
-                || fcntl(output_master, F_SETFL, O_NONBLOCK) < 0) return 71;
+        if (tcsetattr(options.output_slave, TCSANOW, &settings) < 0
+                || fcntl(options.output_master, F_SETFD, FD_CLOEXEC) < 0
+                || fcntl(options.output_slave, F_SETFD, FD_CLOEXEC) < 0
+                || fcntl(options.output_master, F_SETFL, O_NONBLOCK) < 0) return 71;
     }
-    if (stopping || getppid() != parent) { if (owner_fd >= 0) close(owner_fd); return 75; }
-    pid_t child = launch_output(&argv[command], output_slave);
-    if (output_slave >= 0) close(output_slave);
-    if (child < 0) { if (output_master >= 0) close(output_master); perror("DroidAlly supervisor fork"); return 71; }
-    int guard_completion=-1; pid_t guard_pid=-1;
-    int status = -1;
-    if(alias_fd>=0) {
-        guard_pid=crash_guard(child,&guard_completion,adb,serial,forward,forward_remote,remote,failure_file,failure_tag,output_master);
-        if(guard_pid<0) {fprintf(stderr,"{\"event\":\"supervisor_crash_guard_failed\"}\n");terminate_child(child,&status);stopping=1;}
-    }
-    fprintf(stderr, "{\"event\":\"supervisor_started\",\"parent\":%d,\"child\":%d}\n", parent, child);
-    const char *reason = "child_exit";
-    for (;;) {
-        relay_output(output_master);
-        int exited = child_exit_state(child);
-        if (exited > 0) { terminate_child(child, &status); break; }
-        if (exited < 0) {
-            if (errno != ECHILD) reason = "wait_error";
-            break;
-        }
-        if (stopping || getppid() != parent) {
-            reason = stopping ? "stop_signal" : "parent_exit";
-            terminate_child(child, &status); break;
-        }
-        pause_tick();
-    }
-    relay_output(output_master);
-    if (output_master >= 0) close(output_master);
-    if (forward) {
-        cleanup_forward(adb,serial,forward,forward_remote);
-    }
-    if (remote) {
-        char *args[] = {adb, "-s", serial, "shell", "rm", "-f", remote, NULL};
-        cleanup_command(args);
-    }
-    if(guard_completion>=0) {
-        (void)write(guard_completion,"C",1);close(guard_completion);
-        int guard_status=0;
-        if(!reap(guard_pid,&guard_status,1.0)){kill(guard_pid,SIGKILL);while(waitpid(guard_pid,&guard_status,0)<0&&errno==EINTR){}}
-    }
-    if (failure_file && (!strcmp(reason,"child_exit") || latch_failure)) failure_receipt(failure_file,failure_tag);
-    char exit_value[16] = "null", signal_value[16] = "null", request_value[16] = "null";
-    if (WIFEXITED(status)) snprintf(exit_value, sizeof(exit_value), "%d", WEXITSTATUS(status));
-    if (WIFSIGNALED(status)) snprintf(signal_value, sizeof(signal_value), "%d", WTERMSIG(status));
-    if (stop_signal) snprintf(request_value, sizeof(request_value), "%d", (int)stop_signal);
-    fprintf(stderr, "{\"event\":\"supervisor_stopped\",\"reason\":\"%s\",\"exit_status\":%s,\"signal\":%s,\"requested_signal\":%s}\n", reason, exit_value, signal_value, request_value);
+    int result;
+    if (alias_fd >= 0 && !stopping && getppid() == parent) result = run_guarded_session(&options);
+    else result = run_session(&options, parent, -1);
     if (owner_fd >= 0) close(owner_fd);
     if (alias_fd >= 0) close(alias_fd);
-    return WIFEXITED(status) ? WEXITSTATUS(status) : (WIFSIGNALED(status) ? 128 + WTERMSIG(status) : 1);
+    return result;
 }

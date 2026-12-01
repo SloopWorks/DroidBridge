@@ -61,21 +61,24 @@ import DroidAllyCore
             entry.delivered.formIntersection(Set(demands.filter { $0.origin == origin }.map { $0.consumer + ":" + $0.serial }))
             let token = demand.phone.catalogChangeToken
             entries[origin] = entry
-            if let snapshot = entry.snapshot {
-                for demand in demands.filter({ $0.origin == origin }) where !(entries[origin]?.delivered.contains(demand.consumer + ":" + demand.serial) ?? true) {
+            let waiting = demands.filter { $0.origin == origin && !entry.delivered.contains($0.consumer + ":" + $0.serial) }
+            if let snapshot = entry.snapshot, let token, entry.token == token, !entry.needsFull {
+                for demand in waiting where entries[origin]?.delivered.contains(demand.consumer + ":" + demand.serial) == false {
                     entries[origin]?.delivered.insert(demand.consumer + ":" + demand.serial); deliver(demand, snapshot)
                 }
             }
-            if entry.snapshot == nil || entry.token != token || entry.needsFull { start(origin) }
+            if entry.snapshot == nil || entry.token != token || entry.needsFull || (token == nil && !waiting.isEmpty) {
+                start(origin)
+            }
         }
         if entries.count > 4 { for key in entries.keys.sorted() where !active.contains(key) { entries.removeValue(forKey: key); if entries.count <= 4 { break } } }
     }
-    func refresh(deviceID: String) {
+    func refresh(deviceID: String, demands updated: [Demand]? = nil) {
         for key in entries.keys where key.hasPrefix(deviceID + ":") {
             entries[key]?.task?.cancel(); entries[key]?.task = nil; entries[key]?.ticket = UUID()
             entries[key]?.needsFull = true; entries[key]?.attempts = 0; entries[key]?.retryAt = 0; entries[key]?.delivered.removeAll()
         }
-        reconcile(demands)
+        reconcile(updated ?? demands)
     }
     private func current(_ origin: String, _ ticket: UUID) -> Bool {
         !stopped && !Task.isCancelled && entries[origin]?.ticket == ticket && demands.contains { $0.origin == origin && isVisible($0) }

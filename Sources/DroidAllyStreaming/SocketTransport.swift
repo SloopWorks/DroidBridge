@@ -86,6 +86,7 @@ private final class SocketChannel: @unchecked Sendable {
 
     deinit { Darwin.close(fd) }
     func shutdown() { Darwin.shutdown(fd, SHUT_RDWR) }
+    func finishWriting() -> Bool { Darwin.shutdown(fd, SHUT_WR) == 0 }
 
     func read(_ size: Int, budget: SocketBudget? = nil) throws -> Data {
         guard size >= 0, size <= 16_777_216 else { throw BridgeError.message("Invalid video packet size") }
@@ -113,24 +114,41 @@ private final class SocketChannel: @unchecked Sendable {
         }
         return data
     }
-    func write(_ data: Data, budget: SocketBudget) throws {
+    typealias SendResult = (count: Int, error: Int32)
+
+    // Admission and the nonblocking send of the first bytes must be atomic
+    // with respect to a requested close. An admitted partial frame must then
+    // finish in order, or the channel must close before sending anything else.
+    @discardableResult
+    func write(_ data: Data, budget: SocketBudget,
+               admitFirstSend: ((() -> SendResult) -> SendResult?)? = nil) throws -> Bool {
         try data.withUnsafeBytes { bytes in
             var sent = 0
             while sent < data.count {
                 try budget.check()
-                let count = Darwin.send(fd, bytes.baseAddress!.advanced(by: sent), data.count - sent, MSG_DONTWAIT)
-                if count > 0 {
-                    sent += count
+                let send: () -> SendResult = { [fd] in
+                    let count = Darwin.send(fd, bytes.baseAddress!.advanced(by: sent), data.count - sent, MSG_DONTWAIT)
+                    return (count, errno)
+                }
+                let result: SendResult
+                if sent == 0, let admitFirstSend {
+                    guard let admitted = admitFirstSend(send) else { return false }
+                    result = admitted
+                } else {
+                    result = send()
+                }
+                if result.count > 0 {
+                    sent += result.count
                     continue
                 }
-                let writeError = errno
-                if count < 0 && writeError == EINTR { continue }
-                if count < 0 && (writeError == EAGAIN || writeError == EWOULDBLOCK) {
+                if result.count < 0 && result.error == EINTR { continue }
+                if result.count < 0 && (result.error == EAGAIN || result.error == EWOULDBLOCK) {
                     try budget.waitForIO(fd, events: Int16(POLLOUT))
                     continue
                 }
-                throw SessionConnectionError.interrupted("Android input transport disconnected (socket error \(writeError))")
+                throw SessionConnectionError.interrupted("Android input transport disconnected (socket error \(result.error))")
             }
+            return true
         }
     }
 }
@@ -164,6 +182,11 @@ private struct ControlPacket {
             transition = nil
         }
     }
+}
+
+private enum ControlWriterWork {
+    case packet(ControlPacket)
+    case finish(Data, NativeControlClose?)
 }
 
 private struct HeldInput {
@@ -231,11 +254,30 @@ struct NativeVideoDiagnostics {
     }
 }
 
+private final class NativeControlClose: Sendable {
+    let deadline: DispatchTime
+    let completion: Task<Void, Never>
+    private let closed = DispatchGroup()
+
+    init(deadline: DispatchTime) {
+        self.deadline = deadline
+        closed.enter()
+        completion = Task.detached(priority: .utility) { [closed] in
+            await withCheckedContinuation { continuation in
+                closed.notify(queue: DispatchQueue.global(qos: .utility)) { continuation.resume() }
+            }
+        }
+    }
+
+    func complete() { closed.leave() }
+}
+
 final class NativeTransport: @unchecked Sendable {
     private let lock = NSLock()
     private let retryWakeup = DispatchSemaphore(value: 0)
     private var started = false
     private var stopped = false
+    private var gracefulClose: NativeControlClose?
     private var video: SocketChannel?
     private var control: SocketChannel?
     private var diagnostics = NativeVideoDiagnostics()
@@ -248,6 +290,7 @@ final class NativeTransport: @unchecked Sendable {
     private var heldInput = HeldInput()
     private static let maxInputPackets = 128
     private static let maxInputBytes = 512 * 1024
+    private static let releaseTimeout: DispatchTimeInterval = .milliseconds(200)
     #if DEBUG
     var testingBeforeControlWrite: (() -> Void)?
     #endif
@@ -256,13 +299,39 @@ final class NativeTransport: @unchecked Sendable {
     var onFailure: ((Error) -> Void)?
     var onDiagnostic: ((String) -> Void)?
     var startupDiagnostic: String { lock.lock(); defer { lock.unlock() }; return diagnostics.summary }
-    func stop() { _ = shutdownChannels() }
+    func stop() { shutdownChannels() }
 
-    private func shutdownChannels() -> Bool {
-        let channels: (SocketChannel?, SocketChannel?)? = lock.withLock {
+    /// Fence new input synchronously. The task completes when the owned sockets
+    /// have shut down, even if the control writer or peer cannot make progress.
+    @discardableResult
+    func stopGracefully() -> Task<Void, Never>? {
+        let request: (close: NativeControlClose, startWriter: SocketChannel?, new: Bool)? = lock.withLock {
+            if let gracefulClose { return (gracefulClose, nil, false) }
+            guard !stopped, let control else { return nil }
+            let close = NativeControlClose(deadline: .now() + Self.releaseTimeout)
+            gracefulClose = close
+            discardPendingInput()
+            guard !drainingInput else { return (close, nil, true) }
+            drainingInput = true
+            return (close, control, true)
+        }
+        guard let request else { stop(); return nil }
+        if request.new {
+            // A separate timer owns the deadline even while a send or the
+            // serial writer is blocked. Shutdown interrupts their socket I/O.
+            DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: request.close.deadline) { [weak self] in self?.stop() }
+            if let channel = request.startWriter {
+                inputQueue.async { [self, channel] in drainInput(channel) }
+            }
+        }
+        return request.close.completion
+    }
+
+    private func shutdownChannels(reporting error: Error? = nil) {
+        let channels: (SocketChannel?, SocketChannel?, NativeControlClose?)? = lock.withLock {
             guard !stopped else { return nil }
             stopped = true
-            let channels = (video, control)
+            let channels = (video, control, gracefulClose)
             video = nil
             control = nil
             discardPendingInput()
@@ -270,16 +339,17 @@ final class NativeTransport: @unchecked Sendable {
             heldInput = HeldInput()
             return channels
         }
-        guard let (video, control) = channels else { return false }
+        guard let (video, control, close) = channels else { return }
         retryWakeup.signal()
         video?.shutdown()
         control?.shutdown()
-        return true
+        close?.complete()
+        if close == nil, let error { onFailure?(error) }
     }
     var isStopped: Bool { lock.lock(); defer { lock.unlock() }; return stopped }
 
     private func fail(_ error: Error) {
-        if shutdownChannels() { onFailure?(error) }
+        shutdownChannels(reporting: error)
     }
 
     func send(_ event: AndroidInputEvent) { enqueue(ControlPacket(event)) }
@@ -290,7 +360,7 @@ final class NativeTransport: @unchecked Sendable {
 
     private func enqueue(_ packet: ControlPacket) {
         let channel: SocketChannel? = lock.withLock {
-            guard !stopped, !inputSaturated, let control else { return nil }
+            guard !stopped, gracefulClose == nil, !inputSaturated, let control else { return nil }
             let tail = pendingInput.last
             let replacesTail = packet.replacement != nil && packet.replacement == tail?.replacement
             let replacedBytes = replacesTail ? tail?.bytes.count ?? 0 : 0
@@ -321,34 +391,12 @@ final class NativeTransport: @unchecked Sendable {
     private func drainInput(_ channel: SocketChannel) {
         let overload = BridgeError.message("Android input fell behind and this session closed. Reopen the app to reconnect. Check Android before repeating an action.")
         while true {
-            let packet: ControlPacket? = lock.withLock {
-                guard !stopped, !inputSaturated, let packet = pendingInput.first else {
-                    drainingInput = false
-                    return nil
-                }
-                guard heldInput.canWrite(packet.transition) else {
-                    inputSaturated = true
-                    discardPendingInput()
-                    drainingInput = false
-                    return nil
-                }
-                pendingInput.removeFirst()
-                pendingInputBytes -= packet.bytes.count
-                writingInputBytes = packet.bytes.count
-                return packet
-            }
-            guard let packet else {
-                let releases: Data? = lock.withLock {
-                    guard !stopped, inputSaturated else { return nil }
-                    return heldInput.releasePackets(width: diagnostics.width, height: diagnostics.height)
-                }
-                if let releases {
-                    // Give already transmitted downs a bounded chance to end on
-                    // the same control connection before closing the session.
-                    let budget = SocketBudget(deadline: .now() + .milliseconds(200), isStopped: { [self] in isStopped })
-                    try? channel.write(releases, budget: budget)
-                    fail(overload)
-                }
+            guard let work = nextControlWork() else { return }
+            let packet: ControlPacket
+            switch work {
+            case .packet(let next): packet = next
+            case let .finish(releases, close):
+                finishControl(channel, releases: releases, request: close, overload: overload)
                 return
             }
 
@@ -357,11 +405,13 @@ final class NativeTransport: @unchecked Sendable {
             #endif
             let budget = SocketBudget(deadline: .now() + .seconds(2), isStopped: { [self] in isStopped })
             do {
-                try channel.write(packet.bytes, budget: budget)
+                let transmitted = try channel.write(packet.bytes, budget: budget) { [self] send in
+                    lock.withLock { !stopped && gracefulClose == nil ? send() : nil }
+                }
                 lock.withLock {
                     guard !stopped else { return }
                     writingInputBytes = 0
-                    heldInput.record(packet.transition)
+                    if transmitted { heldInput.record(packet.transition) }
                 }
             } catch {
                 let saturated = lock.withLock { inputSaturated }
@@ -370,6 +420,47 @@ final class NativeTransport: @unchecked Sendable {
                 return
             }
         }
+    }
+
+    private func nextControlWork() -> ControlWriterWork? {
+        lock.withLock {
+            if !stopped {
+                if gracefulClose == nil, !inputSaturated, let packet = pendingInput.first {
+                    if heldInput.canWrite(packet.transition) {
+                        pendingInput.removeFirst()
+                        pendingInputBytes -= packet.bytes.count
+                        writingInputBytes = packet.bytes.count
+                        return .packet(packet)
+                    }
+                    inputSaturated = true
+                    discardPendingInput()
+                }
+                if gracefulClose != nil || inputSaturated {
+                    // Keep writer admission closed while the final bytes are sent.
+                    return .finish(heldInput.releasePackets(width: diagnostics.width, height: diagnostics.height), gracefulClose)
+                }
+            }
+            drainingInput = false
+            return nil
+        }
+    }
+
+    private func finishControl(_ channel: SocketChannel, releases: Data, request: NativeControlClose?, overload: Error) {
+        let deadline = request?.deadline ?? (.now() + Self.releaseTimeout)
+        let budget = SocketBudget(deadline: deadline, isStopped: { [self] in isStopped })
+        if request == nil {
+            _ = try? channel.write(releases, budget: budget)
+            fail(overload)
+            return
+        }
+        do {
+            try channel.write(releases, budget: budget)
+            try budget.check()
+            // The pinned server reads CONTROL to EOF. Send FIN in order after
+            // the releases and let the peer finish before closing its video.
+            if channel.finishWriting() { return }
+        } catch { /* The deadline or broken socket can end the grace period. */ }
+        stop()
     }
 
     func start(port: UInt16, package: String?, timeout: DispatchTimeInterval = .seconds(6)) async throws {
