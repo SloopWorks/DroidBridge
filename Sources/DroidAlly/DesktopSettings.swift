@@ -231,7 +231,8 @@ import DroidAllyCore
             quickEnabled.state = quick.enabled ? .on : .off
             quickTarget.selectItem(at: QuickAccessController.Target.allCases.firstIndex(of: quick.target) ?? 0)
             setQuickAvailability(quickTarget, issue: quickAccessIssue)
-            setQuickAvailability(quickNow, issue: quickAccessIssue ?? savedTargetIssue)
+            let openingIssue = quick.isOpening ? QuickAccessController.openingMessage : nil
+            setQuickAvailability(quickNow, issue: quickAccessIssue ?? savedTargetIssue ?? openingIssue)
             setQuickAvailability(quickChoose, issue: quickAccessIssue ?? unsavedSelectionIssue)
             quickChoose.title = saveTitle
             quickSummary.stringValue = quick.target == .control ? "DroidAlly control app · \(quick.deviceName)" : (quick.target == .app ? "\(quick.appName) · \(quick.deviceName)" : "Current screen · \(quick.deviceName)")
@@ -239,6 +240,7 @@ import DroidAllyCore
             if !supported { quickStatus.stringValue = controlAppGuidance }
             else if waitingForDevice { quickStatus.stringValue = "\(targetSelection) Then choose \(saveTitle) to finish turning on automatic opening." }
             else if let issue = quick.persistenceIssue ?? (quick.enabled ? savedTargetIssue : nil) { quickStatus.stringValue = issue }
+            else if quick.enabled, let openingIssue { quickStatus.stringValue = openingIssue }
             else if quick.isSaving { quickStatus.stringValue = "Saving automatic opening settings…" }
             else if quick.checkingBackgroundService { quickStatus.stringValue = "Checking automatic opening after quit…" }
             else { quickStatus.stringValue = quick.message }

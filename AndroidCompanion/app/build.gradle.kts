@@ -17,8 +17,8 @@ android {
         applicationId = "com.sloopworks.droidally"
         minSdk = 33
         targetSdk = 35
-        versionCode = 13
-        versionName = "0.2.0"
+        versionCode = 14
+        versionName = "0.2.1"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     val signingPath = System.getenv("DROIDALLY_ANDROID_SIGNING")

@@ -3,8 +3,11 @@ package com.sloopworks.droidally
 import android.Manifest
 import android.app.Activity
 import android.app.AlertDialog
+import android.app.NotificationManager
+import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.content.ComponentName
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
@@ -30,6 +33,10 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.util.concurrent.Executors
 import java.util.concurrent.Future
+
+private const val DIAGNOSTICS_EXPORT_REQUEST = 203
+private const val DIAGNOSTICS_EXPORT_STATE = "diagnostic_export"
+private const val DIAGNOSTICS_MAX_BYTES = 65_536
 
 /** Phone controls acknowledge local work immediately and reserve success for peer receipts. */
 class MainActivity : Activity() {
@@ -105,6 +112,7 @@ class MainActivity : Activity() {
         window.navigationBarColor = getColor(R.color.bridge_background)
         window.decorView.systemUiVisibility = if (resources.getBoolean(R.bool.bridge_light_bars)) View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR else 0
         store = BridgeStore.get(this); tab = savedInstanceState?.getString("tab") ?: intent.getStringExtra("tab").takeIf { it in listOf("Home", "Apps", "Sharing", "Settings") } ?: "Home"; query = savedInstanceState?.getString("query") ?: ""
+        diagnosticExport = savedInstanceState?.getByteArray(DIAGNOSTICS_EXPORT_STATE)?.takeIf { it.size in 1..DIAGNOSTICS_MAX_BYTES }
         shell(); showTab()
         if (intent.action == Intent.ACTION_SEND || intent.action == Intent.ACTION_SEND_MULTIPLE) pendingShare = intent
     }
@@ -124,7 +132,12 @@ class MainActivity : Activity() {
     }
     override fun onPause() { handler.removeCallbacks(refresh); super.onPause() }
     override fun onDestroy() { alive = false; handler.removeCallbacks(homeConnectionTimeout); pairingDialog?.dismiss(); activeDialog?.dismiss(); activeDialog = null; releaseRequest?.cancel(); releaseWork.shutdownNow(); preparation?.cancel(true); work.shutdownNow(); imageWork.shutdownNow(); fileWork.shutdownNow(); super.onDestroy() }
-    override fun onSaveInstanceState(outState: Bundle) { outState.putString("tab", tab); outState.putString("query", query); super.onSaveInstanceState(outState) }
+    override fun onSaveInstanceState(outState: Bundle) {
+        outState.putString("tab", tab)
+        outState.putString("query", query)
+        diagnosticExport?.let { outState.putByteArray(DIAGNOSTICS_EXPORT_STATE, it) }
+        super.onSaveInstanceState(outState)
+    }
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
     private fun text(value: String, size: Float = 16f, bold: Boolean = false) = TextView(this).apply {
         text = value; textSize = size; setTextColor(getColor(R.color.bridge_on_surface)); setPadding(0, dp(4), 0, dp(8)); if (bold) setTypeface(typeface, android.graphics.Typeface.BOLD)
@@ -381,7 +394,11 @@ class MainActivity : Activity() {
         if (pendingRequests.size >= 32) { announce("Too many unresolved actions. Check Mac outcomes and Recent actions before retrying."); return }
         pendingRequests[key] = "admitting"
         val receiverName = trusts.optJSONObject(target)?.optString("name", "Mac") ?: "Mac"; announce("Waiting for $receiverName · $description")
-        work.execute { val r = runCatching { require(store.trusted().has(target)) { "Mac is no longer trusted" }; store.phoneCommand(kind, payload, target) }
+        work.execute { val r = runCatching {
+            require(store.trusted().has(target)) { "Mac is no longer trusted" }
+            require(kind != "set_profile" || store.peerStatus(target).optBoolean("connected")) { "Reconnect this Mac before changing its profile" }
+            store.phoneCommand(kind, payload, target)
+        }
             handler.post { r.onSuccess { id -> pendingRequests[key] = id; announce("Queued for $receiverName · $description. Completion not confirmed yet."); snapshot() }.onFailure { pendingRequests.remove(key); announce("Action submission not confirmed. Check Recent actions and the Mac before retrying: ${it.message?.take(180) ?: "check the selected Mac"}") } } }
     }
     private fun action(label: String, kind: String, payload: JSONObject, description: String = label) = button(label, primary = kind == "open_app") { send(kind, payload, description) }.apply { isEnabled = selected != null && store.running }
@@ -463,17 +480,37 @@ class MainActivity : Activity() {
     private fun pair() {
         if (!store.running) { announce("Start the connection service first"); return }
         clearHomeConnectionAction(followsConnection = true)
-        store.startPairing(); val deadline = android.os.SystemClock.elapsedRealtime() + 120000
+        val deadline = SystemClock.elapsedRealtime() + 120_000
+        val attempt = store.startPairing()
         val uri = store.pairingUri()
         val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(16), dp(12), dp(16), dp(12)) }
         box.addView(text("On your Mac, open DroidAlly → Devices → Pair Companion. Scan this QR, import its image, or paste the pairing link. Approve the same Mac name and comparison code here. This QR is for companion sharing. For Wireless debugging, scan the Mac’s QR from Android Settings."))
         val matrix = com.google.zxing.qrcode.QRCodeWriter().encode(uri, com.google.zxing.BarcodeFormat.QR_CODE, 600, 600); val bitmap = Bitmap.createBitmap(600, 600, Bitmap.Config.ARGB_8888)
         for (y in 0 until 600) for (x in 0 until 600) bitmap.setPixel(x, y, if (matrix[x, y]) Color.BLACK else Color.WHITE)
-        box.addView(ImageView(this).apply { setImageBitmap(bitmap); contentDescription = "Temporary pairing QR code"; adjustViewBounds = true }, LinearLayout.LayoutParams(-1, dp(240)))
+        val image = ImageView(this).apply { setImageBitmap(bitmap); contentDescription = "Temporary pairing QR code"; adjustViewBounds = true }
+        box.addView(image, LinearLayout.LayoutParams(-1, dp(240)))
         val countdown = text("Expires in 120 seconds"); box.addView(countdown)
-        box.addView(button("Copy pairing link") { getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("DroidAlly pairing", uri).apply { description.extras = android.os.PersistableBundle().apply { putBoolean("android.content.extra.IS_SENSITIVE", true) } }); announce("Temporary pairing link copied") })
+        fun secondsRemaining() = pairingSecondsRemaining(deadline, SystemClock.elapsedRealtime(), store.pairing() == attempt)
+        val restart = "Close this dialog and choose Pair a new Mac for a fresh code."
+        val copy = button("Copy pairing link") {
+            if (secondsRemaining() == 0L) { announce("Pairing link expired or was replaced. $restart"); return@button }
+            getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("DroidAlly pairing", uri).apply {
+                description.extras = android.os.PersistableBundle().apply { putBoolean("android.content.extra.IS_SENSITIVE", true) }
+            })
+            announce("Temporary pairing link copied")
+        }
+        box.addView(copy)
         val dialog = AlertDialog.Builder(this).setTitle("Pair a trusted Mac").setView(ScrollView(this).apply { addView(box) }).setNegativeButton("Cancel pairing") { _, _ -> store.denyPair() }.create()
-        val timer = object : Runnable { override fun run() { val seconds = ((deadline - android.os.SystemClock.elapsedRealtime()) / 1000).coerceAtLeast(0); countdown.text = if (seconds > 0) "Expires in $seconds seconds" else "Pairing expired. Start again."; if (seconds > 0 && dialog.isShowing) handler.postDelayed(this, 1000) } }
+        val timer = object : Runnable {
+            override fun run() {
+                val seconds = secondsRemaining()
+                val current = seconds > 0
+                countdown.text = if (current) "Expires in $seconds seconds" else "The pairing code is no longer active. $restart"
+                copy.isEnabled = current
+                image.visibility = if (current) View.VISIBLE else View.GONE
+                if (current && dialog.isShowing) handler.postDelayed(this, (deadline - SystemClock.elapsedRealtime()).coerceIn(0L, 1_000L))
+            }
+        }
         dialog.setOnCancelListener { store.denyPair() }
         dialog.setOnDismissListener {
             if (pairingDialog === dialog) pairingDialog = null
@@ -767,7 +804,31 @@ class MainActivity : Activity() {
             }
         }
     }
-    private fun notificationAccess() = Settings.Secure.getString(contentResolver, "enabled_notification_listeners")?.split(':')?.any { it.startsWith("$packageName/") } == true
+    private fun notificationListener() = ComponentName(this, BridgeNotifications::class.java)
+    private fun notificationAccess() = getSystemService(NotificationManager::class.java)
+        .isNotificationListenerAccessGranted(notificationListener())
+
+    private fun openSystemActivity(intent: Intent): Boolean = try {
+        startActivity(intent)
+        true
+    } catch (_: ActivityNotFoundException) {
+        false
+    } catch (_: SecurityException) {
+        false
+    }
+
+    private fun reviewNotificationAccess() {
+        val restricted = "If Android shows Restricted setting, verify your copy of DroidAlly, then look under App info → More → Allow restricted settings. If a device policy prevents access, leave sharing off or check with your administrator."
+        AlertDialog.Builder(this).setTitle("Notification access")
+            .setMessage("Android grants broad notification access. DroidAlly shares supported public notifications only with Macs you allow. Sensitive, hidden and ongoing notifications are excluded by default.\n\n$restricted")
+            .setPositiveButton("Open Android settings") { _, _ ->
+                val details = Intent(Settings.ACTION_NOTIFICATION_LISTENER_DETAIL_SETTINGS)
+                    .putExtra(Settings.EXTRA_NOTIFICATION_LISTENER_COMPONENT_NAME, notificationListener().flattenToString())
+                if (!openSystemActivity(details) && !openSystemActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))) {
+                    announce("Open Android Settings → Apps → Special app access → Notification access to review DroidAlly. $restricted")
+                }
+            }.setNegativeButton("Cancel", null).showAccessible()
+    }
     private fun settings() {
         card("Trusted Macs", "Choose the receiver at the top. Forgetting stops future access; saved copies on a Mac are not erased.") {
             if (trusts.length() == 0) addView(text("No trusted Macs. Pair from Home."))
@@ -780,16 +841,14 @@ class MainActivity : Activity() {
             addView(CheckBox(this@MainActivity).apply { text = "Allow explicit clipboard and text sharing"; minHeight = dp(48); isChecked = store.setting("clipboard_enabled"); setOnCheckedChangeListener { _, checked -> store.setting("clipboard_enabled", checked, Unit) } })
             addView(text("Android notification access: ${if (notificationAccess()) "Granted" else "Not granted"}"))
             addView(CheckBox(this@MainActivity).apply { text = "Enable notification sharing"; minHeight = dp(48); isChecked = store.setting("notifications_enabled"); setOnCheckedChangeListener { _, value -> store.setting("notifications_enabled", value, Unit); announce(if (value) "Sharing enabled; grant Android access and select each Mac above." else "New notification sharing stopped") } })
-            addView(button("Review Android notification access") { AlertDialog.Builder(this@MainActivity).setTitle("Notification access").setMessage("Android grants broad notification access. DroidAlly shares supported public notifications only with Macs you allow. Sensitive, hidden and ongoing notifications are excluded by default.").setPositiveButton("Open Android settings") { _, _ -> startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) }.setNegativeButton("Cancel", null).showAccessible() })
+            addView(button("Review Android notification access") { reviewNotificationAccess() })
             addView(text("Connection notification permission: ${if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) "Granted" else "Not granted"}. This does not permit reading notifications.", 14f))
         }
         val battery = if (health.isNull("battery_percent") || !health.has("battery_percent")) "Unknown" else "${health.optInt("battery_percent")}%"
         val charging = if (health.isNull("charging") || !health.has("charging")) "Charging unknown" else if (health.optBoolean("charging")) "Charging" else "Not charging"
         val thermal = if (health.isNull("thermal_status") || !health.has("thermal_status")) "Unknown" else when (health.optInt("thermal_status")) { 0 -> "Normal"; 1 -> "Light"; 2 -> "Moderate"; 3 -> "Severe"; 4 -> "Critical"; 5 -> "Emergency"; 6 -> "Shutdown"; else -> "Unknown" }
         card("Phone health", "Battery: $battery · $charging\nThermal: $thermal\nNetwork: ${if (health.isNull("network_class")) "Unknown" else health.optString("network_class", "Unknown")}\nObserved: ${health.optString("observed_at", "Not reported")}")
-        card("Connection profile", "Video changes apply to newly opened Mac windows. Existing windows keep their settings. No Android global battery/network settings change.") {
-            val group = RadioGroup(this@MainActivity); listOf("Balanced — recommended" to "balanced", "Responsive — higher quality and resource use" to "responsive", "Battery — reduced video and background work" to "battery").forEach { (label, value) -> group.addView(RadioButton(this@MainActivity).apply { text = label; minHeight = dp(48); isChecked = peer.optString("profile", "balanced") == value; setOnClickListener { send("set_profile", JSONObject().put("profile", value), "Use $value profile for new windows") } }) }; addView(group)
-        }
+        connectionProfiles()
         card("Get DroidAlly for Mac", "On your Mac, download the official release, open its DMG, copy DroidAlly to Applications, then pair this phone. Android cannot install or approve Mac software. Check architecture, checksum and signing notes.") {
             addView(text(releaseMetadata?.summary() ?: releaseMessage, 14f))
             addView(button(if (releaseLoading) "Checking official installer…" else "Refresh Mac installer details") { refreshRelease() }.apply { isEnabled = !releaseLoading })
@@ -808,7 +867,83 @@ class MainActivity : Activity() {
         card("Diagnostics", "Scoped versions, permissions, battery, thermal and connection facts. No files, clipboard, notifications, hardware IDs or credentials.") {
             if (CompanionDiagnostics.available) addView(button("Open developer debug drawer") { CompanionDiagnostics.open(this@MainActivity) })
             addView(button("Show diagnostics") { work.execute { val report = store.status().toString(2); handler.post { AlertDialog.Builder(this@MainActivity).setTitle("Device diagnostics").setMessage(report).setPositiveButton("Close", null).showAccessible() } } })
-            addView(button("Export redacted diagnostics…") { work.execute { val bytes = store.status().toString(2).toByteArray(); handler.post { if (bytes.size > 65536) announce("Diagnostic report exceeded its safe size limit") else { diagnosticExport = bytes; startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).setType("application/json").addCategory(Intent.CATEGORY_OPENABLE).putExtra(Intent.EXTRA_TITLE, "DroidAlly-diagnostics.json"), 203) } } } })
+            addView(button("Export redacted diagnostics…") { exportDiagnostics() })
+        }
+    }
+    private fun exportDiagnostics() {
+        if (diagnosticExport != null) return
+        work.execute {
+            val report = runCatching { store.status().toString(2).toByteArray() }
+            handler.post {
+                if (!alive || diagnosticExport != null) return@post
+                val bytes = report.getOrElse { announce("Could not prepare diagnostics. Try Export redacted diagnostics again."); return@post }
+                if (bytes.size !in 1..DIAGNOSTICS_MAX_BYTES) { announce("Diagnostic report exceeded its safe size limit."); return@post }
+                diagnosticExport = bytes
+                val picker = Intent(Intent.ACTION_CREATE_DOCUMENT).setType("application/json").addCategory(Intent.CATEGORY_OPENABLE)
+                    .putExtra(Intent.EXTRA_TITLE, "DroidAlly-diagnostics.json")
+                try {
+                    startActivityForResult(picker, DIAGNOSTICS_EXPORT_REQUEST)
+                } catch (_: ActivityNotFoundException) {
+                    diagnosticExport = null
+                    announce("Android couldn’t open a save location. Use Show diagnostics to view the report.")
+                } catch (_: SecurityException) {
+                    diagnosticExport = null
+                    announce("Android blocked the save dialog. Use Show diagnostics to view the report.")
+                }
+            }
+        }
+    }
+
+    private fun finishDiagnosticsExport(resultCode: Int, uri: Uri?) {
+        val bytes = diagnosticExport
+        diagnosticExport = null
+        if (resultCode != RESULT_OK) return
+        if (bytes == null || uri?.scheme != "content") {
+            announce("Diagnostics couldn’t be exported. Choose Export redacted diagnostics and select a save location again.")
+            return
+        }
+        work.execute {
+            val result = runCatching { checkNotNull(contentResolver.openOutputStream(uri)).use { it.write(bytes) } }
+            handler.post { if (alive) announce(if (result.isSuccess) "Redacted diagnostics exported." else "Could not save diagnostics. Choose another save location and try again.") }
+        }
+    }
+    private fun connectionProfiles() {
+        val trust = selected
+        val connected = peer.optBoolean("connected")
+        val available = canChangeConnectionProfile(trust, selected, store.running, connected)
+        val blocker = when {
+            trust == null -> "Pair and choose a trusted Mac to change its connection profile."
+            !store.running -> "Start the connection service on Home to change this Mac’s profile."
+            !connected -> "Reconnect ${name()} to change its profile."
+            else -> null
+        }
+        val confirmed = peer.optString("profile")
+        card("Connection profile", "The selected profile is the Mac’s last reported value. Changes apply to newly opened Mac windows.") {
+            blocker?.let { addView(text(it, 14f)) }
+            val profiles = listOf("Balanced — recommended" to "balanced", "Responsive — higher quality and resource use" to "responsive", "Battery — reduced video and background work" to "battery")
+            val group = RadioGroup(this@MainActivity)
+            var confirmedId = View.NO_ID
+            profiles.forEach { (label, value) ->
+                val radio = RadioButton(this@MainActivity).apply {
+                    id = View.generateViewId()
+                    text = label
+                    minHeight = dp(48)
+                    isEnabled = available
+                    setOnClickListener {
+                        group.check(confirmedId)
+                        if (!canChangeConnectionProfile(trust, selected, store.running, peer.optBoolean("connected"))) {
+                            announce("Connect the intended Mac before changing its profile.")
+                            snapshot()
+                        } else if (value != confirmed) {
+                            send("set_profile", JSONObject().put("profile", value), "Use $value profile for new windows", trust)
+                        }
+                    }
+                }
+                group.addView(radio)
+                if (value == confirmed) confirmedId = radio.id
+            }
+            group.check(confirmedId)
+            addView(group)
         }
     }
     private fun refreshRelease() {
@@ -830,7 +965,8 @@ class MainActivity : Activity() {
     private fun formatBytes(n: Long) = when { n < 1024 -> "$n B"; n < 1048576 -> "${n / 1024} KiB"; else -> String.format(java.util.Locale.ROOT, "%.1f MiB", n / 1048576.0) }
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
-        if (resultCode != RESULT_OK || data == null) { if (requestCode == 202) savingTransfer = null; if (requestCode == 203) diagnosticExport = null; return }
+        if (requestCode == DIAGNOSTICS_EXPORT_REQUEST) { finishDiagnosticsExport(resultCode, data?.data); return }
+        if (resultCode != RESULT_OK || data == null) { if (requestCode == 202) savingTransfer = null; return }
         if (requestCode == 204) {
             val uris = data.clipData?.let { clip -> (0 until clip.itemCount).map { clip.getItemAt(it).uri } } ?: listOfNotNull(data.data)
             if (uris.isEmpty() || uris.size > 2 || uris.any { it.scheme != "content" }) { announce("Select one or two content files, 50 MiB each. Nothing was sent."); return }
@@ -839,7 +975,6 @@ class MainActivity : Activity() {
         }
         val uri = data.data ?: return
         if (requestCode == 202) { val id = savingTransfer ?: return; savingTransfer = null; work.execute { val r = runCatching { store.transfers.exportReceived(id, uri) }; handler.post { announce(if (r.isSuccess) "File saved to selected destination" else "Unable to save; inbox copy retained") } } }
-        if (requestCode == 203) { val bytes = diagnosticExport ?: return; diagnosticExport = null; work.execute { val r = runCatching { contentResolver.openOutputStream(uri)!!.use { it.write(bytes) } }; handler.post { announce(if (r.isSuccess) "Redacted diagnostics exported" else "Could not save diagnostics") } } }
     }
     private fun chooseShareReceiver(action: (String, String) -> Unit) {
         val ids = trusts.keys().asSequence().toList()

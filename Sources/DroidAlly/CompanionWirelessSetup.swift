@@ -8,6 +8,9 @@ import DroidAllyCore
     private var presentedUSBDevice: AndroidDevice?
     private let savedPhones = NSPopUpButton()
     private var profiles: [CompanionWirelessProfile] = []
+    private enum ProfileStatus { case unchecked, available, unavailable }
+    private var profileStatus = ProfileStatus.unchecked
+    private var profileLoadID: UUID?
     private let qrImage = NSImageView()
     private let qrButton = NSButton(title: "Show QR Code", target: nil, action: nil)
     private let usbButton = NSButton(title: "Use Connected USB Phone", target: nil, action: nil)
@@ -22,6 +25,9 @@ import DroidAllyCore
     private let connectButton = NSButton(title: "Connect", target: nil, action: nil)
     private let manual = NSStackView()
     private let saved = NSStackView()
+    private let savedActions = NSStackView()
+    private let savedStatus = NSTextField(wrappingLabelWithString: "")
+    private let retrySaved = NSButton(title: "Retry Saved Phones", target: nil, action: nil)
     private let status = NSTextField(wrappingLabelWithString: "Both devices must be on the same network.")
     private var operation: Task<Void, Never>?
     private var profileLoad: Task<Void, Never>?
@@ -48,7 +54,8 @@ import DroidAllyCore
         for (button, action) in [(qrButton, #selector(showQR)), (usbButton, #selector(useUSB)),
                                  (reconnectButton, #selector(reconnect)), (forgetButton, #selector(forget)),
                                  (manualButton, #selector(toggleManual)), (cancelButton, #selector(cancel)),
-                                 (pairButton, #selector(pair)), (connectButton, #selector(connect))] {
+                                 (pairButton, #selector(pair)), (connectButton, #selector(connect)),
+                                 (retrySaved, #selector(retryProfiles))] {
             button.target = self; button.action = action; button.bezelStyle = .rounded
         }
         qrButton.keyEquivalent = "\r"
@@ -59,10 +66,15 @@ import DroidAllyCore
         let actions = NSStackView(views: [qrButton, usbButton, cancelButton]); actions.spacing = 8
         saved.orientation = .vertical; saved.alignment = .leading; saved.spacing = 6
         savedPhones.setAccessibilityLabel("Saved Wi-Fi phones")
-        let savedActions = NSStackView(views: [savedPhones, reconnectButton, forgetButton]); savedActions.spacing = 8
+        for view in [savedPhones, reconnectButton, forgetButton] { savedActions.addArrangedSubview(view) }
+        savedActions.spacing = 8
         saved.addArrangedSubview(NSTextField(labelWithString: "Saved Wi-Fi phones"))
         saved.addArrangedSubview(savedActions)
-        saved.isHidden = true
+        saved.addArrangedSubview(savedStatus)
+        saved.addArrangedSubview(retrySaved)
+        savedStatus.widthAnchor.constraint(equalTo: saved.widthAnchor).isActive = true
+        savedStatus.setAccessibilityIdentifier("wireless.setup.saved.status")
+        retrySaved.setAccessibilityIdentifier("wireless.setup.saved.retry")
 
         address.placeholderString = "Pairing IP address:port"; address.setAccessibilityLabel("Wireless ADB pairing address")
         code.placeholderString = "Six-digit pairing code"; code.setAccessibilityLabel("Wireless ADB pairing code")
@@ -92,7 +104,7 @@ import DroidAllyCore
         }
         NSLayoutConstraint.activate([document.widthAnchor.constraint(equalTo: scroll.contentView.widthAnchor), content.leadingAnchor.constraint(equalTo: document.leadingAnchor, constant: 22), content.trailingAnchor.constraint(equalTo: document.trailingAnchor, constant: -22), content.topAnchor.constraint(equalTo: document.topAnchor, constant: 22), content.bottomAnchor.constraint(equalTo: document.bottomAnchor, constant: -22)])
         for view in content.arrangedSubviews where view !== manualButton { view.widthAnchor.constraint(equalTo: content.widthAnchor).isActive = true }
-        refreshUSBTarget()
+        updateControls()
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
@@ -101,19 +113,43 @@ import DroidAllyCore
         refreshUSBTarget()
         showWindow(nil)
         window?.makeKeyAndOrderFront(nil)
+        loadProfiles(showQRIfEmpty: true)
+    }
+
+    @objc private func retryProfiles() {
+        guard operation == nil, profileStatus == .unavailable, profileLoadID == nil else { return }
+        loadProfiles(showQRIfEmpty: false)
+    }
+
+    private func loadProfiles(showQRIfEmpty: Bool) {
         profileLoad?.cancel()
         profileLoad = Task { [weak self] in
             guard let self else { return }
-            await self.reloadProfiles()
-            guard !Task.isCancelled, self.window?.isVisible == true, self.operation == nil,
+            let loaded = await self.reloadProfiles()
+            guard loaded, showQRIfEmpty, !Task.isCancelled, self.window?.isVisible == true, self.operation == nil,
                   self.profiles.isEmpty, self.presentedUSBDevice == nil, self.manual.isHidden else { return }
             self.showQR()
         }
     }
 
-    private func reloadProfiles() async {
-        let list = (try? await CompanionWirelessReconnect.shared.profiles()) ?? []
-        guard !Task.isCancelled else { return }
+    private func reloadProfiles() async -> Bool {
+        guard !Task.isCancelled else { return false }
+        let id = UUID()
+        profileLoadID = id
+        updateControls()
+        defer {
+            if profileLoadID == id {
+                profileLoadID = nil
+                updateControls()
+            }
+        }
+        let list: [CompanionWirelessProfile]
+        do { list = try await CompanionWirelessReconnect.shared.profiles() }
+        catch {
+            if !Task.isCancelled, profileLoadID == id { profileStatus = .unavailable }
+            return false
+        }
+        guard !Task.isCancelled, profileLoadID == id else { return false }
         let previous = selectedProfile?.serviceInstance
         profiles = list
         savedPhones.removeAllItems()
@@ -123,8 +159,8 @@ import DroidAllyCore
         }
         if let previous, let index = profiles.firstIndex(where: { $0.serviceInstance == previous }) { savedPhones.selectItem(at: index) }
         else if !profiles.isEmpty { savedPhones.selectItem(at: 0) }
-        saved.isHidden = profiles.isEmpty
-        updateControls()
+        profileStatus = .available
+        return true
     }
 
     private var selectedProfile: CompanionWirelessProfile? {
@@ -152,7 +188,7 @@ import DroidAllyCore
             try Task.checkCancellation()
             do {
                 let connected = try await CompanionWirelessReconnect.shared.connectNow(adb: self.tools.adb, pairing: pairing)
-                await self.reloadProfiles()
+                _ = await self.reloadProfiles()
                 try Task.checkCancellation()
                 self.showConnected(connected.serial)
             } catch is CancellationError { throw CancellationError() }
@@ -185,7 +221,7 @@ import DroidAllyCore
             let result = try await CompanionWirelessReconnect.connectUsingUSB(adb: self.tools.adb, serial: usbDevice.serial)
             try Task.checkCancellation()
             try await CompanionWirelessReconnect.shared.remember(serviceInstance: result.serviceInstance, label: usbDevice.model, connection: result.connection)
-            await self.reloadProfiles()
+            _ = await self.reloadProfiles()
             self.showConnected(result.connection.serial)
         }
     }
@@ -211,7 +247,7 @@ import DroidAllyCore
     }
 
     @objc private func reconnect() {
-        guard let profile = selectedProfile else { return }
+        guard profileStatus == .available, profileLoadID == nil, let profile = selectedProfile else { return }
         start("Looking for the saved phone. Keep Wireless debugging on and join the same network.") {
             let connected = try await CompanionWirelessReconnect.shared.connectNow(adb: self.tools.adb, serviceInstance: profile.serviceInstance)
             try Task.checkCancellation()
@@ -220,10 +256,10 @@ import DroidAllyCore
     }
 
     @objc private func forget() {
-        guard let profile = selectedProfile else { return }
+        guard profileStatus == .available, profileLoadID == nil, let profile = selectedProfile else { return }
         start("Removing this phone from DroidAlly’s saved list…") {
             try await CompanionWirelessReconnect.shared.forget(serviceInstance: profile.serviceInstance)
-            await self.reloadProfiles()
+            _ = await self.reloadProfiles()
             try Task.checkCancellation()
             self.status.stringValue = "Removed from DroidAlly. To revoke debugging access, forget this Mac in Android’s Wireless debugging settings."
         }
@@ -261,7 +297,7 @@ import DroidAllyCore
                     self.status.stringValue = "Paired. Finding the phone’s Wi-Fi connection…"
                     do {
                         let connected = try await CompanionWirelessReconnect.shared.connectNow(adb: self.tools.adb, pairing: pairing, discoveryTimeout: 5)
-                        await self.reloadProfiles()
+                        _ = await self.reloadProfiles()
                         try Task.checkCancellation()
                         self.showConnected(connected.serial)
                         return
@@ -304,9 +340,19 @@ import DroidAllyCore
         for button in [qrButton, pairButton, connectButton] { button.isEnabled = idle }
         refreshUSBTarget()
         for field in [address, code, connection] { field.isEnabled = idle }
-        reconnectButton.isEnabled = idle && selectedProfile != nil
-        forgetButton.isEnabled = idle && selectedProfile != nil
-        savedPhones.isEnabled = idle
+        let loading = profileLoadID != nil
+        let canUseSaved = idle && !loading && profileStatus == .available && selectedProfile != nil
+        reconnectButton.isEnabled = canUseSaved
+        forgetButton.isEnabled = canUseSaved
+        savedPhones.isEnabled = canUseSaved
+        saved.isHidden = !loading && profileStatus == .available && profiles.isEmpty
+        savedActions.isHidden = profiles.isEmpty
+        savedStatus.isHidden = !loading && profileStatus == .available
+        savedStatus.stringValue = loading || profileStatus == .unchecked
+            ? "Checking saved Wi-Fi phones…"
+            : "Couldn’t read saved Wi-Fi phones. Retry, or use Manual Setup for a one-time connection."
+        retrySaved.isHidden = profileStatus != .unavailable
+        retrySaved.isEnabled = idle && !loading && profileStatus == .unavailable
         cancelButton.isEnabled = !idle
     }
 

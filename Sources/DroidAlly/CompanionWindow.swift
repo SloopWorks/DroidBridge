@@ -1131,6 +1131,9 @@ struct CompanionAppPresentation {
                 if result.output.contains("INSTALL_FAILED_UPDATE_INCOMPATIBLE") {
                     throw CompanionBoundaryError("companion_signer_mismatch", "Android rejected this update because its signing identity differs from the installed app. Use the companion update from the same release channel to keep your pairing.")
                 }
+                if result.output.contains("INSTALL_FAILED_VERSION_DOWNGRADE") {
+                    throw CompanionBoundaryError("companion_newer_installed", "This phone already has a newer DroidAlly companion. Keep it installed and update DroidAlly on this Mac before trying again.")
+                }
                 throw CompanionBoundaryError("companion_install_failed", "Android did not confirm installation. Unlock it, check for a prompt and available storage, then try again.")
             }
             self.companionInstallation = .installed

@@ -14,6 +14,7 @@ import DroidAllyCore
     var message = ""
     private(set) var shortcutIssue: String?
     var isOpening: Bool { task != nil }
+    static let openingMessage = "Opening Quick Access…"
     private(set) var preferences = QuickOpenPreferences()
     private var saveTask: Task<Void, Never>?
     private var backgroundServiceTask: Task<Void, Never>?
@@ -192,24 +193,31 @@ import DroidAllyCore
             $0.descriptor.device.serial == serial && $0.descriptor.configuration.mirrorDeviceScreen && ($0.state == .running || $0.state == .starting)
         })?.descriptor.id : nil
         task = Task { [weak self, weak launcher] in
-            guard let self, let launcher else { return }
-            defer { self.task = nil }
+            guard let self else { return }
+            defer {
+                self.task = nil
+                launcher?.settingsWindowController?.refresh()
+            }
+            guard let launcher else { return }
+            @MainActor func requestIsCurrent() -> Bool {
+                !Task.isCancelled && !launcher.quitting && self.editGeneration == requestGeneration &&
+                    self.enabled && self.target == requestedTarget && self.serial == serial
+            }
+            guard requestIsCurrent() else { return }
             do {
                 try AndroidDiscovery.validateSerial(serial)
                 let result = try await ProcessRunner.run(launcher.toolchain.adb, arguments: ["devices", "-l"], environment: launcher.toolchain.environment, timeout: 4)
-                try Task.checkCancellation()
-                guard self.editGeneration == requestGeneration, self.enabled, self.target == requestedTarget, self.serial == serial, !launcher.quitting else { return }
+                guard requestIsCurrent() else { return }
                 guard let device = AndroidDiscovery.parseDevices(result.output).first(where: { $0.serial == serial }) else { self.fail("\(self.deviceName) is disconnected. Reconnect it, then choose Window → Quick Access to retry."); return }
                 guard device.state == "device" else { self.fail(device.state == "unauthorized" ? "Allow USB debugging on \(self.deviceName), then choose Window → Quick Access to retry." : "\(self.deviceName) is \(device.state). Reconnect it, then choose Window → Quick Access to retry."); return }
-                guard await DeviceReadiness.isReady(device: device, toolchain: launcher.toolchain) else { self.fail("\(self.deviceName) is still starting. Wait for Android, then choose Window → Quick Access to retry."); return }
-                try Task.checkCancellation()
-                guard self.editGeneration == requestGeneration, self.enabled, self.target == requestedTarget, self.serial == serial, !launcher.quitting else { return }
+                let ready = await DeviceReadiness.isReady(device: device, toolchain: launcher.toolchain)
+                guard requestIsCurrent() else { return }
+                guard ready else { self.fail("\(self.deviceName) is still starting. Wait for Android, then choose Window → Quick Access to retry."); return }
                 if requestedTarget == .app {
                     guard let requestedPackage else { self.fail("Choose an Android app in Settings → General."); return }
                     try AndroidDiscovery.validatePackage(requestedPackage)
                     let apps = try await launcher.discovery.applications(device: device)
-                    try Task.checkCancellation()
-                    guard self.editGeneration == requestGeneration, self.enabled, self.target == requestedTarget, self.package == requestedPackage, self.serial == serial, !launcher.quitting else { return }
+                    guard requestIsCurrent(), self.package == requestedPackage else { return }
                     guard apps.contains(where: { $0.packageName == requestedPackage }) else { self.fail("\(requestedName) is no longer available on \(self.deviceName). Choose another app in Settings → General."); return }
                     guard launcher.appLaunchTask == nil else { self.fail("Another app is opening. Wait for it to finish, then choose Window → Quick Access to retry."); return }
                     launcher.openApp(device: device, app: AndroidApplication(packageName: requestedPackage, name: requestedName), backend: launcher.backend, host: host, admissionCheck: { [weak self] in
@@ -226,14 +234,15 @@ import DroidAllyCore
                     let session = await launcher.launch(device: device, app: AndroidApplication(packageName: "com.sloopworks.droidally.screen", name: "\(self.deviceName) — Current Screen"), configuration: config, readinessChecked: true, admissionCheck: { [weak self] in
                         guard let self, self.editGeneration == requestGeneration, self.enabled, self.target == .screen, self.serial == serial else { throw CancellationError() }
                     })
-                    guard !Task.isCancelled, self.editGeneration == requestGeneration, self.enabled, !launcher.quitting else { return }
+                    guard requestIsCurrent() else { return }
                     if session?.state == .stopped || session?.state == .stopping { return }
                     if session == nil || session?.state == .failed { self.fail("Couldn’t open the device screen. Open Sessions for details, then choose Window → Quick Access to retry.") }
 
                 }
             } catch is CancellationError { }
-            catch { guard !Task.isCancelled, !launcher.quitting else { return }; self.fail("Quick Access couldn’t open: \(String(error.localizedDescription.prefix(300))). Choose Window → Quick Access to retry.") }
+            catch { guard requestIsCurrent() else { return }; self.fail("Quick Access couldn’t open: \(String(error.localizedDescription.prefix(300))). Choose Window → Quick Access to retry.") }
         }
+        launcher.settingsWindowController?.refresh()
     }
     func stop() { task?.cancel(); backgroundServiceTask?.cancel(); pollTimer?.invalidate(); pollTimer = nil; hotKey.disable() }
     func stopAndWait() async {

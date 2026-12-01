@@ -129,7 +129,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         }
     }
     func validateMenuItem(_ item:NSMenuItem)->Bool {
-        if item.action == #selector(openQuickAccess) { return launcher?.quickAccess.enabled == true && launcher?.isWrapper == false }
+        if item.action == #selector(openQuickAccess) {
+            guard let launcher else { return false }
+            let opening = launcher.quickAccess.isOpening
+            item.toolTip = opening ? QuickAccessController.openingMessage : nil
+            return launcher.quickAccess.enabled && !launcher.isWrapper && !launcher.quitting && !opening
+        }
         if item.action == #selector(findApp) {return launcher?.window?.isKeyWindow == true || (launcher?.sessions.isEmpty == true && launcher?.launchPreview == nil && launcher?.isWrapper == false)}
         if item.action == #selector(launchSelectedApp) || item.action == #selector(createSelectedMacApp) {
             guard let launcher, launcher.window?.isKeyWindow == true, launcher.launcherUI?.currentSection == .apps else { return false }
