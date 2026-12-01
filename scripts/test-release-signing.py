@@ -24,6 +24,8 @@ PREFLIGHT_CONFIG = {
     'DROIDALLY_NOTARY_PROFILE': 'fixture-profile',
 }
 IDENTITY_LISTING = '1) ' + ('0' * 40) + ' "Developer ID Application: Fixture (2XAXFD3872)"\n'
+PROBE_DETAILS = ('TeamIdentifier=2XAXFD3872\nAuthority=Developer ID Application: Fixture (2XAXFD3872)\n'
+                 'CodeDirectory v=20500 size=300 flags=0x10000(runtime) hashes=4+2\n')
 
 
 class ReleaseSigningTests(unittest.TestCase):
@@ -85,7 +87,8 @@ class ReleaseSigningTests(unittest.TestCase):
     def test_profile_failure_explains_recovery_without_revealing_command_output(self):
         output = 'fixture private diagnostic text'
         failure = subprocess.CalledProcessError(1, ['/usr/bin/xcrun'], output=output)
-        with patch('release_signing.run', side_effect=[IDENTITY_LISTING, failure]) as commands:
+        with patch('release_signing.run', side_effect=[IDENTITY_LISTING, failure]) as commands, \
+                patch('release_signing.verify_signing_access'):
             with self.assertRaisesRegex(ValueError, 'check the profile named by DROIDALLY_NOTARY_PROFILE') as error:
                 preflight(configuration(PREFLIGHT_CONFIG))
         self.assertEqual(commands.call_count, 2)
@@ -94,20 +97,89 @@ class ReleaseSigningTests(unittest.TestCase):
 
     def test_notarization_history_timeout_names_service_access(self):
         failure = subprocess.TimeoutExpired(['/usr/bin/xcrun'], 45)
-        with patch('release_signing.run', side_effect=[IDENTITY_LISTING, failure]):
+        with patch('release_signing.run', side_effect=[IDENTITY_LISTING, failure]), \
+                patch('release_signing.verify_signing_access'):
             with self.assertRaisesRegex(ValueError, 'history check timed out.*access to Apple'):
                 preflight(configuration(PREFLIGHT_CONFIG))
 
-    def test_preflight_reports_identity_and_history_without_claiming_signing_access(self):
+    def test_preflight_signs_and_verifies_a_disposable_probe_before_history(self):
+        executable = Path('/usr/bin/true')
+        original = digest(executable)
+        stages = []
+        probe = None
+
+        def command(argv, timeout=90):
+            nonlocal probe
+            if argv[0] == '/usr/bin/security':
+                stages.append('identity')
+                return IDENTITY_LISTING
+            if argv[0] == '/usr/bin/xcrun':
+                stages.append('history')
+                self.assertEqual(argv[1:5], ['notarytool', 'history', '--keychain-profile', 'fixture-profile'])
+                self.assertFalse(probe.exists())
+                return '{"history": []}'
+            self.assertEqual(argv[0], '/usr/bin/codesign')
+            if argv[1] == '--force':
+                stages.append('sign')
+                self.assertEqual(argv[2:-1], ['--sign', '0' * 40, '--timestamp=none', '--options',
+                                                'runtime', '--identifier', 'com.sloopworks.droidally.signing-probe'])
+                self.assertEqual(timeout, 15)
+                probe = argv[-1]
+                self.assertNotEqual(probe, executable)
+                self.assertEqual(digest(probe), original)
+                return ''
+            self.assertEqual(argv[-1], probe)
+            if argv[1] == '--verify':
+                stages.append('verify')
+                self.assertIn('--strict', argv)
+                self.assertIn('certificate leaf[subject.OU] = "2XAXFD3872"', argv[3])
+                return ''
+            self.assertEqual(argv[1:3], ['-d', '--verbose=4'])
+            stages.append('signature')
+            return PROBE_DETAILS
+
         output = StringIO()
         with patch.dict(os.environ, PREFLIGHT_CONFIG, clear=True), patch('sys.argv', ['release_signing.py', 'preflight']), \
-                patch('release_signing.run', side_effect=[IDENTITY_LISTING, '{"history": []}']) as commands, \
-                redirect_stdout(output):
+                patch('release_signing.run', side_effect=command), redirect_stdout(output):
             main()
-        self.assertEqual(commands.call_count, 2)
-        self.assertIn('Developer ID identity found', output.getvalue())
+        self.assertEqual(stages, ['identity', 'sign', 'verify', 'signature', 'history'])
+        self.assertEqual(digest(executable), original)
+        self.assertIn('Developer ID signed and verified a local probe', output.getvalue())
         self.assertIn('submission history is accessible', output.getvalue())
-        self.assertIn('Confirm signing key authorization', output.getvalue())
+
+    def test_signing_error_or_timeout_stops_preflight_and_removes_the_probe(self):
+        diagnostic = 'fixture private signing output'
+        for failure in [subprocess.CalledProcessError(1, ['/usr/bin/codesign'], output=diagnostic),
+                        subprocess.TimeoutExpired(['/usr/bin/codesign'], 15, output=diagnostic)]:
+            with self.subTest(failure=type(failure)), \
+                    patch('release_signing.run', side_effect=[IDENTITY_LISTING, failure]) as commands:
+                with self.assertRaisesRegex(ValueError, r'signing probe .*Unlock the login Keychain') as error:
+                    preflight(configuration(PREFLIGHT_CONFIG))
+                self.assertNotIn(diagnostic, str(error.exception))
+                self.assertEqual(commands.call_count, 2)
+                self.assertFalse(commands.call_args.args[0][-1].parent.exists())
+
+    def test_wrong_signing_team_stops_preflight_before_notary_history(self):
+        wrong_team = PROBE_DETAILS.replace('2XAXFD3872', 'AAAAAAAAAA')
+        with patch('release_signing.run', side_effect=[IDENTITY_LISTING, '', '', wrong_team]) as commands:
+            with self.assertRaisesRegex(ValueError, 'signing probe failed'):
+                preflight(configuration(PREFLIGHT_CONFIG))
+        self.assertEqual(commands.call_count, 4)
+
+    def test_release_verification_still_requires_a_secure_timestamp(self):
+        with patch('release_signing.run', side_effect=['', PROBE_DETAILS]):
+            with self.assertRaisesRegex(ValueError, 'missing a secure timestamp'):
+                verify('/fixture/release', '2XAXFD3872')
+
+    def test_hardened_runtime_can_share_flags_with_other_options(self):
+        details = PROBE_DETAILS.replace('0x10000(runtime)', '0x12000(library-validation,runtime)')
+        signature = details + 'Timestamp=Dec 1, 2026 at 12:00:00 AM\n'
+        with patch('release_signing.run', side_effect=['', signature]):
+            self.assertTrue(verify('/fixture/release', '2XAXFD3872')['hardened_runtime'])
+        signature = signature.replace('0x12000(library-validation,runtime)', '0x2000(library-validation)')
+        with patch('release_signing.run', side_effect=['', signature]):
+            with self.assertRaisesRegex(ValueError, 'missing hardened runtime'):
+                verify('/fixture/release', '2XAXFD3872')
 
     def test_real_adhoc_code_is_not_a_developer_id_release(self):
         with tempfile.TemporaryDirectory(prefix='droidally-signing-test-') as directory:

@@ -57,6 +57,24 @@ def configuration(environ=None):
     return {'mode': mode, 'identity': identity.upper(), 'team': team, 'profile': profile}
 
 
+def verify_signing_access(config):
+    recovery = ('Unlock the login Keychain and authorize codesign to use the selected '
+                'Developer ID key, then retry.')
+    try:
+        with tempfile.TemporaryDirectory(prefix='droidally-signing-probe-') as directory:
+            probe = Path(directory) / 'DroidAllySigningProbe'
+            shutil.copyfile('/usr/bin/true', probe)
+            probe.chmod(0o700)
+            run(['/usr/bin/codesign', '--force', '--sign', config['identity'],
+                 '--timestamp=none', '--options', 'runtime', '--identifier',
+                 'com.sloopworks.droidally.signing-probe', probe], timeout=15)
+            verify(probe, config['team'], require_timestamp=False)
+    except subprocess.TimeoutExpired:
+        raise ValueError('Developer ID signing probe timed out. ' + recovery) from None
+    except (OSError, ValueError, subprocess.CalledProcessError):
+        raise ValueError('Developer ID signing probe failed. ' + recovery) from None
+
+
 def preflight(config):
     if config['mode'] == 'adhoc':
         return
@@ -71,6 +89,7 @@ def preflight(config):
                for key, name in matches):
         raise ValueError('The selected Developer ID Application identity/private key is unavailable for the expected team. '
                          'Check the identity in the unlocked login Keychain and confirm DROIDALLY_SIGNING_IDENTITY matches its fingerprint.')
+    verify_signing_access(config)
     # Reads submission history only; detects missing/expired credentials before building.
     try:
         run(['/usr/bin/xcrun', 'notarytool', 'history', '--keychain-profile', config['profile'],
@@ -82,7 +101,7 @@ def preflight(config):
                          'DROIDALLY_NOTARY_PROFILE and its access to Apple’s notarization service, then retry.') from None
 
 
-def verify(path, team, hardened=True):
+def verify(path, team, hardened=True, *, require_timestamp=True):
     if not re.fullmatch(r'[A-Z0-9]{10}', team):
         raise ValueError('Invalid expected signing team')
     requirement = ('anchor apple generic and certificate leaf[subject.OU] = "' + team +
@@ -95,12 +114,15 @@ def verify(path, team, hardened=True):
     if ('TeamIdentifier=' + team + '\n' not in details or
             'Authority=Developer ID Application:' not in details or 'Signature=adhoc' in details):
         raise ValueError('Code does not have the expected Developer ID identity')
-    if hardened and '(runtime)' not in details:
-        raise ValueError('Executable is missing hardened runtime')
-    if not re.search(r'^Timestamp=.+$', details, re.MULTILINE):
+    if hardened:
+        flags = re.search(r'^CodeDirectory .*? flags=0x([0-9a-fA-F]+)\b', details, re.MULTILINE)
+        if not flags or not (int(flags[1], 16) & 0x10000):
+            raise ValueError('Executable is missing hardened runtime')
+    has_timestamp = re.search(r'^Timestamp=.+$', details, re.MULTILINE) is not None
+    if require_timestamp and not has_timestamp:
         raise ValueError('Developer ID signature is missing a secure timestamp')
     return {'team_id': team, 'developer_id': True, 'hardened_runtime': hardened,
-            'secure_timestamp': True}
+            'secure_timestamp': has_timestamp}
 
 
 def sign(path, config, disk_image=False, entitlements=None):
@@ -284,7 +306,7 @@ def main():
     if args.operation == 'preflight':
         preflight(config)
         if config['mode'] == 'developer-id':
-            print('Developer ID identity found. Apple submission history is accessible. Confirm signing key authorization before signing.')
+            print('Developer ID signed and verified a local probe. Apple submission history is accessible.')
     elif args.operation == 'source-revision':
         print(source_revision(Path(__file__).resolve().parents[1]))
     elif args.operation == 'sign' and args.path:

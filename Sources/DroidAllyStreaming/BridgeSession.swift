@@ -443,7 +443,9 @@ public final class BridgeSession {
         try Task.checkCancellation()
         try check(token)
         let scid = String(format:"%08x",UInt32.random(in:1...0x7fffffff))
-        let receipt = SessionReceipt(ownerPID:getpid(),serial:descriptor.device.serial,scid:scid)
+        let pid = getpid()
+        let receipt = SessionReceipt(ownerPID: pid, serial: descriptor.device.serial, scid: scid,
+                                     ownerStart: CompanionBrokerOwner.live(pid)?.start)
         let localReceipt = try receipt.save()
         let remote = receipt.remote
         var stagingAlias = canonicalAliasLease

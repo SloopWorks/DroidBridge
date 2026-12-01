@@ -66,8 +66,12 @@ export DROIDALLY_CORRESPONDING_SOURCES='/absolute/path/to/verified-runtime-sourc
 scripts/package.sh
 ```
 
-The script preflights credentials, signs nested code with hardened runtime and a
-secure timestamp, notarizes and staples the app and DMG, and checks Gatekeeper.
+Before building, the script signs and verifies a temporary executable using the
+selected Developer ID key, then checks access to Apple’s submission history. If
+the probe times out, unlock the login Keychain and authorize codesign to use that
+key before retrying. The probe uses a local signature without a secure timestamp.
+The release signs nested code with hardened runtime and a secure timestamp,
+notarizes and staples the app and DMG, and checks Gatekeeper.
 The release manifest requires committed source inputs. Commit the reviewed
 candidate before running this lane; verification records may remain untracked.
 The app embeds the frozen source commit before signing. Packaging refuses a

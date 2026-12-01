@@ -130,10 +130,52 @@ final class SessionRecoveryTests: XCTestCase {
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: receipts.path).count, 2)
         XCTAssertTrue(messages.contains { $0.contains("time") && $0.hasPrefix("Deferred") })
     }
+
+    func testReusedPIDDoesNotProtectAbandonedSessionAndExactLiveOwnerIsKept() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("droidally-owner-recovery-\(UUID().uuidString)")
+        let receipts = root.appendingPathComponent("receipts")
+        let calls = root.appendingPathComponent("calls")
+        let adb = root.appendingPathComponent("fixture-tool")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let current = try XCTUnwrap(CompanionBrokerOwner.live(getpid()))
+        XCTAssertGreaterThan(current.start, 1)
+        let abandoned = SessionReceipt(ownerPID: current.pid, serial: "fixture-reused", scid: "1111aaaa", ownerStart: current.start - 1)
+        let live = SessionReceipt(ownerPID: current.pid, serial: "fixture-live", scid: "1111bbbb", ownerStart: current.start)
+        let legacy = SessionReceipt(ownerPID: current.pid, serial: "fixture-legacy", scid: "1111cccc")
+        let abandonedURL = try abandoned.save(directory: receipts)
+        let liveURL = try live.save(directory: receipts)
+        let legacyURL = try legacy.save(directory: receipts)
+        XCTAssertEqual(try JSONDecoder().decode(SessionReceipt.self, from: Data(contentsOf: liveURL)).ownerStart, current.start)
+        XCTAssertNil(try JSONDecoder().decode(SessionReceipt.self, from: Data(contentsOf: legacyURL)).ownerStart)
+        let script = """
+        #!/bin/sh
+        printf '%s\\n' "$*" >> '\(calls.path)'
+        case "$*" in
+          'devices -l') printf 'List of devices attached\\nfixture-reused device\\nfixture-live device\\nfixture-legacy device\\n' ;;
+          'forward --list') printf 'fixture-reused tcp:42000 localabstract:scrcpy_1111aaaa\\nfixture-live tcp:42001 localabstract:scrcpy_1111bbbb\\nfixture-legacy tcp:42002 localabstract:scrcpy_1111cccc\\n' ;;
+          '-s fixture-reused forward --remove tcp:42000' | '-s fixture-reused shell rm -f /data/local/tmp/droidally-1111aaaa.jar') ;;
+          *) exit 90 ;;
+        esac
+        """
+        try script.write(to: adb, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: adb.path)
+        let tools = Toolchain(adb: adb.path, scrcpy: "/usr/bin/false", server: "/usr/bin/false")
+        let messages = await BridgeSession.recoverAbandonedSessions(toolchain: tools, receiptsDirectory: receipts)
+        XCTAssertEqual(messages, ["Recovered abandoned session 1111aaaa on fixture-reused."])
+        let commands = try String(contentsOf: calls, encoding: .utf8).split(separator: "\n")
+        XCTAssertEqual(commands, ["devices -l", "forward --list", "-s fixture-reused forward --remove tcp:42000",
+                                  "-s fixture-reused shell rm -f /data/local/tmp/droidally-1111aaaa.jar"])
+        XCTAssertFalse(FileManager.default.fileExists(atPath: abandonedURL.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: liveURL.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: legacyURL.path))
+    }
+
     func testReceiptValidationRejectsTraversalAndShellCharacters() {
         for scid in ["../bad","ffffffff","1234abcd;rm","1234ABCd",""] { XCTAssertFalse(SessionReceipt(ownerPID:123,serial:"qa",scid:scid).valid) }
         XCTAssertFalse(SessionReceipt(ownerPID:1,serial:"qa",scid:"1234abcd").valid)
         XCTAssertFalse(SessionReceipt(ownerPID:123,serial:"qa;reboot",scid:"1234abcd").valid)
         XCTAssertTrue(SessionReceipt(ownerPID:123,serial:"emulator-5580",scid:"1234abcd").valid)
+        XCTAssertFalse(SessionReceipt(ownerPID: 123, serial: "emulator-5580", scid: "1234abcd", ownerStart: 0).valid)
     }
 }

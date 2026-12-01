@@ -281,7 +281,7 @@ def supervisor_chain(rows, host, binary, supervisor, client, identify):
     return child, guard, public, host_info, public_info, guard_info, child_info
 
 
-def native_target(path, package, root, host, android, baseline):
+def native_target(path, package, root, host, identify, android, baseline):
     receipt = named_event(scoped_events(path, package, 'native'), 'native_resources') or {}
     scid, forward = receipt.get('scid'), receipt.get('forward')
     require(isinstance(scid, str) and SCID.fullmatch(scid) and int(scid, 16) > 0
@@ -290,9 +290,15 @@ def native_target(path, package, root, host, android, baseline):
     owner = root / 'SessionReceipts' / f'{scid}.json'
     metadata = owner.lstat() if owner.exists() or owner.is_symlink() else None
     require(metadata and stat.S_ISREG(metadata.st_mode) and stat.S_IMODE(metadata.st_mode) == 0o600
-            and metadata.st_uid == os.geteuid() and metadata.st_nlink == 1
-            and json.loads(owner.read_text()) == {'ownerPID': host.pid, 'serial': SERIAL, 'scid': scid},
+            and metadata.st_uid == os.geteuid() and metadata.st_nlink == 1,
             'The native socket does not have an exact QA host ownership receipt.')
+    receipt_owner = json.loads(owner.read_text())
+    require(isinstance(receipt_owner, dict), 'The native session ownership receipt is invalid.')
+    expected_owner = {'ownerPID': host.pid, 'serial': SERIAL, 'scid': scid}
+    if 'ownerStart' in receipt_owner:
+        _, (seconds, microseconds), _ = identify(host.pid)
+        expected_owner['ownerStart'] = seconds * 1_000_000 + microseconds
+    require(receipt_owner == expected_owner, 'The native socket does not have an exact QA host ownership receipt.')
     entry = (SERIAL, forward, f'localabstract:scrcpy_{scid}')
     require(entry in forwards(android) and entry not in baseline.forwards, 'The native forward is absent or predates this run.')
     matches = [row for row in servers(android) if {'com.genymobile.scrcpy.Server', '5.0.1', f'scid={scid}'} <= set(row)]
@@ -316,9 +322,9 @@ def disrupt(path, backend, host, root, package, app, identify, android, baseline
                                 runtime / 'bin/DroidAllySupervisor', client, identify)
 
     origin = current_chain()
-    target = native_target(path, package, root, host, android, baseline) if backend == 'native' else None
+    target = native_target(path, package, root, host, identify, android, baseline) if backend == 'native' else None
     if target:
-        require(native_target(path, package, root, host, android, baseline) == target,
+        require(native_target(path, package, root, host, identify, android, baseline) == target,
                 'The Android server identity changed before interruption.')
     require(current_chain() == origin and host.poll() is None, 'The supervised process identity changed before interruption.')
     child, guard, public = origin[:3]

@@ -190,6 +190,7 @@ struct CompanionAppPresentation {
     private var notificationIsSaving = false
     private var notificationSaveNotice: String?
     private let notificationItems = NSStackView()
+    private lazy var offlineNotificationInbox = label("You can refresh notifications already saved on this Mac while the phone is offline.")
     private let notificationActionStatus = NSTextField(wrappingLabelWithString: "")
     private let macNotificationPermission: MacNotificationPermissionView
     private static let releasePrompt = "Refresh to see the current version, system requirements and installer details."
@@ -405,6 +406,13 @@ struct CompanionAppPresentation {
         let waitForAction = idle ? nil : "Wait for the current action to finish."
         let refreshDiagnosticsIssue = diagnosticsIssue ?? waitForAction
         let exportDiagnosticsIssue = hasDiagnosticReport ? waitForAction : (refreshDiagnosticsIssue ?? "Choose Refresh Diagnostics before exporting.")
+        let hasSavedInbox = phone?.paired == true && phone?.trustID != nil
+        let inboxRefreshIssue: String?
+        if let brokerIssue { inboxRefreshIssue = brokerIssue }
+        else if !hasSavedInbox { inboxRefreshIssue = "Pair the Android phone in Devices to refresh its saved items." }
+        else if inboxLoadingToken == inboxToken { inboxRefreshIssue = "Refreshing saved items…" }
+        else { inboxRefreshIssue = waitForAction }
+        offlineNotificationInbox.isHidden = !hasSavedInbox || brokerIssue != nil || phone?.connected != false
         for (command, button) in taskButtons {
             switch command {
             case .refreshRelease: button.isEnabled = !stopped && releaseTask == nil
@@ -413,8 +421,13 @@ struct CompanionAppPresentation {
                 button.isEnabled = issue == nil
                 button.toolTip = issue
                 button.setAccessibilityHelp(issue)
-            case .refreshInbox: button.isEnabled = idle && brokerIssue == nil && phone?.paired == true && inboxLoadingToken != inboxToken
-            case .refreshNotifications: button.isEnabled = idle && unavailable == nil && inboxLoadingToken != inboxToken
+            case .refreshInbox, .refreshNotifications:
+                button.isEnabled = inboxRefreshIssue == nil
+                let offlineHelp = command == .refreshNotifications && !offlineNotificationInbox.isHidden
+                    ? offlineNotificationInbox.stringValue : nil
+                let help = inboxRefreshIssue ?? offlineHelp
+                button.toolTip = help
+                button.setAccessibilityHelp(help)
             case .sendText, .sendWebLink, .sendClipboard:
                 let issue = handoffCapabilityIssue(command == .sendClipboard ? "clipboard" : "share")
                 button.isEnabled = idle && issue == nil
@@ -896,7 +909,7 @@ struct CompanionAppPresentation {
             label("Phone notification sharing", heading: true),
             label("Phone sharing and filters apply to the notifications shown inside DroidAlly. Mac permission controls banners. Sensitive, hidden and ongoing Android notifications are excluded."),
             notificationStatus, reloadNotificationSettings, editor,
-            taskButton(.refreshNotifications) { [weak self] in Task { await self?.loadInbox(force: true) } }, notificationActionStatus, notificationItems
+            offlineNotificationInbox, taskButton(.refreshNotifications) { [weak self] in Task { await self?.loadInbox(force: true) } }, notificationActionStatus, notificationItems
         ]))
     }
     private func buildPerformance() {

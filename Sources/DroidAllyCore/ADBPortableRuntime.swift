@@ -1,6 +1,7 @@
 import Foundation
 import CryptoKit
 import Darwin
+import MachO
 
 /// A relocatable ADB cohort has a bounded, flat inventory. Keeping every dylib
 /// beside adb makes its @loader_path references valid in an app or a helper's
@@ -68,21 +69,64 @@ public struct ADBPortableRuntime: Sendable {
     /// The cohort must have no absolute Homebrew paths, ambient @rpath lookup,
     /// or unlisted dylib. This also rejects a dynamic binary with no manifest.
     public func verifyLoadClosure() async throws {
-        let names = Set(files.filter { $0.name != Self.manifestName }.map(\.name))
+        let libraries = Set(files.map(\.name).filter { $0.hasSuffix(".dylib") })
         for file in files where file.name != Self.manifestName {
             let url = file.name == "adb" ? adbURL : directory.appendingPathComponent(file.name)
             _ = try await ProcessRunner.run("/usr/bin/codesign", arguments: ["--verify", "--strict", url.path], timeout: 10)
-            let result = try await ProcessRunner.run("/usr/bin/otool", arguments: ["-arch", "arm64", "-L", url.path], timeout: 5)
-            let lines = result.output.split(separator: "\n").dropFirst()
-            guard lines.count <= 64 else { throw Self.invalid("ADB dependency count exceeds its bound.") }
-            for line in lines {
-                let dependency = line.trimmingCharacters(in: .whitespaces).components(separatedBy: " (")[0]
-                if dependency.hasPrefix("/usr/lib/") || dependency.hasPrefix("/System/Library/") { continue }
-                guard dependency.hasPrefix("@loader_path/"),
-                      names.contains(String(dependency.dropFirst("@loader_path/".count))),
-                      Self.validName(String(dependency.dropFirst("@loader_path/".count))) else { throw Self.invalid("ADB has a dependency outside its portable runtime inventory.") }
+            let handle = try FileHandle(forReadingFrom: url)
+            defer { try? handle.close() }
+            guard let bytes = try handle.read(upToCount: Int(file.size) + 1), bytes.count == file.size,
+                  Self.hash(bytes) == file.sha256 else {
+                throw Self.invalid("ADB runtime bytes differ from the signed cohort inventory.")
             }
+            try Self.validateLoadCommands(bytes, named: file.name, libraries: libraries)
         }
+    }
+
+    private static let libraryCommands: Set<UInt32> = [UInt32(LC_LOAD_DYLIB), UInt32(LC_LOAD_WEAK_DYLIB), UInt32(LC_REEXPORT_DYLIB),
+                                                       UInt32(LC_LAZY_LOAD_DYLIB), UInt32(LC_LOAD_UPWARD_DYLIB), UInt32(LC_ID_DYLIB)]
+
+    static func validateLoadCommands(_ bytes: Data, named name: String, libraries: Set<String>) throws {
+        let binary = MachOBinary(bytes: bytes)
+        let library = name != "adb"
+        let loaderPrefix = "@loader_path/"
+        do {
+            let arm64 = try binary.slices().filter { $0.cpuType == CPU_TYPE_ARM64 }
+            guard !arm64.isEmpty else { throw MachOBinary.ParseError.invalid }
+            for slice in arm64 {
+                guard slice.is64Bit, slice.littleEndian, slice.fileType == (library ? MH_DYLIB : MH_EXECUTE) else {
+                    throw MachOBinary.ParseError.invalid
+                }
+                var dependencyCount = 0
+                var hasLibraryIdentity = false
+                try binary.forEachCommand(in: slice) { command in
+                    guard command.range.count.isMultiple(of: 8) else { throw MachOBinary.ParseError.invalid }
+                    guard libraryCommands.contains(command.identifier) else { return }
+                    dependencyCount += 1
+                    guard dependencyCount <= 64 else { throw invalid("ADB dependency count exceeds its bound.") }
+                    let path = try binary.dylibName(in: command, slice: slice)
+                    if command.identifier == LC_ID_DYLIB {
+                        guard library, !hasLibraryIdentity, path == loaderPrefix + name else {
+                            throw invalid("An ADB library has an unexpected install name.")
+                        }
+                        hasLibraryIdentity = true
+                    } else {
+                        let bundledName = String(path.dropFirst(loaderPrefix.count))
+                        guard isSystemLibrary(path) || (path.hasPrefix(loaderPrefix) && validName(bundledName) && libraries.contains(bundledName)) else {
+                            throw invalid("ADB has a dependency outside its portable runtime inventory.")
+                        }
+                    }
+                }
+                guard !library || hasLibraryIdentity else { throw MachOBinary.ParseError.invalid }
+            }
+        } catch is MachOBinary.ParseError {
+            throw invalid("ADB runtime file has invalid or unsupported Apple silicon load commands: \(name).")
+        }
+    }
+
+    private static func isSystemLibrary(_ path: String) -> Bool {
+        guard path.hasPrefix("/usr/lib/") || path.hasPrefix("/System/Library/") else { return false }
+        return path.dropFirst().split(separator: "/", omittingEmptySubsequences: false).allSatisfy { !$0.isEmpty && $0 != "." && $0 != ".." }
     }
     static func validName(_ name: String) -> Bool {
         if name == "adb" { return true }

@@ -360,6 +360,11 @@ def verify_content(android, root, child, prior_logs, row, native_v1=False):
             receipts = root/'SessionReceipts'
             private_directory(receipts)
             session = json.loads(read_regular(receipts/f'{scid}.json', 4096, 0o600))
+            require(isinstance(session, dict), 'The native session ownership receipt is invalid')
+            if 'ownerStart' in session:
+                owner_start = session.pop('ownerStart')
+                require(type(owner_start) is int and owner_start > 0,
+                        'The native session receipt contains an invalid process start identity')
             require(session == {'ownerPID': child.pid, 'serial': android.serial, 'scid': scid},
                     'The native session receipt does not identify the exact wrapper and socket')
             require(android.owns_forward(forward, scid), 'The exact native video forward was not active')

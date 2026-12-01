@@ -7,12 +7,29 @@ import DroidAllyCore
 /// scrcpy session ID. Active application/wrapper owners are never reconciled.
 struct SessionReceipt: Codable {
     let ownerPID: Int32
+    let ownerStart: UInt64?
     let serial: String
     let scid: String
+    init(ownerPID: Int32, serial: String, scid: String, ownerStart: UInt64? = nil) {
+        self.ownerPID = ownerPID
+        self.ownerStart = ownerStart
+        self.serial = serial
+        self.scid = scid
+    }
     static var directory: URL { CompanionQAScope.current?.receiptDirectory ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/DroidAlly/Receipts",isDirectory:true) }
     var remote: String { "/data/local/tmp/droidally-\(scid).jar" }
     var socket: String { "localabstract:scrcpy_\(scid)" }
-    var valid: Bool { ownerPID > 1 && (try? AndroidDiscovery.validateSerial(serial)) != nil && scid.range(of:"^[0-7][0-9a-f]{7}$",options:.regularExpression) != nil }
+    var valid: Bool {
+        ownerPID > 1 && (ownerStart.map { $0 > 0 } ?? true) &&
+            (try? AndroidDiscovery.validateSerial(serial)) != nil &&
+            scid.range(of: "^[0-7][0-9a-f]{7}$", options: .regularExpression) != nil
+    }
+    var hasLiveOwner: Bool {
+        if let ownerStart, let current = CompanionBrokerOwner.live(ownerPID) { return current.start == ownerStart }
+        // Older receipts have only a PID. Also retain the receipt if a live
+        // process is present but its kernel identity could not be inspected.
+        return kill(ownerPID, 0) == 0 || errno == EPERM
+    }
     func save(directory: URL = Self.directory) throws -> URL {
         try FileManager.default.createDirectory(at:directory,withIntermediateDirectories:true,attributes:[.posixPermissions:0o700])
         let url = directory.appendingPathComponent(scid+".json")
@@ -62,7 +79,7 @@ extension BridgeSession {
                   let bytes = try? Data(contentsOf: file), bytes.count <= 4096,
                   let receipt = try? JSONDecoder().decode(SessionReceipt.self, from: bytes), receipt.valid,
                   file.lastPathComponent == receipt.scid + ".json" else { continue }
-            if kill(receipt.ownerPID,0) == 0 || errno == EPERM { continue }
+            if receipt.hasLiveOwner { continue }
 
             if connectedSerials == nil {
                 do {
