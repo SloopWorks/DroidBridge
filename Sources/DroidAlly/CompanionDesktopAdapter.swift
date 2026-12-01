@@ -47,11 +47,14 @@ struct CompanionDesktopPendingPairing: Equatable {
     private(set) var pendingPairings: [CompanionDesktopPendingPairing] = []
     private(set) var sessionSnapshot: [[String: CompanionJSON]] = []
     private(set) var statusMessage = "Companion not connected. Existing Android app windows work independently."
+    private(set) var brokerUnavailableMessage: String?
+    private(set) var statusEpoch = UUID()
     private(set) var hostRegistrationMessage = ""
     var onChange: (() -> Void)?
     var windowController: CompanionWindowController?
     private lazy var catalogSync = CompanionCatalogSync(request: { [weak self] operation, payload in
-        guard let self, !self.stopped else { throw CancellationError() }; return try await self.broker.request(operation: operation, payload: payload).data
+        guard let self else { throw CancellationError() }
+        return try await self.readCurrentStatus(operation, payload: payload).data
     }, deliver: { [weak self] demand, snapshot in
         guard let self else { return }
         if demand.consumer == "launcher" { self.launcher?.acceptCompanionCatalog(serial: demand.serial, apps: snapshot.apps) }
@@ -69,6 +72,8 @@ struct CompanionDesktopPendingPairing: Equatable {
     private var receipts: [String: (String, [String: CompanionJSON])] = [:]
     private var receiptOrder: [String] = []
     private var lastStatusMS = -Double.infinity
+    private var statusRequestRevision: UInt64 = 0
+    private var appliedStatusRevision: UInt64 = 0
     private var lastPublishMS = -Double.infinity
     private var publishRevision: UInt64 = 0
     private var markedSessionFingerprint: [String]?
@@ -102,15 +107,23 @@ struct CompanionDesktopPendingPairing: Equatable {
                     try await CompanionBrokerInstaller.ensureInstalled(executable: candidate, adb: URL(fileURLWithPath: launcher.toolchain.adb))
                     self.retryHostRegistration()
                 }
-                catch { self.statusMessage = "Companion service unavailable: \(String(error.localizedDescription.prefix(350)))"; self.onChange?() }
+                catch { if !Task.isCancelled, !self.stopped { self.markStatusUnavailable() } }
             }
             while !Task.isCancelled, !self.stopped {
                 do {
                     if CompanionClock.nowMS() - self.lastStatusMS >= self.statusReadInterval * 1000 { try await self.refreshStatus() }
+                    guard self.brokerUnavailableMessage == nil else {
+                        try? await Task.sleep(for: .milliseconds(500))
+                        continue
+                    }
                     if CompanionClock.nowMS() - self.lastPublishMS >= self.statusWorkInterval * 1000 { try await self.publish() }
                     try await self.pollCommands()
                 } catch {
-                    if !Task.isCancelled { self.statusMessage = "Companion unavailable. \(String(error.localizedDescription.prefix(350))) Existing app windows continue."; self.onChange?() }
+                    // A publish or command error does not itself invalidate the
+                    // status snapshot. Confirm reachability with a fresh status read.
+                    if self.brokerUnavailableMessage == nil, !Task.isCancelled {
+                        try? await self.refreshStatus()
+                    }
                     try? await Task.sleep(nanoseconds: 1_500_000_000)
                 }
                 try? await Task.sleep(nanoseconds: 500_000_000)
@@ -153,9 +166,36 @@ struct CompanionDesktopPendingPairing: Equatable {
     }
 
     func refreshStatus() async throws {
-        let reply = try await broker.request(operation: "status")
-        guard !stopped, !Task.isCancelled else { return }
-        devices = (reply.data["devices"]?.array ?? []).compactMap(CompanionDesktopDevice.init)
+        guard !stopped else { throw CancellationError() }
+        statusRequestRevision += 1
+        let revision = statusRequestRevision
+        let reply: CompanionBrokerReply
+        let snapshot: [CompanionJSON]
+        do {
+            reply = try await broker.request(operation: "status")
+            guard let devices = reply.data["devices"]?.array else {
+                throw CompanionBoundaryError("invalid_broker_status", "DroidAlly’s local service did not return device status.")
+            }
+            snapshot = devices
+        } catch {
+            guard !stopped, !Task.isCancelled else { throw CancellationError() }
+            if revision > appliedStatusRevision {
+                appliedStatusRevision = revision
+                lastStatusMS = CompanionClock.nowMS()
+                markStatusUnavailable()
+            }
+            throw error
+        }
+        guard !stopped, !Task.isCancelled else { throw CancellationError() }
+        guard revision > appliedStatusRevision else { return }
+        appliedStatusRevision = revision
+        let recovered = brokerUnavailableMessage != nil
+        if recovered {
+            brokerUnavailableMessage = nil
+            statusEpoch = UUID()
+            lastPublishMS = -Double.infinity
+        }
+        devices = snapshot.compactMap(CompanionDesktopDevice.init)
         pendingPairings = (reply.data["pending_pairings"]?.array ?? []).prefix(32).compactMap(CompanionDesktopPendingPairing.init)
         sessionSnapshot = (reply.data["sessions"]?.array ?? []).compactMap(\.object)
         lastStatusMS = CompanionClock.nowMS()
@@ -165,13 +205,30 @@ struct CompanionDesktopPendingPairing: Equatable {
         else { statusMessage = "No paired companion connected. Existing Android app windows work independently." }
         launcher?.pollAudioControls()
         onChange?()
-        if windowController == nil {launcher?.updateLauncherPresentation()}
+        if recovered || windowController == nil {launcher?.updateLauncherPresentation()}
         catalogVisibilityChanged()
+    }
+    private func markStatusUnavailable() {
+        guard brokerUnavailableMessage == nil else { return }
+        let message = "DroidAlly can’t reach its local service on this Mac. Keep DroidAlly open while it retries. If this continues, quit and reopen DroidAlly."
+        brokerUnavailableMessage = message
+        statusMessage = message
+        statusEpoch = UUID()
+        catalogVisibilityChanged()
+        onChange?()
+        launcher?.updateLauncherPresentation()
+    }
+    func readCurrentStatus(_ operation: String, payload: [String: CompanionJSON]) async throws -> CompanionBrokerReply {
+        let epoch = statusEpoch
+        guard !stopped, brokerUnavailableMessage == nil else { throw CancellationError() }
+        let reply = try await broker.request(operation: operation, payload: payload)
+        guard !stopped, !Task.isCancelled, statusEpoch == epoch else { throw CancellationError() }
+        return reply
     }
     func device(for serial: String) -> CompanionDesktopDevice? { devices.first { $0.aliases.contains(serial) } }
     func configuration(_ value: SessionConfiguration, serial: String) -> SessionConfiguration { device(for: serial)?.profile.applying(to: value) ?? value }
     private var catalogDemands: [CompanionCatalogSync.Demand] {
-        guard let launcher, !launcher.isWrapper, !stopped else { return [] }
+        guard let launcher, !launcher.isWrapper, !stopped, brokerUnavailableMessage == nil else { return [] }
         var result: [CompanionCatalogSync.Demand] = []
         if launcher.window?.isVisible == true, launcher.window?.isMiniaturized != true, launcher.launcherUI?.currentSection == .apps, let serial = launcher.selectedDevice?.serial, launcher.readySerials.contains(serial), let phone = device(for: serial) {
             result.append(.init(phone: phone, serial: serial, consumer: "launcher"))
@@ -181,7 +238,10 @@ struct CompanionDesktopPendingPairing: Equatable {
         }
         return result
     }
-    private var statusReadInterval: TimeInterval { catalogDemands.isEmpty ? statusWorkInterval : min(1, statusWorkInterval) }
+    private var statusReadInterval: TimeInterval {
+        if brokerUnavailableMessage != nil { return 1.5 }
+        return catalogDemands.isEmpty ? statusWorkInterval : min(1, statusWorkInterval)
+    }
     func catalogVisibilityChanged() { catalogSync.reconcile(catalogDemands) }
     func refreshCatalog(deviceID: String) { catalogSync.reconcile(catalogDemands); catalogSync.refresh(deviceID: deviceID) }
     var statusWorkInterval: TimeInterval {
@@ -276,11 +336,11 @@ struct CompanionDesktopPendingPairing: Equatable {
         // A persisted-command wake can precede the next periodic status read
         // after reconnect. Refresh that cache once; never replay an effect or
         // replace the independent authorized-ADB-device check with a hint.
-        if !devices.contains(where: { $0.id == deviceID && $0.connected && $0.paired }) {
+        if brokerUnavailableMessage != nil || !devices.contains(where: { $0.id == deviceID && $0.connected && $0.paired }) {
             try await refreshStatus()
             try checkAdmission()
         }
-        guard let phone = devices.first(where: { $0.id == deviceID && $0.connected && $0.paired }),
+        guard brokerUnavailableMessage == nil, let phone = devices.first(where: { $0.id == deviceID && $0.connected && $0.paired }),
               let device = launcher.devices.first(where: { phone.aliases.contains($0.serial) && $0.state == "device" }) else { throw CompanionBoundaryError("phone_unavailable", "The paired authorized Android device is unavailable.") }
         // Commands carry only the canonical phone ID; the explicit serial is
         // selected from that broker-verified alias set, never from the payload.

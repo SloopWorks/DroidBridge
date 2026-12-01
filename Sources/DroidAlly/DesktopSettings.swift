@@ -21,6 +21,7 @@ import DroidAllyCore
     private let quickShortcutIssue = LauncherUI.label("", secondary: true)
     private var quickNow: ClosureButton!
     private var quickChoose: ClosureButton!
+    private var quickRetry: ClosureButton!
     private let usageStatus = NSTextField(wrappingLabelWithString: "")
     private var retryUsageWithdrawal: NSButton?
     private let deviceNote = NSTextField(wrappingLabelWithString: "")
@@ -47,10 +48,11 @@ import DroidAllyCore
             launcher?.quickAccess.saveSelection(); self?.refresh()
         }
         quickNow = ClosureButton(title: "Open Now") { [weak launcher] in launcher?.quickAccess.open() }
+        quickRetry = ClosureButton(title: "Retry Saving Automatic Opening") { [weak launcher] in launcher?.quickAccess.persist() }
         tabs.addTabViewItem(page("General", symbol: "gearshape", views: [
             heading("Quick Access"), quickEnabled,
             note("Bring your chosen window to the front once the saved device is connected and ready. This does not unlock your phone."),
-            label("Bring to front"), quickTarget, quickSummary, quickChoose, quickStatus, quickShortcutIssue,
+            label("Bring to front"), quickTarget, quickSummary, quickChoose, quickStatus, quickRetry, quickShortcutIssue,
             quickNow,
             heading("New app windows"), note("These defaults apply to newly opened Android app windows. Running windows keep their current configuration."),
             label("Rendering backend"), launcher.backendPicker, launcher.decorationsPreference,
@@ -226,7 +228,13 @@ import DroidAllyCore
             setQuickAvailability(quickChoose, issue: quickAccessIssue ?? unsavedSelectionIssue)
             quickChoose.title = saveTitle
             quickSummary.stringValue = quick.target == .control ? "DroidAlly control app · \(quick.deviceName)" : (quick.target == .app ? "\(quick.appName) · \(quick.deviceName)" : "Current screen · \(quick.deviceName)")
-            quickStatus.stringValue = !supported ? controlAppGuidance : ((quick.enabled ? savedTargetIssue : nil) ?? quick.message)
+            let normalStatus = (quick.enabled ? savedTargetIssue : nil) ?? quick.message
+            let waitingForDevice = quick.enabled && quick.serial == nil
+            if !supported { quickStatus.stringValue = controlAppGuidance }
+            else if quick.isSaving { quickStatus.stringValue = "Saving automatic opening settings…" }
+            else if waitingForDevice { quickStatus.stringValue = "\(targetSelection) Then choose \(saveTitle) to finish turning on automatic opening." }
+            else { quickStatus.stringValue = quick.persistenceIssue ?? normalStatus }
+            quickRetry.isHidden = !supported || quick.persistenceIssue == nil || waitingForDevice
             quickShortcutIssue.stringValue = supported ? quick.shortcutIssue ?? "" : ""
             quickShortcutIssue.isHidden = quickShortcutIssue.stringValue.isEmpty
         }

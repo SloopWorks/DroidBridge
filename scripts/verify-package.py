@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Fail closed if a locally installed bundle relies on external dylib paths.
+"""Validate the installed bundle's dependency closure and macOS requirements.
 Does not assert Gatekeeper trust or notarization from ad-hoc codesigning.
 """
-import argparse, hashlib, json, os, pathlib, plistlib, subprocess, zipfile
+import argparse, hashlib, json, os, pathlib, plistlib, re, subprocess, zipfile
 if not __debug__:
     raise SystemExit('Package validation requires Python assertions; remove -O/PYTHONOPTIMIZE.')
 
@@ -22,6 +22,41 @@ def is_macho(path):
 
 def require_executable(path):
     assert path.is_file() and os.access(path, os.X_OK), f'Executable is missing or lacks launch permission at {path}'
+    assert is_macho(path), f'Expected Mach-O executable at {path}'
+
+def macos_version(value, source):
+    assert isinstance(value, str) and re.fullmatch(r'[0-9]{1,5}(?:\.[0-9]{1,3}){0,2}', value), f'invalid macOS version {value!r} in {source}'
+    parts = tuple(map(int, value.split('.')))
+    assert parts[0] > 0, f'invalid macOS version {value!r} in {source}'
+    return parts + (0,) * (3 - len(parts))
+
+def bundle_macos_minimum(bundle, info):
+    source = bundle / 'Contents/Info.plist'
+    minimum = info.get('LSMinimumSystemVersion')
+    version = macos_version(minimum, source)
+    architecture_minimums = info.get('LSMinimumSystemVersionByArchitecture', {})
+    assert isinstance(architecture_minimums, dict), f'invalid architecture minimums in {source}'
+    if 'arm64' in architecture_minimums:
+        arm64_minimum = architecture_minimums['arm64']
+        assert macos_version(arm64_minimum, source) <= version, (
+            f'{bundle} requires macOS {arm64_minimum} on arm64 but advertises {minimum}')
+    return minimum
+
+def arm64_macos_target(path):
+    output = run('/usr/bin/vtool', '-arch', 'arm64', '-show-build', str(path))
+    targets = []
+    for block in re.split(r'(?m)^Load command [0-9]+$', output)[1:]:
+        fields = dict(line.split(maxsplit=1) for line in block.strip().splitlines() if len(line.split()) >= 2)
+        command = fields.get('cmd')
+        if command == 'LC_BUILD_VERSION':
+            assert fields.get('platform') == 'MACOS', f'{path} targets {fields.get("platform")}, expected arm64 macOS'
+            targets.append(fields.get('minos'))
+        elif command == 'LC_VERSION_MIN_MACOSX':
+            targets.append(fields.get('version'))
+        elif command and command.startswith('LC_VERSION_MIN_'):
+            raise AssertionError(f'{path} has {command}, expected arm64 macOS')
+    assert len(targets) == 1, f'{path} must have one arm64 macOS deployment target'
+    return targets[0]
 
 def dependencies(path):
     return [line.strip().split(' (', 1)[0]
@@ -75,15 +110,20 @@ def check_symlinks(root):
                 target = path.resolve(strict=True)
                 assert not os.path.isabs(os.readlink(path)) and target.is_relative_to(root), f'symlink escapes bundle: {path}'
 
-def verify_machos(root, executable):
+def verify_machos(root, executable, minimum, *, excluding=None):
     result = {}
+    max_version = macos_version(minimum, root)
     check_symlinks(root)
     for file in sorted(root.rglob('*')):
+        if excluding is not None and file.is_relative_to(excluding): continue
         if not file.is_file() or file.is_symlink() or not is_macho(file): continue
         signature = run('/usr/bin/codesign', '--verify', '--strict', str(file))
+        target = arm64_macos_target(file)
+        assert macos_version(target, file) <= max_version, (
+            f'{file} requires macOS {target} on arm64 but {root.name} advertises {minimum}')
         deps = dependencies(file)
         for dependency in deps: resolve_dependency(dependency, file, executable, root)
-        result[str(file.relative_to(root))] = {'signature': signature, 'dependencies': deps}
+        result[str(file.relative_to(root))] = {'signature': signature, 'minimum_macos_arm64': target, 'dependencies': deps}
     assert result, f'no Mach-O code in {root}'
     return result
 
@@ -139,7 +179,7 @@ def stage_player_libraries(runtime, player):
     (player / 'Contents/Resources/dylib-inventory.json').write_text(json.dumps(inventory, indent=2) + '\n')
     return inventory
 
-def verify_player_bundle(player):
+def verify_player_bundle(player, *, package_minimum=None):
     player = player.resolve(strict=True)
     executable = player / 'Contents/MacOS/scrcpy'
     require_executable(executable)
@@ -149,7 +189,11 @@ def verify_player_bundle(player):
     info = plistlib.loads((player / 'Contents/Info.plist').read_bytes())
     assert info.get('CFBundleExecutable') == 'scrcpy', 'unexpected Player executable'
     signature = run('/usr/bin/codesign', '--verify', '--deep', '--strict', str(player))
-    code = verify_machos(player, executable)
+    minimum = bundle_macos_minimum(player, info)
+    if package_minimum is not None:
+        assert macos_version(minimum, player) <= macos_version(package_minimum, player), (
+            f'{player} advertises macOS {minimum} but the outer app advertises {package_minimum}')
+    code = verify_machos(player, executable, minimum)
     inventory = json.loads((player / 'Contents/Resources/dylib-inventory.json').read_text())
     assert inventory['schema'] == 1 and 0 < len(inventory['files']) <= MAX_PLAYER_LIBRARIES
     names = set(); total = 0
@@ -175,7 +219,18 @@ def verify_player_bundle(player):
             resolved = resolve_dependency(dep, file, executable, player)
             if resolved is not None: queue.append(resolved)
     assert reachable == {player / path for path in code}, 'Player contains unreachable Mach-O code'
-    return {'codesign': signature, 'machos': code, 'library_inventory': inventory}
+    return {'codesign': signature, 'minimum_macos_arm64': minimum, 'machos': code, 'library_inventory': inventory}
+
+def verify_signed_package(app, info):
+    signature = run('/usr/bin/codesign', '--verify', '--deep', '--strict', str(app))
+    minimum = bundle_macos_minimum(app, info)
+    player_path = (app / 'Contents/Resources/Runtime/Player.app').resolve(strict=True)
+    assert player_path.is_relative_to(app), 'Player bundle escapes the app'
+    code = verify_machos(app, app / 'Contents/MacOS/DroidAlly', minimum, excluding=player_path)
+    player = verify_player_bundle(player_path, package_minimum=minimum)
+    code.update({str(player_path.relative_to(app) / path): item for path, item in player['machos'].items()})
+    return {'app': str(app), 'codesign': signature, 'minimum_macos_arm64': minimum,
+            'dependencies': dict(sorted(code.items())), 'player_bundle': player}
 
 def main():
     parser = argparse.ArgumentParser()
@@ -197,13 +252,10 @@ def main():
         report = stage_player_libraries(args.stage_player_libraries_from, app)
     elif args.player_only:
         report = {'app': str(app), 'player_bundle': verify_player_bundle(app)}
-    elif args.signatures_only:
-        report = {'app': str(app), 'codesign': run('/usr/bin/codesign', '--verify', '--deep', '--strict', str(app)),
-                  'dependencies': verify_machos(app, app/'Contents/MacOS/DroidAlly'),
-                  'player_bundle': verify_player_bundle(app/'Contents/Resources/Runtime/Player.app')}
     else:
-        report = {'app': str(app), 'codesign': run('/usr/bin/codesign', '--verify', '--deep', '--strict', str(app)),
-                  'dependencies': verify_machos(app, app/'Contents/MacOS/DroidAlly')}
+        info = plistlib.loads((app / 'Contents/Info.plist').read_bytes())
+        report = verify_signed_package(app, info)
+    if not (args.stage_player_libraries_from or args.player_only or args.signatures_only):
         report['adb_portable_inventory']=subprocess.check_output(['python3',str(pathlib.Path(__file__).with_name('stage-adb-runtime.py')),'--adb',str(runtime/'bin/adb')],text=True,stderr=subprocess.STDOUT,timeout=30)
         for binary in ('adb','scrcpy'):
             environment=os.environ.copy(); environment['PATH']='/usr/bin:/bin'; environment['HOME']=str(pathlib.Path.home())
@@ -232,10 +284,8 @@ def main():
                 data=archive.read(entry)
                 assert data == (app/'Contents/Resources/licenses/android-companion'/name).read_bytes(), 'companion APK/bundle notices differ'
                 report['companion_notices'][name]=hashlib.sha256(data).hexdigest()
-        info=plistlib.loads((app/'Contents/Info.plist').read_bytes())
         assert info.get('NSCameraUsageDescription'), 'missing explicit pairing camera usage explanation'
         report['version']=info['CFBundleShortVersionString']; report['build']=info['CFBundleVersion']
-        report['player_bundle'] = verify_player_bundle(runtime/'Player.app')
         report['player']=subprocess.check_output([str(runtime/'Player.app/Contents/MacOS/scrcpy'),'--version'],env=environment,text=True,stderr=subprocess.STDOUT)
         assert 'scrcpy 5.0.1' in report['player']
     args.output.parent.mkdir(parents=True,exist_ok=True)

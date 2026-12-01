@@ -31,6 +31,7 @@ extension LauncherController {
     /// materializes the selected wrapper and reports its actual final result;
     /// it never writes a competing selection decision over a newer broker map.
     func applyCompanionExport(device: AndroidDevice, package: String, selected: Bool) async throws -> [String: CompanionJSON] {
+        if let issue = companion.brokerUnavailableMessage { throw CompanionBoundaryError("local_broker_unavailable", issue, retryable: true) }
         guard let phone = companion.device(for: device.serial), phone.connected, !quitting else { throw CompanionBoundaryError("phone_unavailable", "Connect the paired phone before updating its Mac app.") }
         let reply = try await companion.broker.request(operation: "export_selection_get", payload: ["device_id": .string(phone.id)])
         guard reply.data["selection"]?.object?[package]?.bool == selected else { throw CompanionBoundaryError("export_superseded", "A newer Spotlight choice superseded this request.") }

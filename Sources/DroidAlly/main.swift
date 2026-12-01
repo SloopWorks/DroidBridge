@@ -28,11 +28,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         // before menu construction and the rest of AppKit launch completion.
         do { _ = try CompanionQAScope.parse(arguments: ProcessInfo.processInfo.arguments) }
         catch { return } // didFinishLaunching presents the existing error path.
-        guard Bundle.main.url(forResource: "launch", withExtension: "json") != nil || ProcessInfo.processInfo.arguments.contains("--wrapper") else { return }
+        let startup = WrapperLaunchOptions.current
+        guard startup.isWrapper else { return }
         CompanionLaunchTrace.record("will_finish_launching")
         NSApp.setActivationPolicy(.regular)
-        DesktopUsage.shared.start(isWrapper: true)
-        launcher = LauncherController()
+        launcher = LauncherController(startup: startup)
         _ = launcher.prepareWrapperLaunch()
     }
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -107,6 +107,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         if !launcher.prepareWrapperLaunch() { launcher.showWindow(nil) }
         DesktopUsage.shared.start(isWrapper: launcher.isWrapper)
         NSApp.activate(ignoringOtherApps: true)
+        if let instructions = launcher.wrapperRecoveryInstructions, let window = launcher.window {
+            let alert = NSAlert()
+            alert.messageText = "This Mac app is missing its Android launch settings"
+            alert.informativeText = instructions
+            alert.addButton(withTitle: "Show in Finder")
+            alert.addButton(withTitle: "OK")
+            alert.beginSheetModal(for: window) { response in
+                if response == .alertFirstButtonReturn {
+                    NSWorkspace.shared.activateFileViewerSelecting([Bundle.main.bundleURL])
+                }
+            }
+        }
         launcher.quickAccess.load()
         launcher.companion.start()
         CompanionLaunchTrace.record("companion_start_scheduled")

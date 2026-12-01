@@ -331,10 +331,13 @@ import DroidAllyStreaming
             else if device.state == "unauthorized" { connectionStatus = "Unlock the phone and allow USB debugging" }
             else { connectionStatus = "Device unavailable: \(device.state)" }
             connection.stringValue = connectionStatus + "\n" + device.serial
-            connection.toolTip="\(device.model)\n\(device.serial)\n\(device.state)"
+            let brokerIssue = c.companion.brokerUnavailableMessage
+            connection.toolTip = brokerIssue ?? "\(device.model)\n\(device.serial)\n\(device.state)"
+            connection.setAccessibilityHelp(brokerIssue)
             let phone=c.companion.device(for:device.serial)
-            connection.stringValue += phone?.paired == true ? (phone?.connected == true ? " · Android app paired and connected" : " · Android app paired, disconnected") : " · Android app not paired"
-        } else {connection.stringValue="Connect a phone with USB debugging enabled, or start an emulator.";connection.toolTip=nil}
+            if brokerIssue != nil { connection.stringValue += " · Local companion service unavailable" }
+            else { connection.stringValue += phone?.paired == true ? (phone?.connected == true ? " · Android app paired and connected" : " · Android app paired, disconnected") : " · Android app not paired" }
+        } else {connection.stringValue="Connect a phone with USB debugging enabled, or start an emulator.";connection.toolTip=nil;connection.setAccessibilityHelp(nil)}
         let catalogLoaded=device.map {$0.state == "device" && ready && c.appsDeviceSerial == $0.serial} ?? false
         if let device {
             let model=device.model.replacingOccurrences(of:"_",with:" ")
@@ -388,16 +391,19 @@ import DroidAllyStreaming
             else {emptyTitle.stringValue=c.refreshing ? "Loading applications…" : "No applications found";emptyDetail.stringValue="Refresh to read the launchable apps on this device."}
         }
         if let package=c.selectedApp?.packageName,let state=configuredCompanion?.appPresentation(package:package) {
+            let brokerIssue = c.companion.brokerUnavailableMessage
             favorite.isEnabled=true;favorite.title=state.favorite ? "Remove Favorite" : "Favorite"
             favorite.setAccessibilityLabel(state.favorite ? "Remove selected Android app from favorites" : "Favorite selected Android app")
-            export.isEnabled = !state.updating;export.state=state.exported ? .on : .off
+            export.isEnabled = !state.updating && brokerIssue == nil;export.state=state.exported ? .on : .off
             retryExport.isHidden = !state.pending
-            retryExport.isEnabled = !state.updating
-            companionAppStatus.stringValue=state.exportMessage ?? (state.pending ? "Mac app creation is pending. Choose Retry Mac App to try again." : "Favorites are saved on this Mac. Spotlight availability follows the paired phone’s selection.")
+            retryExport.isEnabled = export.isEnabled
+            export.setAccessibilityHelp(brokerIssue)
+            retryExport.setAccessibilityHelp(brokerIssue)
+            companionAppStatus.stringValue=brokerIssue ?? state.exportMessage ?? (state.pending ? "Mac app creation is pending. Choose Retry Mac App to try again." : "Favorites are saved on this Mac. Spotlight availability follows the paired phone’s selection.")
         } else {
             favorite.isEnabled=false;export.isEnabled=false;export.state = .off
             retryExport.isHidden=true
-            companionAppStatus.stringValue="Pair the Android app in Devices to manage favorites and per-app Spotlight availability. Launching apps does not require pairing."
+            companionAppStatus.stringValue=c.companion.brokerUnavailableMessage ?? "Pair the Android app in Devices to manage favorites and per-app Spotlight availability. Launching apps does not require pairing."
         }
         let sessionTotal=c.visibleSessions.count+c.visibleLaunchedApps.count
         switch sessionTotal {

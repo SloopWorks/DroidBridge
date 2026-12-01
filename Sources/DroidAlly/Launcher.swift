@@ -5,7 +5,7 @@ import DroidAllyStreaming
 
 @MainActor
 final class LauncherController: NSWindowController, NSWindowDelegate, NSTableViewDataSource, NSTableViewDelegate, NSSearchFieldDelegate {
-    let toolchain = Toolchain()
+    lazy var toolchain = Toolchain()
     lazy var companion = CompanionDesktopAdapter(launcher: self)
     lazy var discovery = AndroidDiscovery(toolchain: toolchain)
     var devices: [AndroidDevice] = []
@@ -77,7 +77,7 @@ final class LauncherController: NSWindowController, NSWindowDelegate, NSTableVie
     var wrapperSessionTask: Task<Void, Never>?
     var wrapperSessionDirty = false
     var wrapperSessionProducer: DesktopAppSessionProducer?
-    let desktopAppSessionStore = DesktopAppSessionStore()
+    lazy var desktopAppSessionStore = DesktopAppSessionStore()
     var iconRecency: [String] = []
     var iconRecoveryMessages: [String] = []
     lazy var iconProvider = AndroidIconProvider(toolchain: toolchain)
@@ -126,26 +126,21 @@ final class LauncherController: NSWindowController, NSWindowDelegate, NSTableVie
         }
         return controller
     }()
-    var isWrapper: Bool { Bundle.main.url(forResource: "launch", withExtension: "json") != nil || ProcessInfo.processInfo.arguments.contains("--wrapper") }
+    private let startup: WrapperLaunchOptions
+    var isWrapper: Bool { startup.isWrapper }
     var launchPreview: NativeWindowController?
     var wrapperLaunchCancelled = false
-    func launchOptions() -> [String:String] {
-        var options: [String:String] = [:]
-        if let resource = Bundle.main.url(forResource:"launch",withExtension:"json"),
-           let data = try? Data(contentsOf:resource), data.count <= 16384,
-           let saved = try? JSONDecoder().decode([String:String].self,from:data) { options = saved }
-        let args = ProcessInfo.processInfo.arguments
-        for (flag,key) in [("--launch","package"),("--serial","serial"),("--name","name"),("--backend","backend")] {
-            if let i=args.firstIndex(of:flag),args.indices.contains(i+1) { options[key]=args[i+1] }
-        }
-        return options
+    func launchOptions() -> [String: String] { startup.values }
+    var wrapperRecoveryInstructions: String? {
+        guard startup.isBundleWrapper, startup.values["package"] == nil else { return nil }
+        return "Quit this Mac app and move it to another folder. Then open DroidAlly, select the Android app in Apps, and choose Create / Update Mac App."
     }
     /// Local bundle metadata only: show before recovery, ADB or app enumeration.
     @discardableResult func prepareWrapperLaunch() -> Bool {
-        guard isWrapper, let package=launchOptions()["package"] else {return false}
+        let options = launchOptions()
+        guard isWrapper, let package = options["package"] else { return false }
         guard launchPreview == nil, !wrapperLaunchCancelled else {return true}
         CompanionLaunchTrace.record("wrapper_preview_begin")
-        let options=launchOptions()
         let app=AndroidApplication(packageName:package,name:options["name"] ?? package)
         let config=SessionConfiguration(backend:BackendKind(rawValue:options["backend"] ?? "native") ?? .native)
         let icon=Bundle.main.url(forResource:"AndroidApp",withExtension:"icns").flatMap {NSImage(contentsOf:$0)}
@@ -166,12 +161,7 @@ final class LauncherController: NSWindowController, NSWindowDelegate, NSTableVie
         status.stringValue=message
         launchPreview?.video.statusMessage=message + "\nConnect the device, or open Window → DroidAlly."
     }
-    var preferredSerial: String? {
-        let arguments = ProcessInfo.processInfo.arguments
-        if let index = arguments.firstIndex(of: "--serial"), arguments.indices.contains(index + 1) { return arguments[index + 1] }
-        if let resource = Bundle.main.url(forResource: "launch", withExtension: "json"), let data = try? Data(contentsOf: resource), let options = try? JSONDecoder().decode([String: String].self, from: data) { return options["serial"] }
-        return nil
-    }
+    var preferredSerial: String? { startup.values["serial"] }
     var selectedDevice: AndroidDevice? {
         if isWrapper, !launcherUIReady {
             if let preferredSerial { return devices.first { $0.serial == preferredSerial } }
@@ -195,15 +185,15 @@ final class LauncherController: NSWindowController, NSWindowDelegate, NSTableVie
         window.isReleasedWhenClosed = false
         return window
     }
-    init(audioControls providedAudioControls: AudioControls? = nil) {
+    init(audioControls providedAudioControls: AudioControls? = nil, startup: WrapperLaunchOptions = .current) {
+        self.startup = startup
         CompanionLaunchTrace.record("launcher_init_begin")
-        let wrapper = Bundle.main.url(forResource: "launch", withExtension: "json") != nil || ProcessInfo.processInfo.arguments.contains("--wrapper")
-        super.init(window: wrapper ? nil : Self.makeLauncherWindow())
+        super.init(window: startup.isWrapper ? nil : Self.makeLauncherWindow())
         if let providedAudioControls {
             audioControls = providedAudioControls
             audioControls.onChange = { [weak self] _ in self?.updateAudioPresentation() }
         }
-        if !wrapper { prepareLauncherUIIfNeeded() }
+        if !startup.isWrapper { prepareLauncherUIIfNeeded() }
         CompanionLaunchTrace.record("launcher_init_ready")
     }
     private func prepareLauncherUIIfNeeded() {
@@ -995,24 +985,23 @@ final class LauncherController: NSWindowController, NSWindowDelegate, NSTableVie
         guard !processedArguments, !argumentLaunchInFlight, !quitting else { return }
         argumentLaunchInFlight=true; defer { argumentLaunchInFlight=false }
         guard !wrapperLaunchCancelled else {return}
-        let options=launchOptions()
-        func value(_ flag:String)->String? {options[["--launch":"package","--serial":"serial","--name":"name","--backend":"backend"][flag] ?? ""]}
-        guard let package = value("--launch") else { processedArguments = true; return }
+        let options = launchOptions()
+        guard let package = options["package"] else { processedArguments = true; return }
+        let serial = options["serial"]
         if Bundle.main.bundleIdentifier?.hasPrefix("com.sloopworks.droidally.managed.") == true {
-            let catalog=managedCatalog,bundleURL=Bundle.main.bundleURL,serial=value("--serial") ?? ""
-            let permitted = await Task.detached { ((try? DroidAllyPreferences.load().bulkWrapperOnboardingEnabled) == true) && ((try? catalog.isLaunchAllowed(bundleURL:bundleURL,serial:serial,packageName:package)) == true) }.value
+            let catalog=managedCatalog,bundleURL=Bundle.main.bundleURL
+            let permitted = await Task.detached { ((try? DroidAllyPreferences.load().bulkWrapperOnboardingEnabled) == true) && ((try? catalog.isLaunchAllowed(bundleURL:bundleURL,serial:serial ?? "",packageName:package)) == true) }.value
             guard !quitting else { return }
             guard permitted else { processedArguments=true; showLaunchProblem("This managed Android app is unavailable or device apps in Spotlight are disabled. Connect its authorized device and enable the feature in DroidAlly."); return }
         }
-        let serial = value("--serial")
         guard let device = devices.first(where: { $0.state == "device" && (serial == nil || $0.serial == serial) }), readySerials.contains(device.serial) else {
             showLaunchProblem("Waiting for the authorized Android device to finish starting…")
             return
         }
         guard !wrapperLaunchCancelled else {return}
         processedArguments = true
-        let app = applications.first(where: { $0.packageName == package }) ?? AndroidApplication(packageName: package, name: value("--name") ?? package)
-        let launched = await launch(device: device, app: app, configuration: SessionConfiguration(backend: BackendKind(rawValue: value("--backend") ?? "native") ?? .native,showSystemDecorations:(try? DroidAllyPreferences.load().showAndroidSystemDecorations) ?? true), readinessChecked: true)
+        let app = applications.first(where: { $0.packageName == package }) ?? AndroidApplication(packageName: package, name: options["name"] ?? package)
+        let launched = await launch(device: device, app: app, configuration: SessionConfiguration(backend: BackendKind(rawValue: options["backend"] ?? "native") ?? .native,showSystemDecorations:(try? DroidAllyPreferences.load().showAndroidSystemDecorations) ?? true), readinessChecked: true)
         hideLauncherIfUsable(launched)
     }
     func shutdownAndWait() async {

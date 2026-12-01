@@ -16,6 +16,9 @@ import DroidAllyCore
     var isOpening: Bool { task != nil }
     private(set) var preferences = QuickOpenPreferences()
     private var saveTask: Task<Void, Never>?
+    private var saveAttempt: UUID?
+    private(set) var persistenceIssue: String?
+    var isSaving: Bool { saveAttempt != nil }
     var enabled: Bool { get { preferences.enabled } set { preferences.enabled = newValue; editGeneration = UUID() } }
     var target: Target { get { Target(rawValue: preferences.target) ?? .control } set { preferences.target = newValue.rawValue; editGeneration = UUID() } }
     var serial: String? { preferences.serial }
@@ -27,33 +30,53 @@ import DroidAllyCore
         let generation = editGeneration
         saveTask = Task { [weak self] in
             let loaded = await Task.detached { Result { try QuickOpenPreferences.load() } }.value
-            guard let self, !Task.isCancelled, self.editGeneration == generation else { return }
+            guard let self, self.launcher?.quitting == false, self.editGeneration == generation else { return }
             switch loaded {
-            case .success(let value): self.preferences = value; self.configure(); self.launcher?.settingsWindowController?.refresh()
-            case .failure: self.message = "Automatic opening settings couldn’t be read. Open Settings and save your choice again."
+            case .success(let value):
+                self.preferences = value
+                self.configure()
+            case .failure:
+                self.persistenceIssue = "DroidAlly couldn’t read automatic opening settings. Check your choice, then retry saving."
             }
+            self.launcher?.settingsWindowController?.refresh()
         }
     }
-    func persist() {
-        guard launcher?.isWrapper == false else { return }
+    func persist(confirming confirmation: String? = nil) {
+        guard let launcher, !launcher.isWrapper, !launcher.quitting, !enabled || serial != nil else { return }
         preferences.hostBundlePath = Bundle.main.bundleURL.path
         let value = preferences
         let predecessor = saveTask
-        saveTask = Task { [weak self] in
+        let attempt = UUID()
+        saveAttempt = attempt
+        persistenceIssue = nil
+        launcher.settingsWindowController?.refresh()
+        saveTask = Task { [weak self, weak launcher] in
             await predecessor?.value
-            guard !Task.isCancelled else { return }
+            guard let self, self.saveAttempt == attempt else { return }
             do {
                 _ = try await Task.detached { try QuickOpenPreferences.update(recoveringInvalidFile: true) { $0 = value } }.value
-                guard let self, !Task.isCancelled, self.launcher?.quitting == false else { return }
-                if self.enabled, CompanionQAScope.current == nil, let launcher = self.launcher {
-                    try await DeviceOnboardingAgent.ensureInstalled(hostBundleURL: Bundle.main.bundleURL, toolchain: launcher.toolchain, paths: launcher.managedCatalog.paths)
-                }
             } catch {
-                guard let self, !Task.isCancelled else { return }
-                self.message = "Couldn’t save automatic opening: \(String(error.localizedDescription.prefix(300))). Open Settings and retry."
-                self.launcher?.settingsWindowController?.refresh()
+                self.finishSave(attempt, issue: "DroidAlly couldn’t save automatic opening. \(String(error.localizedDescription.prefix(250)))")
+                return
             }
+            guard self.saveAttempt == attempt else { return }
+            if value.enabled, CompanionQAScope.current == nil, let launcher {
+                do {
+                    try await DeviceOnboardingAgent.ensureInstalled(hostBundleURL: Bundle.main.bundleURL, toolchain: launcher.toolchain, paths: launcher.managedCatalog.paths)
+                } catch {
+                    self.finishSave(attempt, issue: "Your choice was saved. DroidAlly couldn’t set up automatic opening after quit. \(String(error.localizedDescription.prefix(250)))")
+                    return
+                }
+            }
+            self.finishSave(attempt, confirmation: confirmation)
         }
+    }
+    private func finishSave(_ attempt: UUID, confirmation: String? = nil, issue: String? = nil) {
+        guard saveAttempt == attempt else { return }
+        saveAttempt = nil
+        persistenceIssue = issue
+        if let confirmation { message = confirmation }
+        launcher?.settingsWindowController?.refresh()
     }
     func configure() {
         task?.cancel()
@@ -84,8 +107,7 @@ import DroidAllyCore
         editGeneration = UUID()
         preferences.serial = device.serial; preferences.deviceName = device.model.replacingOccurrences(of: "_", with: " ")
         connectedAdmission = false
-        persist()
-        message = "Saved \(target == .app ? appName : target == .control ? "DroidAlly control app" : "current screen") on \(deviceName)."
+        persist(confirming: "Saved \(target == .app ? appName : target == .control ? "DroidAlly control app" : "current screen") on \(deviceName).")
     }
     /// A readiness interruption does not steal focus again; a missing/offline
     /// transport re-arms the next explicit connection interval.
@@ -177,7 +199,7 @@ import DroidAllyCore
             catch { guard !Task.isCancelled, !launcher.quitting else { return }; self.fail("Quick Access couldn’t open: \(String(error.localizedDescription.prefix(300))). Choose Window → Quick Access to retry.") }
         }
     }
-    func stop() { task?.cancel(); saveTask?.cancel(); pollTimer?.invalidate(); pollTimer = nil; hotKey.disable() }
+    func stop() { task?.cancel(); pollTimer?.invalidate(); pollTimer = nil; hotKey.disable() }
     func stopAndWait() async {
         stop()
         await task?.value
