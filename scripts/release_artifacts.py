@@ -231,7 +231,7 @@ def is_flat_adhoc_output(output):
         return False
 
 
-def publish_cohort(source, output, signing, version, build):
+def publish_cohort(source, output, signing, version, build, *, resume=False):
     if output.is_symlink():
         raise ValueError('Choose a real directory for DROIDALLY_OUTPUT_DIR')
     output = output.resolve()
@@ -290,6 +290,8 @@ def publish_cohort(source, output, signing, version, build):
         fcntl.flock(acquired, fcntl.LOCK_EX)
         flat = signing == 'adhoc' and is_flat_adhoc_output(output)
         destination = output if flat else output / signing / f'{version}-{build}'
+        if resume and destination.is_dir() and not destination.is_symlink() and directory_inventory(destination) == inventory:
+            return destination
         destination.parent.mkdir(parents=True, exist_ok=True)
         directory = Path(tempfile.mkdtemp(prefix=f'.{destination.name}.droidally-package-', dir=destination.parent))
         staged = directory / 'candidate'

@@ -64,12 +64,29 @@ public enum CanonicalAliasAdmission {
         guard fstat(fd, &metadata) == 0, metadata.st_uid == geteuid(), metadata.st_mode & S_IFMT == S_IFREG, metadata.st_mode & 0o777 == 0o600 else { close(fd); throw CompanionBoundaryError("unsafe_alias_storage", "The shared phone connection lock has unsafe ownership.") }
         return fd
     }
+    private static func openGate(_ paths: ManagedAppsPaths) throws -> Int32 {
+        let directory = directory(paths)
+        try CompanionBrokerIPC.prepareDirectory(directory)
+        return try file(directory.appendingPathComponent("gate.lock"))
+    }
+    private static func tryLockGate(_ gate: Int32) throws -> Bool {
+        if flock(gate, LOCK_EX | LOCK_NB) == 0 { return true }
+        let error = errno
+        if error == EWOULDBLOCK || error == EAGAIN || error == EINTR { return false }
+        throw CompanionBoundaryError("alias_gate_unavailable", "The phone connection policy lock is unavailable.")
+    }
+    private static func gateBusy() -> CompanionBoundaryError {
+        .init("alias_gate_busy", "Phone connection settings are being updated. Wait a moment and try again.", retryable: true)
+    }
     /// Catalog callers already own their catalog lock. Stream callers never take
     /// that lock, preserving a single catalog -> alias-gate lock order.
     static func withPolicyFence<T>(paths: ManagedAppsPaths, _ operation: () throws -> T) throws -> T {
-        try CompanionBrokerIPC.prepareDirectory(directory(paths))
-        let gate = try file(directory(paths).appendingPathComponent("gate.lock")); defer { close(gate) }
-        while flock(gate, LOCK_EX) != 0 { if errno != EINTR { throw CompanionBoundaryError("alias_gate_unavailable", "The phone connection policy lock is unavailable.") } }
+        let gate = try openGate(paths); defer { close(gate) }
+        let deadline = ProcessInfo.processInfo.systemUptime + 0.150
+        while try !tryLockGate(gate) {
+            guard ProcessInfo.processInfo.systemUptime < deadline else { throw gateBusy() }
+            usleep(10_000)
+        }
         defer { flock(gate, LOCK_UN) }
         return try operation()
     }
@@ -80,30 +97,45 @@ public enum CanonicalAliasAdmission {
             guard flock(fd, LOCK_EX | LOCK_NB) == 0 else { throw CompanionBoundaryError("transport_in_use", "Close all app windows and audio sessions on this phone before changing its connection identity.", retryable: true) }
         }
     }
-    public static func acquire(serial: String, paths: ManagedAppsPaths = .userDefault) async throws -> CanonicalAliasLease? {
+    public static func acquire(serial: String, paths: ManagedAppsPaths = .userDefault,
+                               checkCurrent: (@Sendable () async throws -> Void)? = nil) async throws -> CanonicalAliasLease? {
         try AndroidDiscovery.validateSerial(serial)
-        // Standalone transports also pin a local deterministic lease. First
-        // pairing must drain them before canonical identity can replace it.
-        _ = try identity(for: serial, paths: paths)
         try Task.checkCancellation()
-        return try await Task.detached(priority: .userInitiated) {
-            try withPolicyFence(paths: paths) {
-                let identity = try identity(for: serial, paths: paths) ?? serialIdentity(serial)
-                let url = lockURL(identity, paths: paths), fd = try file(url)
-                do {
-                    if flock(fd, LOCK_EX | LOCK_NB) == 0 {
-                        let bytes = Array(serial.utf8)
-                        guard ftruncate(fd, 0) == 0, pwrite(fd, bytes, bytes.count, 0) == bytes.count, flock(fd, LOCK_SH) == 0 else { throw CompanionBoundaryError("alias_storage_unavailable", "Cannot pin this phone connection.") }
-                    } else {
-                        guard errno == EWOULDBLOCK || errno == EAGAIN, flock(fd, LOCK_SH | LOCK_NB) == 0 else { throw CompanionBoundaryError("alias_gate_unavailable", "Cannot inspect the active phone connection.") }
-                        var bytes = [UInt8](repeating: 0, count: 256)
-                        let count = pread(fd, &bytes, bytes.count, 0)
-                        guard count == serial.utf8.count, Array(bytes.prefix(max(0, count))) == Array(serial.utf8) else { throw CompanionBoundaryError("transport_in_use", "This phone already has Mac apps or audio on another USB/Wi-Fi connection. Close those sessions before switching connections.", retryable: true) }
-                    }
-                    return CanonicalAliasLease(descriptor: fd, identity: identity, serial: serial, lockURL: url, gateURL: directory(paths).appendingPathComponent("gate.lock"))
-                } catch { close(fd); throw error }
+        let work = Task.detached(priority: .userInitiated) {
+            let gate = try openGate(paths); defer { close(gate) }
+            let deadline = ProcessInfo.processInfo.systemUptime + 1
+            while true {
+                try Task.checkCancellation()
+                try await checkCurrent?()
+                try Task.checkCancellation()
+                guard ProcessInfo.processInfo.systemUptime < deadline else { throw gateBusy() }
+                if try tryLockGate(gate) { break }
+                try await Task.sleep(for: .milliseconds(20))
             }
-        }.value
+            defer { flock(gate, LOCK_UN) }
+            try Task.checkCancellation()
+            // Standalone transports pin a deterministic lease too. Resolve
+            // identity under the same policy gate used by pairing writers.
+            let identity = try identity(for: serial, paths: paths) ?? serialIdentity(serial)
+            let url = lockURL(identity, paths: paths), fd = try file(url)
+            do {
+                if flock(fd, LOCK_EX | LOCK_NB) == 0 {
+                    let bytes = Array(serial.utf8)
+                    guard ftruncate(fd, 0) == 0, pwrite(fd, bytes, bytes.count, 0) == bytes.count,
+                          flock(fd, LOCK_SH | LOCK_NB) == 0 else { throw CompanionBoundaryError("alias_storage_unavailable", "Cannot pin this phone connection.") }
+                } else {
+                    guard errno == EWOULDBLOCK || errno == EAGAIN, flock(fd, LOCK_SH | LOCK_NB) == 0 else { throw CompanionBoundaryError("alias_gate_unavailable", "Cannot inspect the active phone connection.") }
+                    var bytes = [UInt8](repeating: 0, count: 256)
+                    let count = pread(fd, &bytes, bytes.count, 0)
+                    guard count == serial.utf8.count, Array(bytes.prefix(max(0, count))) == Array(serial.utf8) else { throw CompanionBoundaryError("transport_in_use", "This phone already has Mac apps or audio on another USB/Wi-Fi connection. Close those sessions before switching connections.", retryable: true) }
+                }
+                return CanonicalAliasLease(descriptor: fd, identity: identity, serial: serial, lockURL: url, gateURL: directory(paths).appendingPathComponent("gate.lock"))
+            } catch { close(fd); throw error }
+        }
+        let lease = try await withTaskCancellationHandler(operation: { try await work.value }, onCancel: { work.cancel() })
+        try await checkCurrent?()
+        try Task.checkCancellation()
+        return lease
     }
     public static func audioKey(for serial: String, paths: ManagedAppsPaths = .userDefault) throws -> String {
         let key = try identity(for: serial, paths: paths) ?? serial

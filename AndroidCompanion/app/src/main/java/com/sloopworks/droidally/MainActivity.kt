@@ -38,6 +38,12 @@ private const val DIAGNOSTICS_EXPORT_REQUEST = 203
 private const val DIAGNOSTICS_EXPORT_STATE = "diagnostic_export"
 private const val DIAGNOSTICS_MAX_BYTES = 65_536
 
+private enum class ConnectionNotificationState(val description: String) {
+    ALLOWED("Android allows the Mac connection notification."),
+    APP_BLOCKED("DroidAlly notifications are off in Android. Follow connection status and actions in this app."),
+    CHANNEL_BLOCKED("The Mac connection notification is off in Android. Follow connection status and actions in this app.")
+}
+
 /** Phone controls acknowledge local work immediately and reserve success for peer receipts. */
 class MainActivity : Activity() {
     private val work = Executors.newSingleThreadExecutor()
@@ -64,6 +70,9 @@ class MainActivity : Activity() {
     private var pairDialogId: String? = null
     private var pairingDialog: AlertDialog? = null
     private var homeServiceButton: MaterialButton? = null
+    private var connectionNotification = ConnectionNotificationState.APP_BLOCKED
+    private var tileStatus = ""
+    private var tileStatusView: TextView? = null
     private var homeConnectionAction: HomeConnectionAction? = null
     private var homeConnectionObservation: HomeConnectionSnapshot? = null
     private var followsHomeConnection = true
@@ -113,6 +122,7 @@ class MainActivity : Activity() {
         window.decorView.systemUiVisibility = if (resources.getBoolean(R.bool.bridge_light_bars)) View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR else 0
         store = BridgeStore.get(this); tab = savedInstanceState?.getString("tab") ?: intent.getStringExtra("tab").takeIf { it in listOf("Home", "Apps", "Sharing", "Settings") } ?: "Home"; query = savedInstanceState?.getString("query") ?: ""
         diagnosticExport = savedInstanceState?.getByteArray(DIAGNOSTICS_EXPORT_STATE)?.takeIf { it.size in 1..DIAGNOSTICS_MAX_BYTES }
+        connectionNotification = connectionNotificationState()
         shell(); showTab()
         if (intent.action == Intent.ACTION_SEND || intent.action == Intent.ACTION_SEND_MULTIPLE) pendingShare = intent
     }
@@ -126,6 +136,11 @@ class MainActivity : Activity() {
     }
     override fun onResume() {
         super.onResume()
+        val refreshedNotification = connectionNotificationState()
+        if (refreshedNotification != connectionNotification) {
+            connectionNotification = refreshedNotification
+            if (tab == "Home" || tab == "Settings") updateVisible()
+        }
         store.requestCatalogRefresh()
         handler.post(refresh)
         presentation = ""
@@ -239,7 +254,7 @@ class MainActivity : Activity() {
             navigationUpdating = true; nav.selectedItemId = id; navigationUpdating = false
             for (i in 0 until nav.menu.size()) nav.menu.getItem(i).contentDescription = "${nav.menu.getItem(i).title}${if (nav.menu.getItem(i).itemId == id) ", selected" else ""}"
         } }
-        host.removeAllViews(); adapter = null; scroll = null; outcomeList = null; sharingFeed = null; homeServiceButton = null
+        host.removeAllViews(); adapter = null; scroll = null; outcomeList = null; sharingFeed = null; homeServiceButton = null; tileStatusView = null
         if (tab == "Apps") { content = host; apps(); return }
         content = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         scroll = ScrollView(this).apply { isFillViewport = true; addView(content) }; host.addView(scroll, LinearLayout.LayoutParams(-1, -1))
@@ -407,11 +422,11 @@ class MainActivity : Activity() {
         card(status, store.lastError ?: "Keep DroidAlly available to your trusted Mac. Android debugging authorization and companion pairing are separate.") {
             val serviceButton = button(if (store.running) "Stop connection service" else "Start connection service", primary = !store.running) {
                 if (store.running) AlertDialog.Builder(this@MainActivity).setTitle("Stop companion connection?").setMessage("Companion commands and transfers stop. Existing app video has its own connection.").setPositiveButton("Stop service") { _, _ -> stopConnection() }.setNegativeButton("Cancel", null).showAccessible()
-                else if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) AlertDialog.Builder(this@MainActivity).setTitle("Connection notification").setMessage("Android shows a notification while the connection service runs. This permission does not share your notifications.").setPositiveButton("Continue") { _, _ -> requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 100); startConnection() }.setNegativeButton("Cancel", null).showAccessible()
                 else startConnection()
             }.apply { isEnabled = homeConnectionAction?.changesService != true }
             homeServiceButton = serviceButton
             addView(serviceButton)
+            addConnectionNotificationControls(showAllowed = false)
             addView(button("Connection setup") { setup() }); addView(button("Pair a new Mac") { pair() }); addView(button("Refresh status") {
                 if (homeConnectionAction == null) beginHomeConnectionAction(HomeConnectionAction.Refresh(SystemClock.elapsedRealtime()))
                 snapshot()
@@ -808,6 +823,38 @@ class MainActivity : Activity() {
     private fun notificationAccess() = getSystemService(NotificationManager::class.java)
         .isNotificationListenerAccessGranted(notificationListener())
 
+    private fun connectionNotificationState(): ConnectionNotificationState {
+        val manager = getSystemService(NotificationManager::class.java)
+        if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED || !manager.areNotificationsEnabled()) {
+            return ConnectionNotificationState.APP_BLOCKED
+        }
+        return if (manager.getNotificationChannel(CONNECTION_NOTIFICATION_CHANNEL)?.importance == NotificationManager.IMPORTANCE_NONE) {
+            ConnectionNotificationState.CHANNEL_BLOCKED
+        } else ConnectionNotificationState.ALLOWED
+    }
+
+    private fun LinearLayout.addConnectionNotificationControls(showAllowed: Boolean) {
+        if (!showAllowed && connectionNotification == ConnectionNotificationState.ALLOWED) return
+        addView(text(connectionNotification.description, 14f))
+        addView(button("Connection notification settings") { openConnectionNotificationSettings() })
+    }
+
+    private fun openConnectionNotificationSettings() {
+        if (connectionNotificationState() == ConnectionNotificationState.CHANNEL_BLOCKED) {
+            val channel = Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
+                .putExtra(Settings.EXTRA_CHANNEL_ID, CONNECTION_NOTIFICATION_CHANNEL)
+            if (openSystemActivity(channel)) return
+        }
+        val app = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
+        if (openSystemActivity(app)) return
+        val path = "Open Android Settings → Apps → DroidAlly → Notifications to review the Mac connection notification. The connection service works with notifications off."
+        if (openSystemActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null)))) {
+            renderFeedback(path)
+        } else {
+            AlertDialog.Builder(this).setTitle("Connection notification settings").setMessage(path).setPositiveButton("Close", null).showAccessible()
+        }
+    }
+
     private fun openSystemActivity(intent: Intent): Boolean = try {
         startActivity(intent)
         true
@@ -842,7 +889,9 @@ class MainActivity : Activity() {
             addView(text("Android notification access: ${if (notificationAccess()) "Granted" else "Not granted"}"))
             addView(CheckBox(this@MainActivity).apply { text = "Enable notification sharing"; minHeight = dp(48); isChecked = store.setting("notifications_enabled"); setOnCheckedChangeListener { _, value -> store.setting("notifications_enabled", value, Unit); announce(if (value) "Sharing enabled; grant Android access and select each Mac above." else "New notification sharing stopped") } })
             addView(button("Review Android notification access") { reviewNotificationAccess() })
-            addView(text("Connection notification permission: ${if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) "Granted" else "Not granted"}. This does not permit reading notifications.", 14f))
+        }
+        card("Connection notification", "This optional Android notification shows connection and transfer status.") {
+            addConnectionNotificationControls(showAllowed = true)
         }
         val battery = if (health.isNull("battery_percent") || !health.has("battery_percent")) "Unknown" else "${health.optInt("battery_percent")}%"
         val charging = if (health.isNull("charging") || !health.has("charging")) "Charging unknown" else if (health.optBoolean("charging")) "Charging" else "Not charging"
@@ -859,8 +908,14 @@ class MainActivity : Activity() {
                 getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("DroidAlly ${metadata.version} for Mac", metadata.downloadUrl)); announce("Versioned installer link copied. Open it on your Apple Silicon Mac.")
             } }.apply { isEnabled = releaseMetadata != null })
             addView(text("Companion ${packageManager.getPackageInfo(packageName, 0).versionName} · Protocol 1. Update the named app on version mismatch; video remains independent.", 14f))
-            addView(button("Add connection tile") { QuickAccess.requestTile(this@MainActivity, false) { announce("Connection tile request finished. Review Quick Settings to see whether it was added.") } })
-            addView(button("Add actions tile") { QuickAccess.requestTile(this@MainActivity, true) { announce("Actions tile request finished. Review Quick Settings to see whether it was added.") } })
+            addView(button("Add connection tile") { requestTile(operations = false) })
+            addView(button("Add actions tile") { requestTile(operations = true) })
+            val status = text(tileStatus, 14f).apply {
+                visibility = if (tileStatus.isEmpty()) View.GONE else View.VISIBLE
+                accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+            }
+            tileStatusView = status
+            addView(status)
             addView(button("Add home-screen widget") { announce(if (QuickAccess.pinWidget(this@MainActivity)) "Review the home-screen widget request" else "This launcher cannot pin widgets. Add DroidAlly from its widget picker.") })
             addView(button("Third-party licenses") { startActivity(Intent(this@MainActivity, ThirdPartyActivity::class.java)) })
         }
@@ -869,6 +924,14 @@ class MainActivity : Activity() {
             addView(button("Show diagnostics") { work.execute { val report = store.status().toString(2); handler.post { AlertDialog.Builder(this@MainActivity).setTitle("Device diagnostics").setMessage(report).setPositiveButton("Close", null).showAccessible() } } })
             addView(button("Export redacted diagnostics…") { exportDiagnostics() })
         }
+    }
+    private fun requestTile(operations: Boolean) {
+        showTileStatus("Waiting for Android’s Quick Settings response…")
+        QuickAccess.requestTile(this, operations) { message -> if (alive) showTileStatus(message) }
+    }
+    private fun showTileStatus(message: String) {
+        tileStatus = message
+        tileStatusView?.apply { text = message; visibility = View.VISIBLE }
     }
     private fun exportDiagnostics() {
         if (diagnosticExport != null) return

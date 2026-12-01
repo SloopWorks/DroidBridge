@@ -71,6 +71,69 @@ final class CanonicalAliasAdmissionTests: XCTestCase {
         try catalog.bindCompanionExportAuthority(deviceID: id,trustID: trust,aliases: [usb,wifi])
         XCTAssertEqual(try CanonicalAliasAdmission.identity(for: usb,paths: paths), id.lowercased())
     }
+    func testHeldGateBoundsOtherSerialAndCancelsWithoutLateLease() async throws {
+        let (root, paths, _, _, _) = try fixture()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let gateURL = CanonicalAliasAdmission.directory(paths).appendingPathComponent("gate.lock")
+        let descriptor = try CanonicalAliasAdmission.file(gateURL)
+        defer { close(descriptor) }
+        XCTAssertEqual(flock(descriptor, LOCK_EX | LOCK_NB), 0)
+        let entered = XCTestExpectation(description: "Startup is checking its generation")
+        let cancelled = XCTestExpectation(description: "Cancellation completed while the gate was held")
+        let checkedGeneration = XCTestExpectation(description: "A second startup checked its generation")
+        let invalidated = XCTestExpectation(description: "Stopped session left the alias wait without caller cancellation")
+        let expired = XCTestExpectation(description: "A different phone received a bounded busy result")
+        let check = AliasCurrentCheck()
+        let first = Task {
+            defer { cancelled.fulfill() }
+            do {
+                _ = try await CanonicalAliasAdmission.acquire(serial: "fixture-first", paths: paths) {
+                    if await check.firstCheck() { entered.fulfill() }
+                }
+                XCTFail("Cancelled startup acquired a lease")
+            } catch {
+                XCTAssertTrue(error is CancellationError)
+            }
+        }
+        await fulfillment(of: [entered], timeout: 1)
+        first.cancel()
+        let generation = AliasCurrentCheck()
+        let stopped = Task {
+            defer { invalidated.fulfill() }
+            do {
+                _ = try await CanonicalAliasAdmission.acquire(serial: "fixture-stopped", paths: paths) {
+                    if try await generation.check() { checkedGeneration.fulfill() }
+                }
+                XCTFail("Superseded startup acquired a lease")
+            } catch {
+                XCTAssertTrue(error is CancellationError)
+            }
+        }
+        await fulfillment(of: [checkedGeneration], timeout: 1)
+        await generation.invalidate()
+        let otherSerial = "fixture-other"
+        let second = Task {
+            defer { expired.fulfill() }
+            do {
+                _ = try await CanonicalAliasAdmission.acquire(serial: otherSerial, paths: paths)
+                XCTFail("The locked gate admitted a different phone")
+            } catch {
+                XCTAssertEqual((error as? CompanionBoundaryError)?.code, "alias_gate_busy")
+            }
+        }
+        await fulfillment(of: [cancelled, invalidated], timeout: 0.5)
+        await fulfillment(of: [expired], timeout: 2)
+        XCTAssertThrowsError(try CanonicalAliasAdmission.withPolicyFence(paths: paths) { XCTFail("Policy writer entered a locked gate") }) {
+            XCTAssertEqual(($0 as? CompanionBoundaryError)?.code, "alias_gate_busy")
+        }
+        XCTAssertEqual(flock(descriptor, LOCK_UN), 0)
+        await first.value
+        await stopped.value
+        await second.value
+        let recovered = try await CanonicalAliasAdmission.acquire(serial: otherSerial, paths: paths)
+        XCTAssertEqual(recovered?.serial, otherSerial)
+        withExtendedLifetime(recovered) {}
+    }
     func testSupervisorRetainsLeaseAndCrashGuardDrainsOwnedChild() async throws {
         let (root, paths, _, _, _) = try fixture(); defer { try? FileManager.default.removeItem(at: root) }
         var provisional = try await CanonicalAliasAdmission.acquire(serial: usb,paths: paths)
@@ -120,6 +183,22 @@ final class CanonicalAliasAdmissionTests: XCTestCase {
             try await Task.sleep(nanoseconds: 5_000_000)
         }
     }
+}
+
+private actor AliasCurrentCheck {
+    private var checked = false
+    private var valid = true
+
+    func firstCheck() -> Bool {
+        if checked { return false }
+        checked = true
+        return true
+    }
+    func check() throws -> Bool {
+        guard valid else { throw CancellationError() }
+        return firstCheck()
+    }
+    func invalidate() { valid = false }
 }
 
 #if DEBUG

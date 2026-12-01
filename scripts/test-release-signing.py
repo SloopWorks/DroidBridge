@@ -6,11 +6,14 @@ import json
 from contextlib import redirect_stdout
 from io import StringIO
 from pathlib import Path
+import plistlib
+import shutil
 import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch
 
+from release_packaging import finish, resume_inputs
 from release_signing import configuration, digest, main, notarize, preflight, run, sign, source_revision, verify
 
 
@@ -229,6 +232,162 @@ class NotarizationRecoveryTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'already running'):
                 notarize(self.archive, self.archive, self.evidence, self.config)
             tool.assert_not_called()
+
+    def test_resumes_an_unstapled_delivery_copy_using_the_accepted_upload(self):
+        delivery = self.archive.with_name('delivery.dmg')
+        original = self.archive.read_bytes()
+        delivery.write_bytes(original)
+
+        def ticket(command):
+            self.assertEqual(command[-1], delivery)
+            if command[2] == 'staple':
+                delivery.write_bytes(original + b' ticket')
+            elif delivery.read_bytes() == original:
+                raise subprocess.CalledProcessError(1, command)
+            return 'validated'
+
+        with (patch('release_signing.subprocess.run', side_effect=[self.response(), self.response('Accepted')]),
+              patch('release_signing.run', side_effect=ticket)):
+            notarize(self.archive, delivery, self.evidence, self.config)
+        delivery.write_bytes(original)
+        with (patch('release_signing.subprocess.run', return_value=self.response('Accepted')) as tool,
+              patch('release_signing.run', side_effect=ticket) as stapler):
+            notarize(self.archive, delivery, self.evidence, self.config)
+            tool.assert_called_once()
+            self.assertEqual(tool.call_args.args[0][2:4], ['wait', self.submission])
+            self.assertEqual([call.args[0][2] for call in stapler.call_args_list], ['validate', 'staple', 'validate'])
+        self.assertEqual(self.archive.read_bytes(), original)
+        self.assertEqual(delivery.read_bytes(), original + b' ticket')
+
+
+class PackagingResumeTests(unittest.TestCase):
+    def setUp(self):
+        storage = tempfile.TemporaryDirectory(prefix='droidally-package-resume-')
+        self.addCleanup(storage.cleanup)
+        self.root = Path(storage.name).resolve()
+        self.stage = self.root / '.build' / 'droidally-package.fixture'
+        self.version, self.build = '0.2.1', '944'
+        self.cohort = self.stage / 'cohort'
+        self.evidence = self.cohort / f'release-evidence-{self.version}-{self.build}'
+        self.app = self.cohort / 'DroidAlly.app'
+        self.app.joinpath('Contents').mkdir(parents=True)
+        self.evidence.mkdir()
+        self.source = 'b' * 40
+        self.app.joinpath('Contents', 'Info.plist').write_bytes(plistlib.dumps({
+            'CFBundleShortVersionString': self.version, 'CFBundleVersion': self.build,
+            'DroidAllySourceCommit': self.source,
+        }))
+        self.app_upload = self.stage / 'notarization.zip'
+        self.app_upload.write_bytes(b'exact frozen application upload')
+        self.dmg_name = f'DroidAlly-{self.version}-arm64.dmg'
+        self.dmg = self.cohort / self.dmg_name
+        self.output = self.root / 'release'
+        self.inputs = dict(version=self.version, build=self.build, output=str(self.output),
+                           adb='/fixture/adb', source_commit=self.source)
+        self.config = configuration(PREFLIGHT_CONFIG)
+        for name in ('DroidAllyCompanion.apk', f'DroidAlly-{self.version}-corresponding-source.tar.gz'):
+            (self.cohort / name).write_bytes(name.encode())
+
+    def test_finish_reuses_submissions_and_continues_after_staple_interruption(self):
+        app_id = '4024ead8-ab6c-4831-8ab9-6b22b4f4ae37'
+        dmg_id = '2e8e1559-b591-4e2a-8906-fda1b1d0b662'
+        submits, waits = {}, []
+        image_builds, signed = [], []
+        staple_attempts = []
+
+        def tool(command, **options):
+            program, *arguments = command
+            if program == '/usr/bin/ditto':
+                source, destination = map(Path, arguments[-2:])
+                if '-c' in arguments:
+                    destination.write_bytes((source / 'ticket').read_bytes())
+                elif source.is_dir():
+                    shutil.copytree(source, destination)
+                else:
+                    shutil.copyfile(source, destination)
+            elif program == '/usr/bin/hdiutil':
+                image_builds.append(command)
+                self.assertTrue((Path(arguments[arguments.index('-srcfolder') + 1]) / 'Applications').is_symlink())
+                Path(arguments[-1]).write_bytes(b'fixture image')
+            elif program == '/usr/sbin/spctl':
+                return 'fixture accepted'
+            elif Path(arguments[0]).name == 'create-release-manifest.py':
+                self.assertIn('--require-notarized', arguments)
+                Path(arguments[arguments.index('--output') + 1]).write_text('fixture verified manifest')
+            else:
+                self.fail(f'Unexpected packaging tool: {command}')
+            return ''
+
+        def sign_image(path, config, *, disk_image=False):
+            self.assertTrue(disk_image)
+            signed.append(path)
+            path.write_bytes(b'signed fixture image')
+
+        def apple(command, log, timeout, failure):
+            if command[2] == 'submit':
+                archive = Path(command[3])
+                self.assertNotIn(archive.name, submits, 'The exact artifact was resubmitted')
+                submission = app_id if archive == self.app_upload else dmg_id
+                submits[archive.name] = (submission, digest(archive))
+                return {'id': submission}
+            self.assertEqual(command[2], 'wait')
+            submission = command[3]
+            waits.append(submission)
+            if waits.count(submission) == 1:
+                raise ValueError(failure)
+            return {'id': submission, 'status': 'Accepted'}
+
+        def stapler(command):
+            target = command[-1]
+            if command[2] == 'staple':
+                staple_attempts.append(target)
+                if target == self.app:
+                    (target / 'ticket').write_bytes(b'fixture app ticket')
+                else:
+                    target.write_bytes(b'stapled fixture image')
+                    if staple_attempts.count(target) == 1:
+                        raise subprocess.TimeoutExpired(command, 90)
+            else:
+                self.assertEqual(command[2], 'validate')
+                self.assertTrue((target / 'ticket').is_file() if target == self.app else
+                                target.read_bytes() == b'stapled fixture image')
+            return 'fixture ticket validated'
+
+        with (patch('release_packaging.source_revision', return_value=self.source),
+              patch('release_packaging.verify'),
+              patch('release_packaging.run', side_effect=tool),
+              patch('release_packaging.sign', side_effect=sign_image),
+              patch('release_signing._notary_output', side_effect=apple),
+              patch('release_signing.run', side_effect=stapler),
+              patch('release_packaging.publish_cohort', return_value=self.output) as publish):
+            with self.assertRaisesRegex(ValueError, app_id):
+                finish(self.root, self.stage, self.inputs, self.config)
+            for error, message in [(ValueError, dmg_id), (subprocess.TimeoutExpired, 'timed out')]:
+                with self.assertRaisesRegex(error, message):
+                    finish(self.root, self.stage, resume_inputs(self.stage, self.config), self.config, resuming=True)
+            result = finish(self.root, self.stage, resume_inputs(self.stage, self.config), self.config, resuming=True)
+        self.assertEqual(result, self.output)
+        publish.assert_called_once_with(self.cohort, self.output, 'developer-id', self.version, self.build, resume=True)
+        self.assertEqual(len(image_builds), 1)
+        self.assertEqual(len(signed), 1)
+        self.assertEqual(staple_attempts, [self.app, self.dmg, self.dmg])
+        self.assertEqual(waits, [app_id, app_id, dmg_id, dmg_id, dmg_id])
+        self.assertEqual(submits['notarization.zip'], (app_id, digest(self.app_upload)))
+        self.assertEqual(submits[self.dmg_name], (dmg_id, digest(self.stage / self.dmg_name)))
+        self.assertEqual((self.stage / self.dmg_name).read_bytes(), b'signed fixture image')
+        self.assertEqual(self.dmg.read_bytes(), b'stapled fixture image')
+
+    def test_resume_rejects_changed_upload_and_different_signing_identity(self):
+        with (patch('release_packaging.source_revision', return_value=self.source),
+              patch('release_packaging.notarize', side_effect=ValueError('fixture stopped'))):
+            with self.assertRaisesRegex(ValueError, 'fixture stopped'):
+                finish(self.root, self.stage, self.inputs, self.config)
+        different = {**self.config, 'identity': 'f' * 40}
+        with self.assertRaisesRegex(ValueError, 'different signing identity'):
+            resume_inputs(self.stage, different)
+        self.app_upload.write_bytes(b'other app upload')
+        with self.assertRaisesRegex(ValueError, 'archive changed'):
+            resume_inputs(self.stage, self.config)
 
 
 if __name__ == '__main__':

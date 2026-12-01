@@ -16,6 +16,8 @@ import android.service.quicksettings.TileService
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
+internal const val CONNECTION_NOTIFICATION_CHANNEL = "connection"
+
 internal fun connectionStartupMessage(failure: Throwable): String = when (failure) {
     is CompanionSocketBindException -> "DroidAlly couldn’t open its local connection port. If DroidBridge is still running on this phone, open it and tap Stop connection service. Then tap Start connection service in DroidAlly."
     else -> "Connection service could not start. Tap Start connection service to retry."
@@ -37,7 +39,7 @@ class BridgeService : Service() {
     override fun onCreate() {
         super.onCreate()
         try {
-            getSystemService(NotificationManager::class.java).createNotificationChannel(NotificationChannel("connection", "Mac connection", NotificationManager.IMPORTANCE_LOW))
+            getSystemService(NotificationManager::class.java).createNotificationChannel(NotificationChannel(CONNECTION_NOTIFICATION_CHANNEL, "Mac connection", NotificationManager.IMPORTANCE_LOW))
             // Foreground admission happens immediately; state remains Waiting until authenticated heartbeat.
             startForeground(1, notification("Starting", "Preparing local companion connection", 0, 0))
             registerReceiver(changes, IntentFilter().apply {
@@ -75,7 +77,7 @@ class BridgeService : Service() {
     }
     private fun notification(title: String, detail: String, progress: Int, total: Int): Notification {
         val connection = QuickAccess.intent(this).setAction(QuickAccess.CONNECTION)
-        return Notification.Builder(this, "connection").setSmallIcon(R.drawable.ic_bridge_status)
+        return Notification.Builder(this, CONNECTION_NOTIFICATION_CHANNEL).setSmallIcon(R.drawable.ic_bridge_status)
             .setContentTitle("DroidAlly · $title").setContentText(detail).setStyle(Notification.BigTextStyle().bigText(detail))
             .setContentIntent(QuickAccess.pending(this, QuickAccess.mainIntent(this, "Home"), 300))
             .setVisibility(Notification.VISIBILITY_PRIVATE).setOnlyAlertOnce(true).setOngoing(true)

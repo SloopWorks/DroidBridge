@@ -217,18 +217,27 @@ static int alias_file(const char *path) {
     if (fstat(fd,&metadata)!=0 || !S_ISREG(metadata.st_mode) || metadata.st_uid!=getuid() || (metadata.st_mode&0777)!=0600) {close(fd);return -1;}
     return fd;
 }
-static int acquire_alias(const char *gate_path,const char *lock_path,const char *serial) {
+static int acquire_alias(const char *gate_path,const char *lock_path,const char *serial,pid_t parent) {
     if (!serial || !serial[0] || strlen(serial)>255) return -1;
     for (const unsigned char *p=(const unsigned char *)serial;*p;++p)
         if (!( (*p>='a'&&*p<='z') || (*p>='A'&&*p<='Z') || (*p>='0'&&*p<='9') || strchr("._:-%[]",*p))) return -1;
     int gate=alias_file(gate_path); if (gate<0) return -1;
-    while (flock(gate,LOCK_EX)!=0) {if(errno!=EINTR){close(gate);return -1;}}
+    double deadline = monotonic_seconds() + 1.0;
+    for (;;) {
+        if (stopping || getppid() != parent || monotonic_seconds() >= deadline) { close(gate); return -1; }
+        if (flock(gate, LOCK_EX | LOCK_NB) == 0) break;
+        if (errno != EWOULDBLOCK && errno != EAGAIN && errno != EINTR) {
+            close(gate);
+            return -1;
+        }
+        pause_tick();
+    }
     int fd=alias_file(lock_path);
     if (fd<0) {close(gate);return -1;}
     int accepted=0;
     if (flock(fd,LOCK_EX|LOCK_NB)==0) {
         size_t size=strlen(serial);
-        accepted=ftruncate(fd,0)==0 && pwrite(fd,serial,size,0)==(ssize_t)size && flock(fd,LOCK_SH)==0;
+        accepted=ftruncate(fd,0)==0 && pwrite(fd,serial,size,0)==(ssize_t)size && flock(fd,LOCK_SH|LOCK_NB)==0;
     } else if ((errno==EWOULDBLOCK || errno==EAGAIN) && flock(fd,LOCK_SH|LOCK_NB)==0) {
         char bytes[256]; ssize_t count=pread(fd,bytes,sizeof(bytes),0);
         accepted=count==(ssize_t)strlen(serial) && !memcmp(bytes,serial,(size_t)count);
@@ -452,8 +461,16 @@ int main(int argc, char **argv) {
         return 75;
     }
     if (alias_lock) {
-        alias_fd=acquire_alias(alias_gate,alias_lock,alias_serial);
-        if (alias_fd<0) {fprintf(stderr,"{\"event\":\"supervisor_alias_busy\"}\n");return 78;}
+        alias_fd=acquire_alias(alias_gate,alias_lock,alias_serial,parent);
+        if (alias_fd<0) {
+            if (stopping || getppid() != parent) {
+                cleanup_session(&options);
+                report_stopped("parent_missing_before_launch", -1);
+                return 75;
+            }
+            fprintf(stderr,"{\"event\":\"supervisor_alias_busy\"}\n");
+            return 78;
+        }
         fprintf(stderr,"{\"event\":\"supervisor_alias_acquired\"}\n");
     }
     /* This descriptor belongs to the supervisor, not the GUI or client. It

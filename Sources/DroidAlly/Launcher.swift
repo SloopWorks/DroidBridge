@@ -526,8 +526,11 @@ final class LauncherController: NSWindowController, NSWindowDelegate, NSTableVie
                     || selectedDevice.map({ !ready.contains($0.serial) }) == true {
                     await loadApps(readinessChecked: true, forceCompatibilityCheck: forceApps, manualCatalogSerial: manual?.catalogSerial)
                 }
-                if devices.isEmpty { showLaunchProblem("No Android device found. Check USB debugging, authorization, or start an emulator.") }
-                else if selectedDevice == nil, let preferredSerial { showLaunchProblem("Waiting for requested Android device \(preferredSerial).") }
+                // The pending launch reports recovery for its exact saved device.
+                if processedArguments || launchOptions()["package"] == nil {
+                    if devices.isEmpty { showLaunchProblem("No Android device found. Check USB debugging, authorization, or start an emulator.") }
+                    else if selectedDevice == nil, let preferredSerial { showLaunchProblem("Waiting for requested Android device \(preferredSerial).") }
+                }
                 previousSerials = connected; updateSessions();pollPhoneDisplayControls();pollAudioControls()
                 await launchArgumentsIfNeeded()
             } catch {
@@ -1167,15 +1170,43 @@ final class LauncherController: NSWindowController, NSWindowDelegate, NSTableVie
         let options = launchOptions()
         guard let package = options["package"] else { processedArguments = true; return }
         let serial = options["serial"]
+        let target: AndroidDevice?
+        if let serial { target = devices.first { $0.serial == serial } }
+        else { target = devices.first { $0.state == "device" } ?? devices.first }
+        let connectionHelp = "Open Window → DroidAlly to review the connection."
+        guard let device = target else {
+            let message = serial.map { "Android device \($0) is disconnected. Reconnect this device over USB or check its Wireless debugging connection." }
+                ?? "No Android device found. Connect a device with USB debugging or Wireless debugging enabled, or start your emulator."
+            showLaunchProblem(message, previewHint: connectionHelp)
+            return
+        }
+        let deviceName = device.model.replacingOccurrences(of: "_", with: " ")
+        switch device.state {
+        case "unauthorized":
+            showLaunchProblem("\(deviceName) needs USB debugging authorization. Unlock the device and tap Allow on the USB debugging prompt.", previewHint: connectionHelp)
+            return
+        case "offline":
+            showLaunchProblem("\(deviceName) is offline. Reconnect its USB cable or check Wireless debugging on the device.", previewHint: connectionHelp)
+            return
+        case "device": break
+        default:
+            showLaunchProblem("\(deviceName) is unavailable (\(device.state)). Check its USB or Wireless debugging connection.", previewHint: connectionHelp)
+            return
+        }
+        guard readySerials.contains(device.serial) else {
+            showLaunchProblem("Waiting for \(deviceName) to finish starting. DroidAlly will try again when Android is ready.", previewHint: connectionHelp)
+            return
+        }
         if Bundle.main.bundleIdentifier?.hasPrefix("com.sloopworks.droidally.managed.") == true {
             let catalog=managedCatalog,bundleURL=Bundle.main.bundleURL
             let permitted = await Task.detached { ((try? DroidAllyPreferences.load().bulkWrapperOnboardingEnabled) == true) && ((try? catalog.isLaunchAllowed(bundleURL:bundleURL,serial:serial ?? "",packageName:package)) == true) }.value
-            guard !quitting else { return }
-            guard permitted else { processedArguments=true; showLaunchProblem("This managed Android app is unavailable or device apps in Spotlight are disabled. Connect its authorized device and enable the feature in DroidAlly."); return }
-        }
-        guard let device = devices.first(where: { $0.state == "device" && (serial == nil || $0.serial == serial) }), readySerials.contains(device.serial) else {
-            showLaunchProblem("Waiting for the authorized Android device to finish starting…")
-            return
+            guard !quitting, !Task.isCancelled, !wrapperLaunchCancelled,
+                  devices.contains(device), readySerials.contains(device.serial) else { return }
+            guard permitted else {
+                processedArguments = true
+                showLaunchProblem("This managed Android app is unavailable. In DroidAlly, check that Android apps in Spotlight is enabled for this device, then reopen this Mac app.", previewHint: connectionHelp)
+                return
+            }
         }
         let decorations = (try? await DroidAllyPreferences.loadOffMain().showAndroidSystemDecorations) ?? true
         guard !quitting, !Task.isCancelled, !wrapperLaunchCancelled,

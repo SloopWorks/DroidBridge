@@ -8,6 +8,12 @@ case "$PACKAGE_PYTHON" in /*) ;; *) PACKAGE_PYTHON="$PWD/$PACKAGE_PYTHON" ;; esa
 "$PACKAGE_PYTHON" -c 'import argparse, hashlib, json, os, pathlib, plistlib, re, secrets, shutil, stat, subprocess, sys, zipfile, zlib, xml.parsers.expat; print("Package Python:", sys.executable, sys.version.split()[0])'
 export PATH="$(dirname "$PACKAGE_PYTHON"):/opt/homebrew/bin:$PATH"
 cd "$(dirname "$0")/.."
+if [[ $# -eq 2 && "$1" == --resume ]]; then
+    exec "$PACKAGE_PYTHON" scripts/release_packaging.py --stage "$2" --resume
+elif [[ $# -ne 0 ]]; then
+    echo 'Usage: scripts/package.sh [--resume /path/to/private/signing/stage]' >&2
+    exit 2
+fi
 VERSION="${DROIDALLY_VERSION:-0.2.0}"
 BUILD_NUMBER="${DROIDALLY_BUILD_NUMBER:-1}"
 [[ "$VERSION" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] || { echo "Use a three-part numeric release version such as 0.2.0, without leading zeroes." >&2; exit 1; }
@@ -207,9 +213,6 @@ APP="$COHORT/DroidAlly.app"
 sign_code "$APP" --entitlements "$PWD/Resources/Release.entitlements"
 "$PACKAGE_PYTHON" scripts/verify-package.py "$APP" --signatures-only --output "$EVIDENCE/signature-verification.json"
 codesign --verify --deep --strict "$APP"
-DMG="DroidAlly-$VERSION-arm64.dmg"
-ZIP="DroidAlly-$VERSION-arm64.zip"
-ASSETS=("$DMG" "$ZIP")
 if [ "$SIGNING_MODE" = developer-id ]; then
     [ "$("$PACKAGE_PYTHON" scripts/release_signing.py source-revision)" = "$SOURCE_COMMIT" ] || { echo "Source revision changed during packaging" >&2; exit 1; }
     "$PACKAGE_PYTHON" scripts/release_signing.py verify --path "$APP" > "$EVIDENCE/developer-id.json"
@@ -219,34 +222,8 @@ if [ "$SIGNING_MODE" = developer-id ]; then
         --adb-runtime "$(dirname "$ADB")" --dependencies "$SOURCE_DEPS" --output "$COHORT/$SOURCE_ARCHIVE"
     "$PACKAGE_PYTHON" scripts/verify-companion-source-archive.py --expected-commit "$SOURCE_COMMIT" --app "$APP" \
         --archive "$COHORT/$SOURCE_ARCHIVE" --output "$EVIDENCE/corresponding-source.json"
-    ASSETS+=(DroidAllyCompanion.apk "$SOURCE_ARCHIVE" release-manifest.json)
     # Staple the app before creating any final delivery archive.
     ditto -c -k --sequesterRsrc --keepParent "$APP" "$BUILD_STAGE/notarization.zip"
-    (umask 022
-     "$PACKAGE_PYTHON" scripts/release_signing.py notarize --path "$BUILD_STAGE/notarization.zip" --staple "$APP" --evidence "$EVIDENCE")
 fi
-STAGE="$(mktemp -d "$BUILD_STAGE/dmg-stage.XXXXXX")"
-ditto "$APP" "$STAGE/DroidAlly.app"
-ln -s /Applications "$STAGE/Applications"
-hdiutil create -volname DroidAlly -srcfolder "$STAGE" -ov -format UDZO "$COHORT/$DMG"
-rm -rf "$STAGE"
-ditto -c -k --sequesterRsrc --keepParent "$APP" "$COHORT/$ZIP"
-MANIFEST_OUTPUT="$EVIDENCE/local-release-manifest.json"
-MANIFEST_ARGS=(--app "$APP" --dmg "$COHORT/$DMG" --zip "$COHORT/$ZIP" --evidence "$EVIDENCE/archive-verification.json")
-if [ "$SIGNING_MODE" = developer-id ]; then
-    "$PACKAGE_PYTHON" scripts/release_signing.py sign --disk-image --path "$COHORT/$DMG"
-    "$PACKAGE_PYTHON" scripts/release_signing.py notarize --path "$COHORT/$DMG" --staple "$COHORT/$DMG" --evidence "$EVIDENCE"
-    spctl --assess --type execute --verbose=2 "$APP" > "$EVIDENCE/gatekeeper.log" 2>&1
-    MANIFEST_OUTPUT="$COHORT/release-manifest.json"
-    MANIFEST_ARGS+=(--require-notarized --team-id "$DROIDALLY_DEVELOPMENT_TEAM")
-fi
-"$PACKAGE_PYTHON" scripts/create-release-manifest.py --output "$MANIFEST_OUTPUT" "${MANIFEST_ARGS[@]}"
-"$PACKAGE_PYTHON" - "$EVIDENCE/package-inputs.json" "$SIGNING_MODE" "$VERSION" "$BUILD_NUMBER" "$ADB" <<'PY'
-import json, pathlib, sys
-pathlib.Path(sys.argv[1]).write_text(json.dumps(dict(zip(('signing_mode','version','build','adb'),sys.argv[2:])),indent=2)+'\n')
-PY
-(cd "$COHORT" && shasum -a 256 "${ASSETS[@]}" > SHA256SUMS)
-PUBLISHED="$("$PACKAGE_PYTHON" scripts/release_artifacts.py publish --source "$COHORT" --output "$OUT" \
-    --signing "$SIGNING_MODE" --version "$VERSION" --build "$BUILD_NUMBER")"
-rm -rf "$BUILD_STAGE"
-echo "Packaged $PUBLISHED/DroidAlly.app ($SIGNING_MODE)"
+exec "$PACKAGE_PYTHON" scripts/release_packaging.py --stage "$BUILD_STAGE" --output "$OUT" \
+    --version "$VERSION" --build "$BUILD_NUMBER" --adb "$ADB" --source-commit "$SOURCE_COMMIT"

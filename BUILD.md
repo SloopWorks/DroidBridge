@@ -95,25 +95,21 @@ packaging corresponding source. Preserve that directory until source delivery is
 verified. The original development ADB cohort remains independently usable.
 
 Retain `release-evidence-*`, `release-manifest.json` and `SHA256SUMS` with the
-candidate. Packaging prints the private staging directory. After upload, the
-notarization helper records the submission ID and archive SHA-256 in
-`<archive>.notary-submission.json` before waiting for Apple. If observation
-stops, rerun the helper with the same archive, staple target and evidence
-directory. It waits on the saved ID and staples only after Apple accepts it.
+candidate. Once the signed app and corresponding source are staged, the
+packager prints a resume command. If notarization or local verification
+is interrupted, keep that stage and rerun from the same source checkout with
+the same signing identity and a working notary profile.
 
 ```sh
-python3 scripts/release_signing.py notarize --path "$staged_archive" \
-  --staple "$staple_target" --evidence "$release_evidence"
+scripts/package.sh --resume "/absolute/path/to/.build/droidally-package.…"
 ```
 
-For the app submission, the archive is the staging directory’s
-`notarization.zip` and the target is `cohort/DroidAlly.app`. For the DMG
-submission, use the same staged DMG for both arguments. The evidence
-directory is `cohort/release-evidence-<version>-<build>/`. If upload ended
-before an ID could be recorded, check the upload log and Apple’s notarization
-history before attempting another upload. The helper completes the individual
-artifact step. The remaining packaging, Gatekeeper, installed runtime and
-source checks still determine release acceptance.
+The resume command reuses the exact submitted archive and its saved ID.
+It staples the accepted app and disk image, verifies the final artifacts, and
+publishes locally to the original output directory. If upload ended before an
+ID could be recorded, inspect the upload log and Apple’s notarization history
+before attempting another upload. Installed runtime and clean-Mac acceptance
+use the final copied package.
 [Apple notarization workflow](https://developer.apple.com/documentation/security/customizing-the-notarization-workflow)
 
 ## Moving from DroidBridge development builds

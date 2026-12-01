@@ -226,9 +226,16 @@ def _notarize_staged(archive, staple_target, evidence, state_path, config):
         if submission_id is None:
             raise ValueError(upload_unknown)
         if archive_hash == state.get('stapled_archive_sha256'):
-            validation = run(['/usr/bin/xcrun', 'stapler', 'validate', staple_target])
-            (evidence / (archive.name + '.stapler.log')).write_text(validation)
-            return
+            try:
+                validation = run(['/usr/bin/xcrun', 'stapler', 'validate', staple_target])
+            except subprocess.CalledProcessError:
+                if archive == staple_target:
+                    raise
+                # A delivery copy can be recreated from its unchanged upload.
+                # Check the existing submission again before stapling that copy.
+            else:
+                (evidence / (archive.name + '.stapler.log')).write_text(validation)
+                return
     else:
         # The server may receive the upload even when the local command loses
         # its reply. A second invocation must reuse a confirmed ID or stop.

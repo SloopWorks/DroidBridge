@@ -140,11 +140,15 @@ public final class BridgeSession {
             try await CompanionWirelessReconnect.shared.checkKnownSerial(adb: toolchain.adb, serial: descriptor.device.serial)
             try check(token)
             let admittedAlias: CanonicalAliasLease?
+            let checkAliasCurrent: @Sendable () async throws -> Void = { [weak self] in
+                guard let self else { throw CancellationError() }
+                try await self.check(token)
+            }
             #if DEBUG
             if let testingAliasAdmission {admittedAlias=try await testingAliasAdmission()}
-            else {admittedAlias=try await CanonicalAliasAdmission.acquire(serial:descriptor.device.serial)}
+            else {admittedAlias=try await CanonicalAliasAdmission.acquire(serial:descriptor.device.serial,checkCurrent:checkAliasCurrent)}
             #else
-            admittedAlias=try await CanonicalAliasAdmission.acquire(serial:descriptor.device.serial)
+            admittedAlias=try await CanonicalAliasAdmission.acquire(serial:descriptor.device.serial,checkCurrent:checkAliasCurrent)
             #endif
             try check(token)
             canonicalAliasLease = admittedAlias
