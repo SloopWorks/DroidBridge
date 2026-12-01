@@ -491,11 +491,12 @@ import DroidAllyCore
         } catch {
             if !Task.isCancelled && !closing && revisions[serial,default:0]==revision {
                 failureMessage="Audio unavailable: \(error.localizedDescription) Video continues. Retry or choose Phone."
-                if let child,child.isRunning {kill(child.processIdentifier,SIGUSR1)}
                 outcome = .failed
             } else {outcome = .changed}
         }
-        if let child {await Self.drain(child)}
+        // The supervisor forwards a single stop reason to its cleanup guard.
+        // A normal termination after SIGUSR1 can suppress the shared failure latch.
+        if let child { await Self.drain(child, signal: failureMessage == nil ? SIGTERM : SIGUSR1) }
         if let failureMessage {
             let diagnostics=(try? await Self.readLog(log)) ?? ""
             let artifactsDirectory=directory
@@ -595,9 +596,9 @@ import DroidAllyCore
         try JSONEncoder().encode(receipt).write(to:url,options:.atomic)
         try FileManager.default.setAttributes([.posixPermissions:0o600],ofItemAtPath:url.path)
     }
-    private static func drain(_ process:Process) async {
+    private static func drain(_ process: Process, signal: Int32) async {
         await Task.detached {
-            if process.isRunning {process.terminate()}
+            if process.isRunning { kill(process.processIdentifier, signal) }
             let deadline=ProcessInfo.processInfo.systemUptime+20
             while process.isRunning && ProcessInfo.processInfo.systemUptime<deadline {usleep(20_000)}
             if process.isRunning {kill(process.processIdentifier,SIGKILL)}
