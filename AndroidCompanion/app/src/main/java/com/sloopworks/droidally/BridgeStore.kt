@@ -13,6 +13,8 @@ import org.json.JSONObject
 import java.io.File
 import java.util.LinkedHashMap
 
+internal const val MAX_EVENT_WAIT_MS = 25_000L
+
 class BridgeStore private constructor(val context: Context) {
     private val tlsContext = BridgeTlsIdentity.configure(context.applicationContext)
     private val prefs = context.getSharedPreferences("bridge", Context.MODE_PRIVATE)
@@ -223,27 +225,32 @@ class BridgeStore private constructor(val context: Context) {
         seq
     }
     fun events(after: Long, limit: Int, waitMs: Long = 0, requestedEpoch: String? = null, trustId: String? = null): JSONObject {
-        require(after >= 0 && limit in 1..64 && waitMs in 0..25_000)
+        require(after >= 0 && limit in 1..64 && waitMs in 0..MAX_EVENT_WAIT_MS)
         // Never hold the Store monitor while waiting. Publication and bounded
         // page filtering consistently acquire Store before eventLock.
         synchronized(eventLock) {
-            if (sequence <= after && waitMs > 0 && (requestedEpoch == null || requestedEpoch == epoch)) eventLock.wait(waitMs)
+            if (sequence == after && waitMs > 0 && (requestedEpoch == null || requestedEpoch == epoch)) eventLock.wait(waitMs)
         }
         return eventPage(after, limit, requestedEpoch, trustId)
     }
     @Synchronized private fun eventPage(after: Long, limit: Int, requestedEpoch: String?, trustId: String?): JSONObject = synchronized(eventLock) {
-        val mismatch = requestedEpoch != null && requestedEpoch != epoch
-        val gap = mismatch || (events.firstOrNull()?.getLong("sequence")?.let { after < it - 1 || after > sequence } ?: (after > sequence))
-        val selected = JSONArray(); var bytes = 0; var next = if (mismatch) 0 else after
+        val rewind = (requestedEpoch != null && requestedEpoch != epoch) || after > sequence
+        val gap = rewind || (events.firstOrNull()?.let { after < it.getLong("sequence") - 1 } == true)
+        val cursor = if (rewind) 0L else after
+        val selected = JSONArray()
+        var bytes = 0
+        var next = cursor
+        var truncated = false
         val notificationRecord by lazy(LazyThreadSafetyMode.NONE) { trustId?.let { trusted().optJSONObject(it) } }
         for (event in events) {
-            if (!mismatch && event.getLong("sequence") <= after) continue
+            val eventSequence = event.getLong("sequence")
+            if (eventSequence <= cursor) continue
             // JSONObject.NULL.optString is the literal "null", not the fallback.
             // Only absent/JSON-null means broadcast; malformed/string targets do not.
             val rawTarget = event.opt("target_trust_id")
-            if (rawTarget != null && rawTarget !== JSONObject.NULL && rawTarget !is String) { next = event.getLong("sequence"); continue }
+            if (rawTarget != null && rawTarget !== JSONObject.NULL && rawTarget !is String) { next = eventSequence; continue }
             val target = rawTarget as? String
-            if (trustId != null && target != null && target != trustId) { next = event.getLong("sequence"); continue }
+            if (trustId != null && target != null && target != trustId) { next = eventSequence; continue }
             val kind = event.getString("kind")
             if (trustId != null && kind.startsWith("notification_")) {
                 val cleanup = kind == "notification_removed" && target == trustId && event.optBoolean("notification_cleanup")
@@ -251,14 +258,20 @@ class BridgeStore private constructor(val context: Context) {
                 val exposed = notificationExposure[payload.optString("notification_key")]
                 val contentAllowed = target == trustId && kind == "notification_posted" && exposed?.recipients?.contains(trustId) == true &&
                     exposed.actionId == payload.optString("action_id") && allowsNotifications(notificationRecord, exposed.packageName)
-                if (!cleanup && !contentAllowed) { next = event.getLong("sequence"); continue }
+                if (!cleanup && !contentAllowed) { next = eventSequence; continue }
             }
             val publicEvent = JSONObject(event.toString()).apply { remove("notification_cleanup") }
             val length = publicEvent.toString().toByteArray().size
-            if (selected.length() >= limit || bytes + length > 240_000) break
+            if (selected.length() >= limit || bytes + length > 240_000) {
+                truncated = true
+                break
+            }
             if (trustId != null && kind == "notification_posted") notificationExposure[event.getJSONObject("payload").optString("notification_key")]?.delivered?.add(trustId)
-            selected.put(publicEvent); bytes += length; next = event.getLong("sequence")
+            selected.put(publicEvent); bytes += length; next = eventSequence
         }
+        // A fully scanned journal can skip trailing sequence numbers that were
+        // pruned by trust revocation. A truncated page still has unread events.
+        if (!truncated) next = sequence
         JSONObject().put("events", selected).put("epoch", epoch).put("next_sequence", next).put("reset_required", gap)
     }
     fun selectedTrust(): String? = prefs.getString("selected_trust", null)?.takeIf { trusted().has(it) } ?: trusted().keys().asSequence().singleOrNull()

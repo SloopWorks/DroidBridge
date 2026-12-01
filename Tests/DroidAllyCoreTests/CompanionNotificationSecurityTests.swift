@@ -204,6 +204,23 @@ final class CompanionNotificationSecurityTests: XCTestCase {
             XCTAssertTrue(peer.commandBodies.isEmpty)
         }
     }
+    func testCursorOnlyEventPagesKeepAdvancingWithBoundedRequestPacing() async throws {
+        try await fixture { _, _, peer in
+            try peer.setCursorOnlyLimit(4)
+            let deadline = ContinuousClock.now + .seconds(8)
+            while peer.cursorOnlyPolls.count < 4, ContinuousClock.now < deadline {
+                try await Task.sleep(for: .milliseconds(20))
+            }
+            let polls = peer.cursorOnlyPolls
+            XCTAssertEqual(polls.map(\.after), [0, 1, 2, 3], "The broker must persist the next cursor even when the page delivers no events")
+            let intervals = zip(polls, polls.dropFirst()).map {
+                (Double($1.nanoseconds) - Double($0.nanoseconds)) / 1_000_000
+            }
+            print("Pinned TLS cursor-only request intervals in milliseconds: \(intervals)")
+            XCTAssertEqual(intervals.count, 3)
+            XCTAssertTrue(intervals.allSatisfy { $0 >= 450 }, "Consecutive cursor-only requests should respect the 500 ms pacing delay")
+        }
+    }
     func testEventPollCapacityKeepsDiagnosticsAndResumesFromSavedCursor() async throws {
         try await fixture(inboxOrigin: "current") { broker, owner, peer in
             func request(_ operation: String, payload: [String: CompanionJSON] = [:]) async throws -> [String: CompanionJSON] {

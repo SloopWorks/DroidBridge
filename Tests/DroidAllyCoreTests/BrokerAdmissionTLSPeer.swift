@@ -35,6 +35,17 @@ final class BrokerAdmissionTLSPeer:@unchecked Sendable {
         ((try? String(contentsOf: directory.appendingPathComponent("events-capacity-cursors"))) ?? "")
             .split(separator: "\n").compactMap { Int64($0) }
     }
+    func setCursorOnlyLimit(_ sequence: Int64) throws {
+        try String(sequence).write(to: directory.appendingPathComponent("cursor-only-limit"), atomically: true, encoding: .utf8)
+    }
+    var cursorOnlyPolls: [(after: Int64, nanoseconds: UInt64)] {
+        ((try? String(contentsOf: directory.appendingPathComponent("cursor-only-polls"))) ?? "")
+            .split(separator: "\n").compactMap { line in
+                let fields = line.split(separator: " ")
+                guard fields.count == 2, let after = Int64(fields[0]), let time = UInt64(fields[1]) else { return nil }
+                return (after, time)
+            }
+    }
     func setEventPage(epoch: String, reset: Bool) throws {
         let data = try JSONSerialization.data(withJSONObject: ["epoch": epoch, "events": [], "next_sequence": 0, "reset_required": reset])
         try data.write(to: directory.appendingPathComponent("event-page.json"), options: .atomic)
@@ -120,6 +131,12 @@ final class BrokerAdmissionTLSPeer:@unchecked Sendable {
               elif path=='/v1/notification-policy':data=policy()
               elif path=='/v1/catalog':data={'generation':'c'*64,'items':[],'next_cursor':None}
               elif path=='/v1/catalog/changes':data={'generation':'c'*64,'items':[],'deleted':[]}
+              elif path=='/v1/events' and (root/'cursor-only-limit').exists():
+                after=int(urllib.parse.parse_qs(query).get('after',['0'])[0])
+                advance=after<int((root/'cursor-only-limit').read_text())
+                if advance:
+                  with (root/'cursor-only-polls').open('a') as record:record.write(f'{after} {time.monotonic_ns()}\n')
+                data={'epoch':device,'events':[],'next_sequence':after+int(advance),'reset_required':False}
               elif path.startswith('/v1/events') and (root/'catalog-event-page.json').exists():data=catalog_event_page(query)
               elif path.startswith('/v1/events'):data=json.loads((root/'event-page.json').read_text()) if (root/'event-page.json').exists() else {'epoch':device,'events':[],'next_sequence':0,'reset_required':False}
               else:data={'accepted':True}

@@ -969,7 +969,12 @@ public actor CompanionBrokerEngine {
             storage.devices[index].epoch = page.epoch
         }
         try persist()
-        if page.events.isEmpty { try await Task.sleep(nanoseconds: 100_000_000) }
+        if page.events.isEmpty {
+            // A page can scan past other trusts' events without delivering an
+            // event. Pace consecutive short reads during that traffic.
+            let cursorOnly = !page.resetRequired && device.epoch == page.epoch && page.nextSequence > device.sequence
+            try await Task.sleep(for: .milliseconds(cursorOnly ? 500 : 100))
+        }
     }
     private func receive(_ event: CompanionEvent, deviceID: String, transport: BrokerTransport) async {
         if event.kind == "command" {

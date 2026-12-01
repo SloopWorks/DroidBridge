@@ -18,7 +18,7 @@ class BridgeHttpServer internal constructor(private val store: BridgeStore, port
     private val activeSockets = java.util.concurrent.ConcurrentHashMap.newKeySet<Socket>()
     private val writeDeadlines = java.util.concurrent.ScheduledThreadPoolExecutor(1).apply { removeOnCancelPolicy = true }
     @Volatile private var closed = false
-    private val eventSlots = java.util.concurrent.Semaphore(1)
+    private val eventWaitSlot = java.util.concurrent.Semaphore(1)
     private val handshakeSlots = java.util.concurrent.Semaphore(2)
     @Volatile internal var lastHandshakeFailure: Throwable? = null
     private val acceptor = Thread({
@@ -106,7 +106,7 @@ class BridgeHttpServer internal constructor(private val store: BridgeStore, port
                     if (icon.size > 262144) throw BridgeFailure(413, "icon_too_large")
                     writeResponse(socket, "HTTP/1.1 200 OK\r\nContent-Type: image/png\r\nContent-Length: ${icon.size}\r\nETag: \"$hash\"\r\nConnection: close\r\n\r\n", icon); return
                 }
-                method == "GET" && path == "/v1/events" -> { if (!eventSlots.tryAcquire()) throw BridgeFailure(429, "poll_capacity"); try { store.events((query["after"] ?: "0").toLong(), (query["limit"] ?: "64").toInt(), (query["wait_ms"] ?: "25000").toLong(), query["epoch"], macId) } finally { eventSlots.release() } }
+                method == "GET" && path == "/v1/events" -> readEvents(query, macId!!)
                 method == "GET" && path == "/v1/identity" -> JSONObject().put("device_id", store.deviceId).put("protocol", 1).put("trust_id", macId)
                 method == "GET" && path == "/v1/notification-policy" -> store.notificationPolicy(macId!!)
                 method == "GET" && path == "/v1/diagnostics" -> store.status().put("service_running", store.running).put("protocol", 1)
@@ -138,6 +138,25 @@ class BridgeHttpServer internal constructor(private val store: BridgeStore, port
         catch (_: java.nio.charset.CharacterCodingException) { respond(socket, 400, requestId, null, "invalid_utf8") }
         catch (_: java.net.SocketTimeoutException) { respond(socket, 408, requestId, null, "request_timeout") }
         catch (_: Exception) { respond(socket, 503, requestId, null, "unavailable") }
+    }
+    private fun readEvents(query: Map<String, String>, macId: String): JSONObject {
+        val after = query["after"]?.toLong() ?: 0L
+        val limit = query["limit"]?.toInt() ?: 64
+        val waitMs = query["wait_ms"]?.toLong() ?: MAX_EVENT_WAIT_MS
+        val epoch = query["epoch"]
+        require(waitMs in 0..MAX_EVENT_WAIT_MS)
+        if (waitMs == 0L) return store.events(after, limit, requestedEpoch = epoch, trustId = macId)
+        if (eventWaitSlot.tryAcquire()) {
+            return try { store.events(after, limit, waitMs, epoch, macId) }
+            finally { eventWaitSlot.release() }
+        }
+        // Another Mac may hold the waiting slot. Deliver any available progress
+        // now and preserve the existing backoff signal for an idle long poll.
+        val page = store.events(after, limit, requestedEpoch = epoch, trustId = macId)
+        if (page.getLong("next_sequence") == after && !page.getBoolean("reset_required")) {
+            throw BridgeFailure(429, "poll_capacity")
+        }
+        return page
     }
     private fun respond(socket: Socket, status: Int, id: String, data: JSONObject?, error: String? = null) {
         runCatching {

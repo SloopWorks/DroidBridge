@@ -137,6 +137,9 @@ pairing does not grant them. No automatic clipboard polling or content upload.
   `payload`. Max64 entries and256 KiB response. Retain last512 events; expired
   cursors require state/catalog resync. Persist the consumer cursor only after
   applying or durably rejecting an event, so reconnect is at-least-once.
+  Future cursors and old epochs reset to the retained stream. A fully scanned
+  page may advance across filtered or pruned sequence numbers without returning
+  their content. A truncated page resumes at its last processed sequence.
 * `POST /v1/commands`: `{request_id, kind, payload}`. The receiving side persists
   a receipt before acknowledging, deduplicates request UUID+canonical payload,
   returns the original result on identical retry and409 on conflicting reuse.
@@ -228,6 +231,15 @@ has priority over bulk transfers; after every chunk yield and check cancellation
 Event long-poll waits at most25seconds; normal connected state polling is2seconds, inactive10seconds, absent exponential
 backoff2/4/8/16/30seconds with jitter. User actions bypass the next poll delay.
 Polls coalesce; reconnect never starts parallel snapshots or duplicate commands.
+
+Android reserves one worker for a waiting event poll. Other authenticated
+peers can read a ready page, cursor advance or reset immediately through the
+same trust filter. An explicit zero-wait request can also return an unchanged
+page. An unchanged request for a busy waiting slot receives
+`429 poll_capacity`, which keeps idle contenders from spinning. The Mac
+retains its authenticated control connection and backs off event requests up
+to two seconds on this response. An empty same-epoch page that advances past
+filtered events has a 500 ms cooldown before the next Mac event request.
 
 Measure on both API35/API37 emulators with actual host/phone endpoints: warm
 hello/control p95≤100ms overUSB-equivalentADB, UI acknowledgement≤100ms, command
