@@ -64,14 +64,28 @@ def verify(adb):
             assert dependency.removeprefix('@loader_path/') in names, 'ADB dependency escapes its inventory: ' + dependency
     return names, manifest
 
+def source_provenance(manifest):
+    assert manifest is not None, 'Packaging requires a source-built ADB runtime from the current recipe.'
+    source = manifest.with_name('BUILD_PROVENANCE.json')
+    check_file(source, 1_048_576)
+    provenance = json.loads(source.read_bytes(), object_pairs_hook=unique_object)
+    assert provenance['version'] == 1 and provenance['runtime_manifest_sha256'] == digest(manifest), 'ADB provenance does not bind this runtime'
+    return source, provenance
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--adb', type=pathlib.Path, required=True)
     parser.add_argument('--destination', type=pathlib.Path)
     parser.add_argument('--notices-destination', type=pathlib.Path)
+    parser.add_argument('--require-current-source', action='store_true', help='Require the current ADB build recipe')
     args = parser.parse_args()
     adb = args.adb.absolute()
     names, manifest = verify(adb)
+    if args.require_current_source:
+        _, provenance = source_provenance(manifest)
+        recipe = pathlib.Path(__file__).resolve().with_name('build-adb-runtime.py')
+        expected = {'path': 'sources/' + recipe.name, 'sha256': digest(recipe)}
+        assert provenance['recipes'].count(expected) == 1, 'The ADB runtime uses an outdated recipe. Build the current runtime in a fresh work directory and set ADB_PATH to its adb executable.'
     if args.destination:
         args.destination.mkdir(parents=True, exist_ok=True)
         for name in names + (['adb-runtime.json'] if manifest else []):
@@ -86,10 +100,7 @@ def main():
             (args.destination / 'adb-dependency-origins.json').write_text(json.dumps(mapping, indent=2) + '\n')
         verify(args.destination / 'adb')
     if args.notices_destination and manifest:
-        source = adb.parent / 'BUILD_PROVENANCE.json'
-        assert stat.S_ISREG(source.lstat().st_mode) and source.stat().st_size <= 1_048_576, 'Missing/unsafe source ADB provenance'
-        provenance = json.loads(source.read_bytes(), object_pairs_hook=unique_object)
-        assert provenance['version'] == 1 and provenance['runtime_manifest_sha256'] == digest(manifest), 'ADB provenance does not bind this runtime'
+        source, provenance = source_provenance(manifest)
         closure = provenance['source_closure']
         assert closure['path'] == 'SOURCE_CLOSURE.json' and re.fullmatch(r'[a-f0-9]{64}', closure['sha256'])
         closure_path = adb.parent / closure['path']

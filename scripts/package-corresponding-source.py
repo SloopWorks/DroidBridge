@@ -143,7 +143,7 @@ revision in MANIFEST.json; this preserves Git-derived version headers.
 General-purpose Apple system frameworks/tools are not copied.
 adb-source-runtime/ includes the exact four verified source archives for the
 source-built ADB, static protobuf/Abseil and build-only Googletest headers, its
-three patches, build recipes, source/runtime provenance and upstream notices.
+build patches, recipes, source/runtime provenance and upstream notices.
 The corresponding Android-tools archive includes vendored AOSP, BoringSSL and
 fmt source. From DroidAlly/ run:
     mkdir -p .build

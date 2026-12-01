@@ -84,8 +84,12 @@ APK_ARGS=(--apk "$COMPANION_APK" --build-tools "$SDK/build-tools/35.0.0")
 if [ "$SIGNING_MODE" = developer-id ]; then APK_ARGS+=(--require-approved); fi
 "$PACKAGE_PYTHON" scripts/release_artifacts.py verify-companion "${APK_ARGS[@]}" > "$EVIDENCE/companion-input.json"
 "$PACKAGE_PYTHON" scripts/release_signing.py preflight
-if [ -z "${ADB_PATH:-}" ]; then scripts/build-adb-runtime.sh; fi
+if [ -z "${ADB_PATH:-}" ]; then
+    ADB_RECIPE_ID=$(shasum -a 256 scripts/build-adb-runtime.py scripts/patches/android-tools-*.patch | shasum -a 256 | awk '{print $1}')
+    scripts/build-adb-runtime.sh --work "$PWD/.build/adb-runtime-work-$ADB_RECIPE_ID"
+fi
 ADB="${ADB_PATH:-$PWD/.build/adb-runtime/adb}"
+"$PACKAGE_PYTHON" scripts/stage-adb-runtime.py --adb "$ADB" --require-current-source
 if [ "$SIGNING_MODE" = developer-id ]; then
     # Keep source/build provenance beside this independently signed release cohort.
     SIGNED_ADB_ROOT=$(mktemp -d "$PWD/.build/release-adb-$VERSION-$BUILD_NUMBER.XXXXXX")

@@ -15,8 +15,12 @@ public struct AndroidDiscovery {
     public init(toolchain: Toolchain = Toolchain()) { self.toolchain = toolchain }
 
     public func devices() async throws -> [AndroidDevice] {
-        let result = try await ProcessRunner.run(toolchain.adb, arguments: ["devices", "-l"])
-        return Self.parseDevices(result.output)
+        do {
+            let result = try await ProcessRunner.run(toolchain.adb, arguments: ["devices", "-l"])
+            return Self.parseDevices(result.output)
+        } catch let error as BridgeError where error.localizedDescription.contains("adb: failed to check server version: DroidAlly ADB server protocol mismatch:") {
+            throw BridgeError.adbServerProtocolMismatch
+        }
     }
 
     public func applications(device: AndroidDevice) async throws -> [AndroidApplication] {

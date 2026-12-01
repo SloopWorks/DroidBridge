@@ -29,7 +29,12 @@ SOURCES = [
     ('abseil', '20260817.0', 'abseil-20260817.0.tar.gz', 'https://github.com/abseil/abseil-cpp/archive/refs/tags/20260817.0.tar.gz', 'f7e05179df39c45434cad433f5783840bb3788ef322976f9138bc6b72b3a107d', 'abseil-cpp-20260817.0'),
     ('googletest', '1.18.0', 'googletest-1.18.0.tar.gz', 'https://github.com/google/googletest/archive/refs/tags/v1.18.0.tar.gz', '6e3191c1455468b3fc35a417fb565c1c5071aee1b7e7f85e30cf48a98d37d8b5', 'googletest-1.18.0'),
 ]
-PATCHES = ['android-tools-boringssl-headers.patch', 'android-tools-protobuf-logging.patch', 'android-tools-adb-includes.patch']
+PATCHES = [
+    'android-tools-boringssl-headers.patch',
+    'android-tools-protobuf-logging.patch',
+    'android-tools-adb-includes.patch',
+    'android-tools-preserve-shared-adb-server.patch',
+]
 
 NOTICE_INPUTS = [
     ('android-tools', 'android-tools-37.0.0', 'LICENSE'),

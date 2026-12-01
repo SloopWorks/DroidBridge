@@ -204,12 +204,15 @@ The companion broker is an independent per-user LaunchAgent. See the ordered
 uninstall procedure above; quitting the GUI alone does not remove its service or
 trust. Upgrade/re-pair behavior is described below.
 
-The source ADB recipe pins four archives plus three compatibility patches and
-builds protobuf/Abseil statically while retaining dynamic libusb. It emits
+The source ADB recipe pins four archives and builds protobuf/Abseil statically
+while retaining dynamic libusb. Its patches include protection for an existing
+ADB server when the client sees an incompatible protocol. It emits
 `.build/adb-runtime/adb-runtime.json`, notices, source inputs and
 BUILD_PROVENANCE.json. Packaging verifies each signed binary and exact relative
 load closure, copies those bytes unchanged and verifies them again. The installed
-application and private background services need no Homebrew paths.
+application and private background services need no Homebrew paths. Packaging
+selects a build cache for its current recipe and patches. An `ADB_PATH` override
+must point to a runtime built with that recipe.
 
 For public source delivery, collect the exact installed Homebrew recipes and
 sources with `scripts/collect-corresponding-source.py --runtime <packaged Runtime>`.

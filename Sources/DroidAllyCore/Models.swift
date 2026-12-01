@@ -59,5 +59,13 @@ public struct SessionDescriptor: Identifiable, Codable {
 }
 public enum BridgeError: LocalizedError {
     case message(String)
-    public var errorDescription: String? { if case .message(let m) = self { return m }; return nil }
+    case adbServerProtocolMismatch
+
+    public var errorDescription: String? {
+        switch self {
+        case .message(let message): return message
+        case .adbServerProtocolMismatch:
+            return "An Android tool is running an incompatible Android Debug Bridge (ADB) server. End its active device sessions and stop its ADB server in that tool, then choose Refresh Devices."
+        }
+    }
 }

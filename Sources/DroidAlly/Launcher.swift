@@ -178,9 +178,9 @@ final class LauncherController: NSWindowController, NSWindowDelegate, NSTableVie
         CompanionLaunchTrace.record("wrapper_preview_visible")
         return true
     }
-    func showLaunchProblem(_ message:String) {
+    func showLaunchProblem(_ message:String, previewHint: String = "Connect the device, or open Window → DroidAlly.") {
         status.stringValue=message
-        launchPreview?.video.statusMessage=message + "\nConnect the device, or open Window → DroidAlly."
+        launchPreview?.video.statusMessage=message + "\n" + previewHint
     }
     var preferredSerial: String? { startup.values["serial"] }
     var selectedDevice: AndroidDevice? {
@@ -534,13 +534,24 @@ final class LauncherController: NSWindowController, NSWindowDelegate, NSTableVie
                 guard !quitting, !Task.isCancelled else { return }
                 wrapperReadinessChecks.removeAll()
                 // A failed discovery command does not establish that an active transport disconnected.
-                let guidance = "Reconnect your Android device or start your emulator, then choose Refresh Devices."
-                if deviceDiscoveryIssue == nil {
+                let guidance: String
+                let detail: String
+                let previewHint: String
+                if case .adbServerProtocolMismatch? = error as? BridgeError {
+                    guidance = error.localizedDescription
+                    detail = guidance
+                    previewHint = "Open Window → DroidAlly to review the connection."
+                } else {
+                    guidance = "Reconnect your Android device or start your emulator, then choose Refresh Devices."
+                    detail = "\(guidance)\n\(error.localizedDescription)"
+                    previewHint = "Connect the device, or open Window → DroidAlly."
+                }
+                if deviceDiscoveryIssue != guidance {
                     deviceDiscoveryIssue = guidance
                     companion.windowController?.refreshSetupCompatibility()
                     companion.catalogVisibilityChanged()
                 }
-                showLaunchProblem("Couldn’t check Android devices. \(guidance)\n\(error.localizedDescription)")
+                showLaunchProblem("Couldn’t check Android devices. \(detail)", previewHint: previewHint)
             }
         }
     }

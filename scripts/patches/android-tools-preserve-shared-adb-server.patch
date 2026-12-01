@@ -1,0 +1,47 @@
+--- a/vendor/adb/client/adb_client.cpp
++++ b/vendor/adb/client/adb_client.cpp
+@@ -261,7 +261,9 @@
+         return false;
+     } else if (fd == -2) {
+         fprintf(stderr, "* daemon not running; starting now at %s\n", __adb_server_socket_spec);
++#if !defined(__APPLE__)
+     start_server:
++#endif
+         // On a "one_device_required" system, the server will not start without the "one_device"
+         // parameter. If "--one_device" was not provided (__adb_client_one_device), we attempt
+         // to find the value from the "-s" parameter (__adb_serial).
+@@ -302,13 +304,25 @@
+         } else {
+             // If fd is -1 check for "unknown host service" which would
+             // indicate a version of adb that does not support the
+-            // version command, in which case we should fall-through to kill it.
++            // version command. Treat that server as incompatible.
+             if (*error != "unknown host service") {
+                 return false;
+             }
+         }
+ 
+         if (version != ADB_SERVER_VERSION) {
++#if defined(__APPLE__)
++            // This server may belong to Android Studio or another user's session.
++            // A normal client request must not stop or replace it.
++            const std::string server_version = fd < 0 ? "unknown" : std::to_string(version);
++            *error = android::base::StringPrintf(
++                    "DroidAlly ADB server protocol mismatch: server %s, required %d. "
++                    "After closing active Android sessions, "
++                    "stop the existing ADB server from the tool that started it, "
++                    "then click Refresh Devices in DroidAlly.",
++                    server_version.c_str(), ADB_SERVER_VERSION);
++            return false;
++#else
+ #if defined(__linux__)
+             if (version > ADB_SERVER_VERSION && local) {
+                 // Try to re-exec the existing adb server's binary.
+@@ -334,6 +348,7 @@
+                     version, ADB_SERVER_VERSION);
+             adb_kill_server();
+             goto start_server;
++#endif
+         }
+     }
+ 

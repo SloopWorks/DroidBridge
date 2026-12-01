@@ -12,13 +12,18 @@ URL and SHA256 in the recipe. Googletest supplies only the test-friend header
 required by an upstream production header; its test libraries are not linked.
 
 The recipe uses Android-tools' already patched release source archive and then
-applies three retained build patches: BoringSSL header precedence and an explicit
+applies three build fixes for BoringSSL header precedence and an explicit
 test-friend include; correct compression/libusb include dependencies; Android
 logging macro compatibility with contemporary Protobuf/Abseil headers. The
 vendored BoringSSL and fmt, plus separately source-built Protobuf and Abseil, are
 static permissive dependencies. **libusb stays dynamically linked.** The release
 source archive contains exact dependency inputs, recipes, patches and notices;
 retaining notices alone is not the public distribution acceptance gate.
+
+The macOS client also refuses an incompatible or unverifiable version on an
+existing ADB server and leaves that process running. Device discovery explains
+how to recover through the Android tool that started the server. Standard ADB
+startup remains available when a local server is absent.
 
 The output `.build/adb-runtime/` contains:
 
