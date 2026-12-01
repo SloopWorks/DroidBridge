@@ -106,8 +106,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         NSApp.mainMenu = menu
         if launcher == nil { launcher = LauncherController() }
         if !launcher.isWrapper {
-            desktopUpdates = DesktopUpdateController()
+            desktopUpdates = DesktopUpdateController(usesBetaFeed: BetaAccessPackagedPolicy.requiresActivation)
             appMenu.insertItem(withTitle: "Check for Updates…", action: #selector(checkForUpdates(_:)), keyEquivalent: "", at: 1).target = self
+            if desktopUpdates?.canAutomaticallyCheck == true {
+                appMenu.insertItem(withTitle: "Automatically Check for Updates", action: #selector(toggleAutomaticUpdateChecks), keyEquivalent: "", at: 2).target = self
+            }
+        }
+        if BetaAccessPackagedPolicy.requiresActivation {
+            appMenu.insertItem(withTitle: "Beta Access…", action: #selector(showBetaAccess), keyEquivalent: "", at: 1).target = self
         }
         if !launcher.prepareWrapperLaunch() { launcher.showWindow(nil) }
         DesktopUsage.shared.start(isWrapper: launcher.isWrapper)
@@ -126,6 +132,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         }
         launcher.quickAccess.load()
         launcher.companion.start()
+        if BetaAccessPackagedPolicy.requiresActivation { launcher.betaAccess.start() }
+        desktopUpdates?.startAutomaticChecks()
         CompanionLaunchTrace.record("companion_start_scheduled")
         Task { @MainActor in
             let recovery = CompanionQAScope.current == nil ? await BridgeSession.recoverAbandonedSessions(toolchain: launcher.toolchain) : []
@@ -136,8 +144,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     func validateMenuItem(_ item:NSMenuItem)->Bool {
         if item.action == #selector(checkForUpdates(_:)) {
             let checking = desktopUpdates?.isChecking == true
-            item.title = checking ? "Checking for Updates…" : "Check for Updates…"
+            item.title = desktopUpdates?.checkMenuTitle ?? "Check for Updates…"
             return desktopUpdates != nil && !checking && !terminating
+        }
+        if item.action == #selector(toggleAutomaticUpdateChecks) {
+            item.state = desktopUpdates?.automaticallyChecks == true ? .on : .off
+            return desktopUpdates?.canAutomaticallyCheck == true && !terminating
         }
         if item.action == #selector(openQuickAccess) {
             guard let launcher else { return false }
@@ -172,6 +184,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     @objc func showDiagnostics() {launcher?.showWorkspace(.diagnostics)}
     @objc func openLogs() {launcher?.openDiagnostics()}
     @objc func showReleaseInformation() {launcher?.showWorkspace(.delivery)}
+    @objc func toggleAutomaticUpdateChecks() { desktopUpdates?.toggleAutomaticChecks() }
+    @objc func showBetaAccess() { if !terminating { launcher?.betaAccess.present() } }
     @objc func checkForUpdates(_ sender: Any?) {
         guard !terminating else { return }
         desktopUpdates?.check(presentingOn: launcher?.window)
@@ -246,7 +260,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     @objc func openQuickAccess() { launcher?.quickAccess.open() }
     @objc func showLauncher() { launcher?.showWindow(nil); launcher?.window?.makeKeyAndOrderFront(nil);launcher?.refreshDevices(forceApps:true) }
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool { launcher?.reopen(); return false }
-    func applicationDidBecomeActive(_ notification: Notification) { DesktopUsage.shared.updateForeground() }
+    func applicationDidBecomeActive(_ notification: Notification) {
+        DesktopUsage.shared.updateForeground()
+        desktopUpdates?.checkAutomaticallyIfDue()
+    }
     func applicationDidResignActive(_ notification: Notification) { DesktopUsage.shared.updateForeground() }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
     var terminating = false

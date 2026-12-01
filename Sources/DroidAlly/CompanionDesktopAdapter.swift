@@ -186,7 +186,10 @@ enum CompanionAudioReceipt {
     private var lastCommandPollMS = -Double.infinity
 
     init(launcher: LauncherController, broker: CompanionBrokerIPCClient = CompanionBrokerIPCClient(),
-         fetchRelease: @escaping () async throws -> CompanionReleaseMetadata = { try await CompanionReleaseMetadata.fetch() },
+         fetchRelease: @escaping () async throws -> CompanionReleaseMetadata = {
+             if BetaAccessPackagedPolicy.requiresActivation { return try await CompanionReleaseMetadata.fetchBeta() }
+             return try await CompanionReleaseMetadata.fetch()
+         },
          installBroker: @escaping (URL, URL) async throws -> Void = { executable, adb in
              try await CompanionBrokerInstaller.ensureInstalled(executable: executable, adb: adb)
          }) {
@@ -572,6 +575,12 @@ enum CompanionAudioReceipt {
         let checkAudioCommit: @Sendable () throws -> Void = {
             try Task.checkCancellation()
             guard deadline.isValid else { throw CompanionBoundaryError("command_expired", "The request expired before DroidAlly could apply it.") }
+        }
+        if BetaAccessPackagedPolicy.requiresActivation,
+           ["run_preset", "open_app", "set_audio_route", "retry_audio"].contains(kind) {
+            try checkAdmission()
+            try await launcher.betaAccess.requireAccess(showPanel: false)
+            try checkAdmission()
         }
         // Commands carry only the canonical phone ID; the explicit serial is
         // selected from that broker-verified alias set, never from the payload.

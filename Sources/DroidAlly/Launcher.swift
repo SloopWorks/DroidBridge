@@ -7,6 +7,8 @@ import DroidAllyStreaming
 final class LauncherController: NSWindowController, NSWindowDelegate, NSTableViewDataSource, NSTableViewDelegate, NSSearchFieldDelegate {
     lazy var toolchain = Toolchain()
     lazy var companion = CompanionDesktopAdapter(launcher: self)
+    lazy var betaAccess = BetaAccessController(launcher: self)
+    private var wrapperBlockedForBeta = false
     lazy var discovery = AndroidDiscovery(toolchain: toolchain)
     var devices: [AndroidDevice] = []
     var applications: [AndroidApplication] = []
@@ -685,12 +687,14 @@ final class LauncherController: NSWindowController, NSWindowDelegate, NSTableVie
             guard allowed, !quitting,!Task.isCancelled else { status.stringValue="This managed app is disabled or its owning device is unavailable. Enable device apps in Spotlight and reconnect that device."; return nil }
         }
         if let predecessor {
+            guard await admitBetaLaunch(showPanel: false) else { return nil }
             do { try admissionCheck?() }
             catch { status.stringValue = error.localizedDescription; return nil }
             await predecessor.stopAndWait()
             guard !quitting, !Task.isCancelled, let replacing, sessions[replacing] === predecessor else { return nil }
         }
-        guard !wrapperLaunchCancelled else {return nil}
+        guard await admitBetaLaunch(showPanel: isWrapper && replacing == nil && restoring == nil && admissionCheck == nil),
+              !quitting, !Task.isCancelled, !wrapperLaunchCancelled else { return nil }
         // Admission is complete. Recheck ownership after every suspension before
         // replacing intent. Insert the successor first so persistence and idle
         // termination can never observe a destructive intermediate empty state.
@@ -793,6 +797,37 @@ final class LauncherController: NSWindowController, NSWindowDelegate, NSTableVie
         catch { if sessions[descriptor.id] != nil, sessionStates[descriptor.id] != "disconnected" { sessionStates[descriptor.id] = "failed"; if session.state != .failed || sessionErrors[descriptor.id] == nil { presentFailure(session, message: error.localizedDescription) }; updateSessions() } }
         return session
     }
+    private func admitBetaLaunch(showPanel: Bool) async -> Bool {
+        guard BetaAccessPackagedPolicy.requiresActivation else { return true }
+        do {
+            try await betaAccess.requireAccess(showPanel: showPanel)
+            return true
+        } catch is CancellationError {
+            return false
+        } catch {
+            guard !quitting, !Task.isCancelled, !wrapperLaunchCancelled else { return false }
+            wrapperBlockedForBeta = isWrapper
+            showLaunchProblem(error.localizedDescription, previewHint: "Open Beta Access in DroidAlly to continue.")
+            return false
+        }
+    }
+    func betaAccessRestored() {
+        guard wrapperBlockedForBeta, !quitting, !wrapperLaunchCancelled else { return }
+        wrapperBlockedForBeta = false
+        processedArguments = false
+        launchPreview?.video.statusMessage = nil
+        refreshDevices()
+    }
+    func drainBetaSessions(message: String) {
+        let owned = Array(sessions.values)
+        for session in owned {
+            let descriptor = session.descriptor
+            if !pending.contains(where: { $0.id == descriptor.id }) { pending.append(descriptor) }
+            close(descriptor.id, reason: "beta_access_ended")
+        }
+        status.stringValue = message
+    }
+
     func presentNativeWrapper(_ session: BridgeSession, reason: String) {
         guard isWrapper, session.descriptor.configuration.backend == .native, let native = hosts[session.descriptor.id]?.window else { return }
         // A first frame only updates the already-present window. It must not
@@ -1230,6 +1265,7 @@ final class LauncherController: NSWindowController, NSWindowDelegate, NSTableVie
     }
     func shutdownAndWait() async {
         quitting = true
+        if BetaAccessPackagedPolicy.requiresActivation { betaAccess.stop() }
         preferenceReadTask?.cancel()
         let acceptedPreferenceSave = preferenceSaveTask
         phoneDisplayControls.cancel()

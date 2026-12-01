@@ -224,6 +224,11 @@ extension LauncherController {
             }
             do {
                 try admissionCheck?()
+                if BetaAccessPackagedPolicy.requiresActivation {
+                    try await self.betaAccess.requireAccess()
+                    try self.checkAppLaunch(request)
+                    try admissionCheck?()
+                }
                 try AndroidDiscovery.validateSerial(device.serial)
                 try AndroidDiscovery.validatePackage(app.packageName)
                 let running = self.runningAppLaunches()
@@ -256,6 +261,11 @@ extension LauncherController {
                 } else { true }
                 try self.checkAppLaunch(request)
                 try admissionCheck?()
+                if BetaAccessPackagedPolicy.requiresActivation {
+                    try await self.betaAccess.requireAccess()
+                    try self.checkAppLaunch(request)
+                    try admissionCheck?()
+                }
                 // NSWorkspace may reuse an application by bundle identity. Refuse
                 // an ambiguous copy rather than focusing the wrong installed app.
                 let conflicts = self.runningAppLaunches().filter { $0.identifier == resolved.identifier && $0.url.standardizedFileURL.path != resolved.url.standardizedFileURL.path }
