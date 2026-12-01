@@ -13,8 +13,17 @@ import DroidAllyCore
     private let supervisor: String
     private let outputAvailable: () -> Bool
     private let startupTimeout: TimeInterval
+    private let preferencesURL: URL
+    private let preferencePaths: ManagedAppsPaths
     private var active:Set<String>=[], connected:Set<String>=[]
     private var routes:[String:DeviceAudioRoute]=[:], statuses:[String:DeviceAudioStatus]=[:]
+    private var occupiedDeviceCount = 0
+    private var preferences: DeviceAudioPreferences.Snapshot?
+    private var appliedControls: [String: RouteControl] = [:]
+    private var pendingControls: Set<String> = []
+    private var pendingRetries: [String: RouteControl] = [:]
+    private var controlTask: Task<Void, Never>?
+    private var explicitRetries: [String: Task<Void, Error>] = [:]
     private var tasks:[String:Task<Void,Never>]=[:], revisions:[String:Int]=[:]
     private var closing=false
 
@@ -22,42 +31,253 @@ import DroidAllyCore
         self.init(toolchain:toolchain,directory:CompanionQAScope.current?.audioDirectory ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/DroidAlly/AudioRoutes.noindex"),supervisor:Self.defaultSupervisor(),outputAvailable:Self.hasOutputDevice)
     }
     // Injectable paths/output check support isolated executable lifecycle tests.
-    public init(toolchain:Toolchain,directory:URL,supervisor:String,outputAvailable:@escaping ()->Bool,startupTimeout:TimeInterval=20) {
+    public init(toolchain:Toolchain,directory:URL,supervisor:String,outputAvailable:@escaping ()->Bool,startupTimeout:TimeInterval=20,
+                preferencesURL: URL = DeviceAudioPreferences.defaultURL, preferencePaths: ManagedAppsPaths = .userDefault) {
         self.toolchain=toolchain; self.directory=directory; self.supervisor=supervisor
         self.outputAvailable=outputAvailable; self.startupTimeout=startupTimeout
+        self.preferencesURL = preferencesURL; self.preferencePaths = preferencePaths
     }
     public func status(for serial:String)->DeviceAudioStatus {
-        statuses[serial] ?? DeviceAudioStatus(route:route(for:serial),phase:.phone,message:"Audio starts when an Android app is running. Routing applies to the whole device.")
+        let route = route(for: serial)
+        if preferences != nil, route == .phone, connected.contains(serial), appliedControls[serial] == nil,
+           !(statuses[serial]?.route == .phone && statuses[serial]?.phase == .failed) {
+            return DeviceAudioStatus(route: .phone, phase: .starting, message: "Checking for a device-wide audio owner…")
+        }
+        return statuses[serial] ?? DeviceAudioStatus(route:route,phase:.phone,message:"Audio starts when an Android app is running. Routing applies to the whole device.")
     }
     public func reconcile(activeSerials:Set<String>,connectedSerials:Set<String>,routes:[String:DeviceAudioRoute]) {
         guard !closing else {return}
         let requests=Set(self.routes.keys).union(routes.keys).union(activeSerials)
-        for serial in requests where Self.effectiveRoute(serial,self.routes) != Self.effectiveRoute(serial,routes) {revisions[serial,default:0] += 1}
-        active=activeSerials; connected=connectedSerials; self.routes=routes
-        for (serial,task) in tasks where !active.contains(serial) || !connected.contains(serial) {task.cancel()}
+        let count = DeviceAudioPreferences.capacityCount(routes, paths: preferencePaths)
+        applyRoutes(routes, count: count, active: activeSerials, connected: connectedSerials, requests: requests)
         for serial in requests {
-            do {try updateControl(serial:serial,route:route(for:serial),retry:false)}
-            catch {set(serial,route(for:serial),.failed,"Cannot update device audio request: \(error.localizedDescription)");continue}
-            if (route(for:serial)) == .phone && tasks[serial]==nil {publishPhoneStatus(serial)}
-            startIfNeeded(serial)
+            let route = route(for: serial)
+            do {
+                let control = RouteControl(key: try CanonicalAliasAdmission.audioKey(for: serial, paths: preferencePaths), route: route)
+                try Self.updateControl(control, directory: directory, retry: false)
+                if route == .phone && tasks[serial] == nil { publishPhoneStatus(serial, key: control.key) }
+                startIfNeeded(serial)
+            } catch { set(serial, route, .failed, "Cannot update device audio request: \(error.localizedDescription)") }
         }
     }
+
+    public func reconcile(activeSerials: Set<String>, connectedSerials: Set<String>, snapshot: DeviceAudioPreferences.Snapshot) {
+        guard !closing else { return }
+        let previous = preferences
+        let requested = Set(activeSerials.intersection(connectedSerials)).union(connectedSerials.filter { snapshot.route(for: $0) == .phone })
+        let changed = previous.flatMap { prior in
+            prior == snapshot ? nil : Set(prior.routes.keys).union(snapshot.routes.keys).filter { prior.route(for: $0) != snapshot.route(for: $0) }
+        } ?? []
+        let relevant = requested.union(changed).union(tasks.keys)
+        applyRoutes(snapshot.routes, count: snapshot.occupiedDeviceCount, active: activeSerials,
+                    connected: connectedSerials, requests: relevant)
+        preferences = snapshot
+        if previous != snapshot {
+            for (serial, applied) in appliedControls where (try? snapshot.audioKey(for: serial)) != applied.key || snapshot.route(for: serial) != applied.route {
+                appliedControls.removeValue(forKey: serial)
+                // An alias transfer invalidates capture just as a route change does.
+                tasks[serial]?.cancel()
+                if activeSerials.contains(serial), connectedSerials.contains(serial) {
+                    set(serial, snapshot.route(for: serial), .starting, "Updating device-wide audio routing…")
+                }
+            }
+        }
+        appliedControls = appliedControls.filter { requested.contains($0.key) }
+        for serial in requested.union(changed) {
+            if appliedControls[serial] == nil || snapshot.route(for: serial) == .phone {
+                pendingControls.insert(serial)
+            }
+        }
+        drainControls()
+    }
+
+    private func applyRoutes(_ routes: [String: DeviceAudioRoute], count: Int, active: Set<String>,
+                             connected: Set<String>, requests: Set<String>) {
+        for serial in requests where route(for: serial) != Self.effectiveRoute(serial, routes, count) {
+            revisions[serial, default: 0] += 1
+        }
+        self.active = active
+        self.connected = connected
+        self.routes = routes
+        occupiedDeviceCount = count
+        for (serial, task) in tasks where !active.contains(serial) || !connected.contains(serial) { task.cancel() }
+    }
+
     public func retry(serial:String) {
         guard !closing else {return}
-        revisions[serial,default:0] += 1
+        if let preferences {
+            let route = preferences.route(for: serial)
+            guard active.contains(serial), connected.contains(serial), route != .phone,
+                  let key = try? preferences.audioKey(for: serial) else { return }
+            pendingRetries[serial] = RouteControl(key: key, route: route)
+            pendingControls.insert(serial)
+            drainControls()
+            return
+        }
         do {
-            try updateControl(serial:serial,route:route(for:serial),retry:true)
+            let control = RouteControl(key: try CanonicalAliasAdmission.audioKey(for: serial, paths: preferencePaths), route: route(for: serial))
+            try Self.updateControl(control, directory: directory, retry: true)
         } catch {set(serial,route(for:serial),.failed,"Cannot submit audio Retry: \(error.localizedDescription)");return}
+        revisions[serial,default:0] += 1
         startIfNeeded(serial)
     }
+
+    public func retry(serial: String, expectedRoute: DeviceAudioRoute,
+                      beforeRetry: @escaping @Sendable () throws -> Void) async throws {
+        try Task.checkCancellation()
+        guard !closing else { throw CancellationError() }
+        guard explicitRetries[serial] == nil else {
+            throw CompanionBoundaryError("audio_retry_busy", "An audio retry for this device is already being submitted.", retryable: true)
+        }
+        guard let preferences, expectedRoute != .phone, preferences.route(for: serial) == expectedRoute else {
+            throw Self.routeChanged()
+        }
+        let expected = RouteControl(key: try preferences.audioKey(for: serial), route: expectedRoute)
+        let directory = self.directory, preferencesURL = self.preferencesURL, paths = preferencePaths
+        let work = Task.detached(priority: .userInitiated) {
+            try DeviceAudioPreferences.withCurrentSnapshot(url: preferencesURL, paths: paths) { current in
+                guard try expected.matches(current, serial: serial) else { throw Self.routeChanged() }
+                try Self.updateControl(expected, directory: directory, retry: true, beforeWrite: beforeRetry)
+            }
+        }
+        explicitRetries[serial] = work
+        defer { explicitRetries.removeValue(forKey: serial) }
+        try await withTaskCancellationHandler(operation: { try await work.value }, onCancel: { work.cancel() })
+        guard !closing, let current = self.preferences, (try? expected.matches(current, serial: serial)) == true else { return }
+        appliedControls[serial] = expected
+        markRetryRequested(serial, route: expectedRoute)
+        startIfNeeded(serial)
+    }
+
+    private func markRetryRequested(_ serial: String, route: DeviceAudioRoute) {
+        revisions[serial, default: 0] += 1
+        set(serial, route, .starting, "Retrying device-wide audio…")
+    }
+
+    nonisolated private static func routeChanged() -> CompanionBoundaryError {
+        CompanionBoundaryError("audio_route_superseded", "The device audio route changed before Retry. Refresh the device audio settings and try again.")
+    }
+
+    private struct RouteControl: Hashable, Sendable {
+        let key: String
+        let route: DeviceAudioRoute
+
+        func matches(_ snapshot: DeviceAudioPreferences.Snapshot, serial: String) throws -> Bool {
+            guard snapshot.route(for: serial) == route else { return false }
+            return try snapshot.audioKey(for: serial) == key
+        }
+    }
+
+    private struct ControlRequest: Sendable {
+        let serial: String
+        let control: RouteControl
+        let retry: Bool
+    }
+
+    private enum ControlOutcome: Sendable {
+        case applied(DeviceAudioStatus?)
+        case superseded
+        case failed(String)
+    }
+
+    private struct ControlUpdate: Sendable {
+        let request: ControlRequest
+        let outcome: ControlOutcome
+    }
+
+    private func drainControls() {
+        guard !closing, controlTask == nil, let preferences, !pendingControls.isEmpty else { return }
+        let requests = pendingControls, retries = pendingRetries, applied = appliedControls
+        pendingControls.removeAll(keepingCapacity: true)
+        pendingRetries.removeAll(keepingCapacity: true)
+        let directory = self.directory, preferencesURL = self.preferencesURL, paths = preferencePaths
+        let work = Task.detached(priority: .utility) {
+            Self.prepareControls(requests, retries: retries, snapshot: preferences, applied: applied, directory: directory,
+                                 preferencesURL: preferencesURL, paths: paths)
+        }
+        controlTask = Task { [weak self] in
+            let outcomes = await withTaskCancellationHandler(operation: { await work.value }, onCancel: { work.cancel() })
+            guard let self else { return }
+            self.controlTask = nil
+            guard !self.closing, let current = self.preferences else { return }
+            for update in outcomes {
+                let request = update.request, serial = request.serial, control = request.control
+                guard (try? control.matches(current, serial: serial)) == true else { continue }
+                switch update.outcome {
+                case .applied(let phoneStatus):
+                    if self.connected.contains(serial) { self.appliedControls[serial] = control }
+                    if request.retry { self.markRetryRequested(serial, route: control.route) }
+                    if let phoneStatus, self.tasks[serial] == nil {
+                        self.publishPhoneStatus(serial, observed: phoneStatus)
+                    }
+                    self.startIfNeeded(serial)
+                case .superseded:
+                    self.appliedControls.removeValue(forKey: serial)
+                    self.tasks[serial]?.cancel()
+                    self.set(serial, control.route, .phone, "The saved device audio route changed. Waiting for the updated settings.")
+                case .failed(let message):
+                    self.set(serial, control.route, .failed, "Cannot update device audio request: \(message)")
+                }
+            }
+            self.drainControls()
+        }
+    }
+
+    nonisolated private static func prepareControls(_ requests: Set<String>, retries: [String: RouteControl],
+                                                    snapshot: DeviceAudioPreferences.Snapshot,
+                                                    applied: [String: RouteControl], directory: URL,
+                                                    preferencesURL: URL, paths: ManagedAppsPaths) -> [ControlUpdate] {
+        let plans = requests.compactMap { serial -> ControlRequest? in
+            guard let key = try? snapshot.audioKey(for: serial) else { return nil }
+            let control = RouteControl(key: key, route: snapshot.route(for: serial))
+            return ControlRequest(serial: serial, control: control, retry: retries[serial] == control)
+        }
+        let writes = plans.filter { $0.retry || applied[$0.serial] != $0.control }
+        var outcomes: [String: ControlOutcome] = [:]
+        if !writes.isEmpty {
+            do {
+                try DeviceAudioPreferences.withCurrentSnapshot(url: preferencesURL, paths: paths) { current in
+                    for (control, aliases) in Dictionary(grouping: writes, by: \.control) {
+                        let valid = aliases.filter { (try? control.matches(current, serial: $0.serial)) == true }
+                        for item in aliases { outcomes[item.serial] = .superseded }
+                        guard !valid.isEmpty else { continue }
+                        let outcome: ControlOutcome
+                        do {
+                            try updateControl(control, directory: directory, retry: valid.contains(where: \.retry))
+                            outcome = .applied(nil)
+                        } catch { outcome = .failed(error.localizedDescription) }
+                        for item in valid { outcomes[item.serial] = outcome }
+                    }
+                }
+            } catch {
+                for plan in writes { outcomes[plan.serial] = .failed(error.localizedDescription) }
+            }
+        }
+        var phoneStates: [RouteControl: DeviceAudioStatus] = [:]
+        return plans.map { plan in
+            var outcome = outcomes[plan.serial] ?? .applied(nil)
+            if case .applied = outcome, plan.control.route == .phone {
+                let status = phoneStates[plan.control] ?? phoneAudioStatus(directory: directory, key: plan.control.key)
+                phoneStates[plan.control] = status
+                outcome = .applied(status)
+            }
+            return ControlUpdate(request: plan, outcome: outcome)
+        }
+    }
+
     public func shutdown() async {
         closing=true; active=[]
+        pendingControls.removeAll(); pendingRetries.removeAll(); controlTask?.cancel()
+        let retries = Array(explicitRetries.values); retries.forEach { $0.cancel() }
         let pending=Array(tasks.values); pending.forEach {$0.cancel()}
         for task in pending {await task.value}
+        for retry in retries { _ = try? await retry.value }
+        await controlTask?.value
         tasks.removeAll()
     }
     private func startIfNeeded(_ serial:String) {
-        guard tasks[serial]==nil,active.contains(serial),connected.contains(serial),!closing else {return}
+        guard tasks[serial]==nil,active.contains(serial),connected.contains(serial),!closing,
+              preferences == nil || appliedControls[serial]?.route == route(for: serial) else {return}
         tasks[serial]=Task { [weak self] in
             guard let self else {return}
             await self.run(serial)
@@ -70,76 +290,131 @@ import DroidAllyCore
         guard statuses[serial] != value else {return}
         statuses[serial]=value; onStatusChange?(serial,value)
     }
-    nonisolated private static func effectiveRoute(_ serial:String,_ routes:[String:DeviceAudioRoute])->DeviceAudioRoute {
-        routes[serial] ?? (DeviceAudioPreferences.capacityCount(routes) >= DroidAllyPreferences.maximumAudioDevices ? .phone : .mac)
+    nonisolated private static func effectiveRoute(_ serial:String,_ routes:[String:DeviceAudioRoute],_ count:Int)->DeviceAudioRoute {
+        routes[serial] ?? (count >= DroidAllyPreferences.maximumAudioDevices ? .phone : .mac)
     }
-    private func route(for serial:String)->DeviceAudioRoute {Self.effectiveRoute(serial,routes)}
+    private func route(for serial:String)->DeviceAudioRoute {Self.effectiveRoute(serial,routes,occupiedDeviceCount)}
     private func run(_ serial:String) async {
         var blockedRevision:Int?
         var blockedRetry:String?
         while !Task.isCancelled && active.contains(serial) && connected.contains(serial) && !closing {
             let route=route(for:serial), revision=revisions[serial,default:0]
+            guard let key = captureKey(serial) else { break }
             if route == .phone {
-                publishPhoneStatus(serial)
-            } else if blockedRevision != revision || blockedRetry != retryToken(serial) {
-                let outcome=await play(serial:serial,route:route,revision:revision)
-                if outcome == .failed {blockedRevision=revision;blockedRetry=retryToken(serial)}
+                await refreshPhoneStatus(serial, key: key)
+            } else if blockedRevision != revision || blockedRetry != retryToken(key) {
+                let outcome=await play(serial:serial,key:key,route:route,revision:revision)
+                if outcome == .failed {blockedRevision=revision;blockedRetry=retryToken(key)}
                 // Lease contention is polled at a bounded cadence, not treated as
                 // a crash/restart. Only the lock winner can spawn a client.
             }
             do {try await Task.sleep(nanoseconds:1_000_000_000)} catch {break}
         }
         if !closing {
-            if (route(for:serial)) == .phone {publishPhoneStatus(serial)}
+            if route(for:serial) == .phone {
+                if let key = captureKey(serial) { await refreshPhoneStatus(serial, key: key) }
+            }
             else {set(serial,route(for:serial),.phone,"Audio stopped; no connected Android app session in this host.")}
         }
     }
-    private func publishPhoneStatus(_ serial:String) {
-        do {
-            let owner=try ownerReceipt(serial)
-            if owner.busy {set(serial,owner.receipt?.route ?? .mac,.shared,"Another DroidAlly host is releasing or updating device-wide audio. Phone routing is requested.")}
-            else {
-                let message=routes[serial]==nil && DeviceAudioPreferences.capacityCount(routes) >= DroidAllyPreferences.maximumAudioDevices
-                    ? "Phone audio. Audio settings already contain 32 devices; this device cannot start Mac capture until a setting slot is available. Existing settings were preserved."
-                    : "Phone audio. No DroidAlly audio owner was active at the last check."
-                set(serial,.phone,.phone,message)
+
+    private func captureKey(_ serial: String) -> String? {
+        if preferences != nil {
+            guard let control = appliedControls[serial], control.route == route(for: serial) else { return nil }
+            return control.key
+        }
+        return try? CanonicalAliasAdmission.audioKey(for: serial, paths: preferencePaths)
+    }
+
+    private func captureIsCurrent(_ serial: String, key: String, route: DeviceAudioRoute) async throws -> Bool {
+        guard preferences != nil else { return true }
+        let expected = RouteControl(key: key, route: route)
+        let preferencesURL = self.preferencesURL, paths = preferencePaths
+        let work = Task.detached(priority: .utility) {
+            try DeviceAudioPreferences.withCurrentSnapshot(url: preferencesURL, paths: paths) {
+                try expected.matches($0, serial: serial)
             }
-        } catch {set(serial,.phone,.failed,"Cannot verify device audio ownership: \(error.localizedDescription)")}
+        }
+        let current = try await withTaskCancellationHandler(operation: { try await work.value }, onCancel: { work.cancel() })
+        try Task.checkCancellation()
+        return current && !closing && active.contains(serial) && connected.contains(serial)
+    }
+
+    private func refreshPhoneStatus(_ serial: String, key: String) async {
+        let directory = self.directory
+        let status = await Task.detached(priority: .utility) { Self.phoneAudioStatus(directory: directory, key: key) }.value
+        guard !closing, route(for: serial) == .phone, captureKey(serial) == key else { return }
+        publishPhoneStatus(serial, observed: status)
+    }
+
+    private func publishPhoneStatus(_ serial: String, key: String) {
+        publishPhoneStatus(serial, observed: Self.phoneAudioStatus(directory: directory, key: key))
+    }
+
+    private func publishPhoneStatus(_ serial: String, observed: DeviceAudioStatus) {
+        if observed.phase == .phone && routes[serial] == nil && occupiedDeviceCount >= DroidAllyPreferences.maximumAudioDevices {
+            set(serial, .phone, .phone, "Phone audio. Audio settings already contain 32 devices; this device cannot start Mac capture until a setting slot is available. Existing settings were preserved.")
+        } else {
+            set(serial, observed.route, observed.phase, observed.message)
+        }
+    }
+
+    nonisolated private static func phoneAudioStatus(directory: URL, key: String) -> DeviceAudioStatus {
+        do {
+            let owner = try ownerReceipt(directory: directory, key: key)
+            if owner.busy {
+                return DeviceAudioStatus(route: owner.receipt?.route ?? .mac, phase: .shared, message: "Another DroidAlly host is releasing or updating device-wide audio. Phone routing is requested.")
+            }
+            return DeviceAudioStatus(route: .phone, phase: .phone, message: "Phone audio. No DroidAlly audio owner was active at the last check.")
+        } catch {
+            return DeviceAudioStatus(route: .phone, phase: .failed, message: "Cannot verify device audio ownership: \(error.localizedDescription)")
+        }
     }
     private enum Outcome {case changed, shared, failed}
     private struct FailureReceipt:Codable {let tag:String}
-    private func deviceKey(_ serial:String)->String {(try? CanonicalAliasAdmission.audioKey(for:serial)) ?? "unavailable-alias-policy"}
-    private func retryURL(_ serial:String)->URL {directory.appendingPathComponent(deviceKey(serial)+".retry")}
     private struct Control:Codable {let route:DeviceAudioRoute,token:String}
-    private func updateControl(serial:String,route:DeviceAudioRoute,retry:Bool) throws {
-        _ = try CanonicalAliasAdmission.identity(for:serial)
-        try AndroidDiscovery.validateSerial(serial)
+    nonisolated private static func updateControl(_ control: RouteControl, directory: URL, retry: Bool,
+                                                  beforeWrite: () throws -> Void = {}) throws {
         try FileManager.default.createDirectory(at:directory,withIntermediateDirectories:true,attributes:[.posixPermissions:0o700])
-        let path=directory.appendingPathComponent(deviceKey(serial)+".control.lock")
+        let path=directory.appendingPathComponent(control.key+".control.lock")
         let fd=open(path.path,O_CREAT|O_RDWR|O_CLOEXEC|O_NOFOLLOW,0o600)
         guard fd>=0 else {throw BridgeError.message("Cannot open audio request lock")}
         defer {close(fd)}
         var metadata=stat()
         guard fstat(fd,&metadata)==0,metadata.st_mode&S_IFMT==S_IFREG,metadata.st_uid==getuid(),metadata.st_mode&0o777==0o600,flock(fd,LOCK_EX|LOCK_NB)==0 else {throw BridgeError.message("Audio request is busy or has invalid ownership. Try again.")}
-        let prior=(try? Self.readBounded(retryURL(serial),limit:256)).flatMap {try? JSONDecoder().decode(Control.self,from:$0)}
-        if !retry,prior?.route==route {return}
-        try JSONEncoder().encode(Control(route:route,token:UUID().uuidString)).write(to:retryURL(serial),options:.atomic)
-        try FileManager.default.setAttributes([.posixPermissions:0o600],ofItemAtPath:retryURL(serial).path)
+        let retryURL = directory.appendingPathComponent(control.key+".retry")
+        let prior=(try? Self.readBounded(retryURL,limit:256)).flatMap {try? JSONDecoder().decode(Control.self,from:$0)}
+        if !retry,prior?.route == control.route {return}
+        let data = try JSONEncoder().encode(Control(route: control.route, token: UUID().uuidString))
+        try Task.checkCancellation()
+        try beforeWrite()
+        try data.write(to: retryURL, options: .atomic)
+        try FileManager.default.setAttributes([.posixPermissions:0o600],ofItemAtPath:retryURL.path)
     }
-    private func retryToken(_ serial:String)->String {
-        guard let data=try? Self.readBounded(retryURL(serial),limit:256),let control=try? JSONDecoder().decode(Control.self,from:data) else {return "initial"}
+    private func retryToken(_ key:String)->String {
+        let url = directory.appendingPathComponent(key+".retry")
+        guard let data=try? Self.readBounded(url,limit:256),let control=try? JSONDecoder().decode(Control.self,from:data) else {return "initial"}
         return control.token
     }
     private struct Receipt:Codable {
         let token:String,ownerPID:Int32,supervisorPID:Int32,route:DeviceAudioRoute,phase:DeviceAudioPhase
     }
-    private func play(serial:String,route:DeviceAudioRoute,revision:Int) async -> Outcome {
+
+    private func showSharedOwner(_ receipt: Receipt?, serial: String, requested: DeviceAudioRoute) {
+        guard let receipt, receipt.phase == .ready else {
+            set(serial, receipt?.route ?? requested, .starting, "Waiting for the other DroidAlly audio owner to confirm output.")
+            return
+        }
+        let name = receipt.route == .macAndPhone ? "Mac + Phone" : "Mac"
+        set(serial, receipt.route, .shared, "Another DroidAlly host initialized \(name) audio. Routing is device-wide.")
+    }
+
+    private func play(serial:String,key:String,route:DeviceAudioRoute,revision:Int) async -> Outcome {
         var child:Process?, lease:ScrcpyPortLease?, output:FileHandle?
         var aliasLease:CanonicalAliasLease?
         let token=UUID().uuidString
         let scid=String(format:"%08x",UInt32.random(in:1...0x7fffffff))
-        let key=deviceKey(serial)
-        let retry=retryToken(serial)
+        let retry=retryToken(key)
         let failureTag=SHA256.hash(data:Data((route.rawValue+":"+retry).utf8)).map {String(format:"%02x",$0)}.joined()
         let failureURL=directory.appendingPathComponent(key+".failed.json")
         let lock=directory.appendingPathComponent(key+".lock")
@@ -154,11 +429,12 @@ import DroidAllyCore
                 return .failed
             }
             try AndroidDiscovery.validateSerial(serial)
-            aliasLease = try await CanonicalAliasAdmission.acquire(serial:serial)
+            aliasLease = try await CanonicalAliasAdmission.acquire(serial:serial, paths: preferencePaths)
             try Task.checkCancellation()
-            let owner=try ownerReceipt(serial)
+            guard try await captureIsCurrent(serial, key: key, route: route), revisions[serial,default:0] == revision else { return .changed }
+            let owner=try Self.ownerReceipt(directory: directory, key: key)
             if owner.busy {
-                set(serial,owner.receipt?.route ?? route,.shared,"Another DroidAlly host owns this device's audio. Routing is device-wide; changes apply when that owner refreshes.")
+                showSharedOwner(owner.receipt, serial: serial, requested: route)
                 return .shared
             }
             guard outputAvailable() else {throw BridgeError.message("No Mac audio output is available. Select an output in System Settings → Sound, then Retry, or choose Phone.")}
@@ -167,11 +443,10 @@ import DroidAllyCore
             let sdk=try await ProcessRunner.run(toolchain.adb,arguments:["-s",serial,"shell","getprop","ro.build.version.sdk"],environment:toolchain.environment,timeout:5)
             guard let api=Int(sdk.output.trimmingCharacters(in:.whitespacesAndNewlines)),api>=33 else {throw BridgeError.message("Device audio routing requires Android 13 or newer. Choose Phone.")}
             try Task.checkCancellation()
-            guard revisions[serial,default:0]==revision else {return .changed}
             let artifactsDirectory=directory
             try await Task.detached {try DeviceAudioArtifacts.prepare(artifactsDirectory)}.value
             try Task.checkCancellation()
-            guard revisions[serial,default:0]==revision else {return .changed}
+            guard try await captureIsCurrent(serial, key: key, route: route), revisions[serial,default:0]==revision else {return .changed}
             lease=try ScrcpyPortLease.acquire()
             guard let lease else {throw BridgeError.message("No audio transport port available")}
             try Self.writeReceipt(Receipt(token:token,ownerPID:getpid(),supervisorPID:0,route:route,phase:.starting),receiptURL)
@@ -194,9 +469,8 @@ import DroidAllyCore
                 guard !closing,active.contains(serial),connected.contains(serial),revisions[serial,default:0]==revision else {break}
                 if text.contains("\"event\":\"supervisor_failure_latched\"") {throw BridgeError.message("A previous device audio attempt failed. Retry or choose Phone.")}
                 if text.contains("\"event\":\"supervisor_owner_busy\"") {
-                    let other=(try? ownerReceipt(serial))?.receipt
-                    let suffix=other.map {" Current owner requested \($0.route == .macAndPhone ? "Mac + Phone" : "Mac") audio."} ?? ""
-                    set(serial,other?.route ?? route,.shared,"Another DroidAlly host owns this device's audio."+suffix+" Route changes apply when that owner refreshes.")
+                    let other=(try? Self.ownerReceipt(directory: directory, key: key))?.receipt
+                    showSharedOwner(other, serial: serial, requested: route)
                     outcome = .shared; break
                 }
                 if !ownReceipt && text.contains("\"event\":\"supervisor_owner_acquired\"") {
@@ -285,9 +559,8 @@ import DroidAllyCore
             return String(decoding:bytes,as:UTF8.self)
         }.value
     }
-    private func ownerReceipt(_ serial:String) throws ->(busy:Bool,receipt:Receipt?) {
-        _ = try CanonicalAliasAdmission.identity(for:serial)
-        let path=directory.appendingPathComponent(deviceKey(serial)+".lock")
+    nonisolated private static func ownerReceipt(directory: URL, key: String) throws ->(busy:Bool,receipt:Receipt?) {
+        let path=directory.appendingPathComponent(key+".lock")
         let fd=open(path.path,O_RDONLY|O_CLOEXEC|O_NOFOLLOW)
         if fd<0 {if errno==ENOENT {return (false,nil)};throw BridgeError.message("Cannot open audio owner lock")}
         defer {close(fd)}
@@ -303,7 +576,7 @@ import DroidAllyCore
         guard pread(fd,&verify,37,0)==36,bytes==verify else {return (true,nil)}
         return (true,receipt.flatMap {$0.token==token && kill($0.supervisorPID,0)==0 ? $0 : nil})
     }
-    private static func readBounded(_ url:URL,limit:Int) throws ->Data {
+    nonisolated private static func readBounded(_ url:URL,limit:Int) throws ->Data {
         let fd=open(url.path,O_RDONLY|O_CLOEXEC|O_NOFOLLOW)
         guard fd>=0 else {throw BridgeError.message("Audio status is unavailable")}
         let handle=FileHandle(fileDescriptor:fd,closeOnDealloc:true)
@@ -314,7 +587,7 @@ import DroidAllyCore
         guard bytes.count<=limit else {throw BridgeError.message("Audio status changed beyond the size limit")}
         return bytes
     }
-    private static func readReceipt(_ url:URL) throws ->Receipt {
+    nonisolated private static func readReceipt(_ url:URL) throws ->Receipt {
         let bytes=try readBounded(url,limit:4096)
         return try JSONDecoder().decode(Receipt.self,from:bytes)
     }

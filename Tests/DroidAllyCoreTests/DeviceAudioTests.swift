@@ -118,6 +118,111 @@ final class DeviceAudioTests:XCTestCase {
         XCTAssertTrue(router.status(for:"test-a").message.contains("No Mac audio output"))
         await router.shutdown()
     }
+
+    @MainActor func testStaleSnapshotCannotReplacePhoneControlOrRetryOldRoute() async throws {
+        let dir = try temporary()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let preferences = dir.appendingPathComponent("audio-preferences.json")
+        let paths = ManagedAppsPaths(privateRoot: dir, activeRoot: dir.appendingPathComponent("apps"))
+        let controlDirectory = dir.appendingPathComponent("controls")
+        let serial = "audio-snapshot-stale"
+        let retired = (0..<16).map { "audio-snapshot-archive-\($0)" }
+        for archived in retired { try DeviceAudioPreferences.saveSnapshot(.phone, for: archived, url: preferences, paths: paths) }
+        let mac = try DeviceAudioPreferences.saveSnapshot(.mac, for: serial, url: preferences, paths: paths)
+        let phone = try DeviceAudioPreferences.saveSnapshot(.phone, for: serial, url: preferences, paths: paths)
+        let controlFile = try controlDirectory.appendingPathComponent(phone.audioKey(for: serial) + ".retry")
+        let probe = dir.appendingPathComponent("probe"), adb = dir.appendingPathComponent("adb")
+        try executable(adb, "#!/bin/sh\necho invoked >> '\(probe.path)'\necho 35\n")
+        let toolchain = Toolchain(adb: adb.path, scrcpy: adb.path, server: adb.path, audioClient: adb.path)
+        let observer = DeviceAudioRouter(toolchain: toolchain, directory: controlDirectory, supervisor: "/usr/bin/false",
+                                         outputAvailable: { true }, preferencesURL: preferences, preferencePaths: paths)
+        let stale = DeviceAudioRouter(toolchain: toolchain, directory: controlDirectory, supervisor: "/usr/bin/false",
+                                      outputAvailable: { true }, preferencesURL: preferences, preferencePaths: paths)
+        addTeardownBlock { await observer.shutdown(); await stale.shutdown() }
+
+        observer.reconcile(activeSerials: [], connectedSerials: [serial], snapshot: phone)
+        XCTAssertEqual(observer.status(for: serial).phase, .starting, "Phone must wait for the owner check")
+        try await wait { observer.status(for: serial).phase == .phone }
+        let acceptedControl = try Data(contentsOf: controlFile)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: controlDirectory.path).filter { $0.hasSuffix(".retry") }.count, 1,
+                       "Inactive saved routes must stay out of routine control work")
+
+        stale.reconcile(activeSerials: [serial], connectedSerials: [serial], snapshot: mac)
+        try await wait { stale.status(for: serial).message.contains("saved device audio route changed") }
+        do {
+            try await stale.retry(serial: serial, expectedRoute: .mac, beforeRetry: { XCTFail("Superseded route reached Retry publication") })
+            XCTFail("Retry for the superseded route was accepted")
+        } catch {
+            XCTAssertEqual((error as? CompanionBoundaryError)?.code, "audio_route_superseded")
+        }
+        XCTAssertEqual(try Data(contentsOf: controlFile), acceptedControl)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: probe.path))
+        await observer.shutdown(); await stale.shutdown()
+    }
+
+    @MainActor func testExplicitRetryChecksAdmissionBeforePublishingToken() async throws {
+        let dir = try temporary()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let preferences = dir.appendingPathComponent("audio-preferences.json")
+        let paths = ManagedAppsPaths(privateRoot: dir, activeRoot: dir.appendingPathComponent("apps"))
+        let controlDirectory = dir.appendingPathComponent("controls")
+        let serial = "audio-snapshot-retry"
+        let snapshot = try DeviceAudioPreferences.saveSnapshot(.mac, for: serial, url: preferences, paths: paths)
+        let controlFile = try controlDirectory.appendingPathComponent(snapshot.audioKey(for: serial) + ".retry")
+        let toolchain = Toolchain(adb: "/usr/bin/false", scrcpy: "/usr/bin/false", server: "/usr/bin/false", audioClient: "/usr/bin/false")
+        let router = DeviceAudioRouter(toolchain: toolchain, directory: controlDirectory, supervisor: "/usr/bin/false",
+                                       outputAvailable: { false }, preferencesURL: preferences, preferencePaths: paths)
+        addTeardownBlock { await router.shutdown() }
+        router.reconcile(activeSerials: [], connectedSerials: [], snapshot: snapshot)
+        try await router.retry(serial: serial, expectedRoute: .mac, beforeRetry: {})
+        XCTAssertEqual(router.status(for: serial).phase, .starting, "An old output receipt must not confirm this Retry")
+        let acceptedControl = try Data(contentsOf: controlFile)
+        do {
+            try await router.retry(serial: serial, expectedRoute: .mac, beforeRetry: {
+                throw CompanionBoundaryError("expired", "Fixture expired before Retry")
+            })
+            XCTFail("Expired Retry changed the control token")
+        } catch {
+            XCTAssertEqual((error as? CompanionBoundaryError)?.code, "expired")
+        }
+        XCTAssertEqual(try Data(contentsOf: controlFile), acceptedControl)
+        await router.shutdown()
+    }
+
+    @MainActor func testSharedOutputRequiresAnInitializedOwnerReceipt() async throws {
+        let dir = try temporary()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let preferences = dir.appendingPathComponent("audio-preferences.json")
+        let paths = ManagedAppsPaths(privateRoot: dir, activeRoot: dir.appendingPathComponent("apps"))
+        let serial = "audio-snapshot-shared"
+        let snapshot = try DeviceAudioPreferences.saveSnapshot(.mac, for: serial, url: preferences, paths: paths)
+        let ownerLock = try dir.appendingPathComponent(snapshot.audioKey(for: serial) + ".lock")
+        let token = UUID().uuidString
+        let descriptor = open(ownerLock.path, O_CREAT | O_RDWR | O_CLOEXEC | O_NOFOLLOW, 0o600)
+        XCTAssertGreaterThanOrEqual(descriptor, 0)
+        guard descriptor >= 0 else { return }
+        defer { close(descriptor) }
+        XCTAssertEqual(flock(descriptor, LOCK_EX | LOCK_NB), 0)
+        let bytes = Array(token.utf8)
+        XCTAssertEqual(bytes.withUnsafeBytes { write(descriptor, $0.baseAddress, $0.count) }, bytes.count)
+        let receipt = dir.appendingPathComponent(token + ".json")
+        func publish(_ phase: String) throws {
+            let contents = "{\"token\":\"\(token)\",\"ownerPID\":\(getpid()),\"supervisorPID\":\(getpid()),\"route\":\"mac\",\"phase\":\"\(phase)\"}"
+            try Data(contents.utf8).write(to: receipt, options: .atomic)
+        }
+        let toolchain = Toolchain(adb: "/usr/bin/false", scrcpy: "/usr/bin/false", server: "/usr/bin/false", audioClient: "/usr/bin/false")
+        let router = DeviceAudioRouter(toolchain: toolchain, directory: dir, supervisor: "/usr/bin/false",
+                                       outputAvailable: { false }, preferencesURL: preferences, preferencePaths: paths)
+        addTeardownBlock { await router.shutdown() }
+        try publish("starting")
+        router.reconcile(activeSerials: [serial], connectedSerials: [serial], snapshot: snapshot)
+        try await wait { router.status(for: serial).message.contains("other DroidAlly audio owner") }
+        XCTAssertEqual(router.status(for: serial).phase, .starting)
+        try publish("ready")
+        try await wait { router.status(for: serial).phase == .shared }
+        XCTAssertEqual(router.status(for: serial).route, .mac)
+        await router.shutdown()
+    }
 }
 
 final class DeviceAudioArtifactTests:XCTestCase {

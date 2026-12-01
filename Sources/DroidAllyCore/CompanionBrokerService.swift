@@ -1248,14 +1248,17 @@ public actor CompanionBrokerEngine {
                 let sessions: [CompanionJSON] = storage.registry.sessions.filter { $0.deviceID == deviceID }.map {
                     .object(["session_id": .string($0.sessionID), "package_name": .string($0.package), "label": .string($0.label), "backend": .string($0.backend), "phase": .string($0.phase)])
                 }
-                let currentRoute = (try? DeviceAudioPreferences.loadRoutes()[transport.serial]) ?? .mac
-                let route = currentRoute == .macAndPhone ? "mac_and_phone" : currentRoute.rawValue
-                var state: [String: CompanionJSON] = ["sessions": .array(sessions), "audio_route": .string(route), "profile": .string(device.profile), "connection_state": .string("connected")]
+                let preferences = try? DeviceAudioPreferences.loadSnapshot(paths: catalog.paths)
+                let reportedStatus: [String: CompanionJSON]?
                 if let audio = audioStatuses[deviceID], Date().timeIntervalSince(audio.2) <= 10, storage.registry.hosts.contains(where: { $0.owner == audio.0 && $0.generation == audio.1 && $0.deviceID == deviceID }) {
-                    state["audio_status"] = .object(audio.3)
+                    reportedStatus = audio.3
                 } else {
-                    state["audio_status"] = .object(["phase": .string("unavailable"), "message": .string("No live Mac session owner has reported audio output status.")])
+                    reportedStatus = nil
                 }
+                let audio = Self.publishedAudioSettings(serial: transport.serial, preferences: preferences, reportedStatus: reportedStatus)
+                var state: [String: CompanionJSON] = ["sessions": .array(sessions), "profile": .string(device.profile),
+                    "connection_state": .string("connected"), "audio_status": .object(audio.status)]
+                if let route = audio.route { state["audio_route"] = .string(route) }
                 let encoder = JSONEncoder(); encoder.outputFormatting = [.sortedKeys]
                 let fingerprint = CompanionClient.sha256(try encoder.encode(CompanionJSON.object(state)))
                 let prior = publishedStates[deviceID]
@@ -1270,6 +1273,19 @@ public actor CompanionBrokerEngine {
                 publishedStates[deviceID] = (expected, CompanionClock.nowMS(), fingerprint)
             }
         } catch { /* The last confirmed publication remains authoritative. */ }
+    }
+
+    static func publishedAudioSettings(serial: String, preferences: DeviceAudioPreferences.Snapshot?,
+                                       reportedStatus: [String: CompanionJSON]?) -> (route: String?, status: [String: CompanionJSON]) {
+        guard let preferences else {
+            return (nil, ["phase": .string("unavailable"), "message": .string("The Mac couldn’t read audio settings. Check the audio route on the Mac.")])
+        }
+        let current = preferences.route(for: serial)
+        let route = current == .macAndPhone ? "mac_and_phone" : current.rawValue
+        if let reportedStatus, reportedStatus["route"]?.string == route { return (route, reportedStatus) }
+        let message = reportedStatus == nil ? "No live Mac session owner has reported audio output status."
+            : "Waiting for the Mac to report output on the current audio route."
+        return (route, ["phase": .string("unavailable"), "message": .string(message)])
     }
 
     private func reconnectDue(_ device: BrokerDevice, now: Double) -> Bool {

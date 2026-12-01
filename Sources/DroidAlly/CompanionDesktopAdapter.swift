@@ -41,6 +41,57 @@ struct CompanionDesktopPendingPairing: Equatable {
     }
 }
 
+enum CompanionAudioReceipt {
+    case confirmed(DeviceAudioPhase)
+    case savedForNextSession
+    case superseded
+    case failed(String)
+    case timedOut
+    case interrupted
+
+    static func observe(_ requested: DeviceAudioRoute, state: AudioPresentation, sessionActive: Bool) -> Self? {
+        if state.phase == .failed { return .failed(state.message) }
+        guard state.route == requested else { return .superseded }
+        if state.observedRoute == requested {
+            switch state.phase {
+            case .phone where requested == .phone: return .confirmed(.phone)
+            case .ready where requested != .phone: return .confirmed(.ready)
+            case .shared where requested != .phone: return .confirmed(.shared)
+            default: break
+            }
+        }
+        // A Phone request can still be waiting for another Mac owner to release
+        // capture after the local app session has closed.
+        return !sessionActive && requested != .phone ? .savedForNextSession : nil
+    }
+
+    func result(route: DeviceAudioRoute, preferenceSaved: Bool) throws -> [String: CompanionJSON] {
+        let wireRoute: CompanionJSON = .string(route == .macAndPhone ? "mac_and_phone" : route.rawValue)
+        let phase: String, code: String, message: String
+        switch self {
+        case .confirmed(let observedPhase):
+            return ["route": wireRoute, "phase": .string(observedPhase.rawValue)]
+        case .savedForNextSession:
+            phase = "saved_for_next_session"; code = "audio_session_required"
+            message = preferenceSaved ? "Audio starts when an Android app is running." : "Open an Android app on this Mac, then retry audio."
+        case .superseded:
+            phase = "output_not_confirmed"; code = "audio_superseded"
+            message = "A newer selection changed the audio route. Check the current route before retrying."
+        case .failed(let reason):
+            phase = "output_not_confirmed"; code = "audio_unavailable"; message = reason
+        case .timedOut:
+            phase = "output_not_confirmed"; code = "audio_output_not_confirmed"
+            message = "Audio output remains unconfirmed. Check the Mac’s output volume and device connection, then retry or choose Phone."
+        case .interrupted:
+            phase = "output_not_confirmed"; code = "audio_interrupted"
+            message = "Audio confirmation was interrupted. Check the current route on the Mac before retrying."
+        }
+        guard preferenceSaved else { throw CompanionBoundaryError(code, message) }
+        return ["route": wireRoute, "phase": .string(phase), "intent_committed": .bool(true),
+                "output_confirmed": .bool(false), "message": .string(String(message.prefix(350)))]
+    }
+}
+
 /// AppKit's sole adapter to the per-user broker. It never creates a phone HTTP
 /// client or handles long-lived phone credentials. Optional broker work runs
 /// after immediate wrapper presentation and cannot gate video startup.
@@ -107,6 +158,12 @@ struct CompanionDesktopPendingPairing: Equatable {
     private var brokerInstallation: Task<Void, Never>?
     private var hostRegistration: Task<Void, Never>?
     private var commands: [String: Task<Void, Never>] = [:]
+    private struct AudioBinding {
+        let deviceID: String
+        let trustID: String?
+        let serial: String
+    }
+    private var audioCommits: [String: AudioBinding] = [:]
     private var stoppingSessions = Set<String>()
     var isFinishingSessionStop: Bool { !stoppingSessions.isEmpty }
     private var receipts: [String: (String, [String: CompanionJSON])] = [:]
@@ -279,6 +336,7 @@ struct CompanionDesktopPendingPairing: Equatable {
         let pairedDevices = Set(devices.filter(\.paired).map(\.id))
         publishedDeviceIDs.formIntersection(pairedDevices)
         offlinePublications = offlinePublications.filter { pairedDevices.contains($0.key) }
+        cancelInvalidAudioCommits()
         brokerSupportsLocalSessionStop = reply.data["supports_local_session_stop"]?.bool == true
         pendingPairings = (reply.data["pending_pairings"]?.array ?? []).prefix(32).compactMap(CompanionDesktopPendingPairing.init)
         sessionSnapshot = (reply.data["sessions"]?.array ?? []).compactMap(\.object)
@@ -301,6 +359,7 @@ struct CompanionDesktopPendingPairing: Equatable {
     }
     private func brokerAvailabilityChanged() {
         statusEpoch = UUID()
+        cancelInvalidAudioCommits()
         catalogVisibilityChanged()
         onChange?()
         launcher?.updateLauncherPresentation()
@@ -443,6 +502,21 @@ struct CompanionDesktopPendingPairing: Equatable {
         guard let canonical = reply.data["status"]?.string, ["applied", "rejected", "unknown"].contains(canonical) else { throw CompanionBoundaryError("invalid_command_receipt", "The local service did not confirm this action outcome.") }
         receipts[id] = (canonical, reply.data["result"]?.object ?? [:])
     }
+    private func hasAudioBinding(_ binding: AudioBinding) -> Bool {
+        guard brokerUnavailableMessage == nil, let launcher,
+              launcher.devices.contains(where: { $0.serial == binding.serial && $0.state == "device" }) else { return false }
+        return devices.contains { phone in
+            phone.id == binding.deviceID && phone.connected && phone.paired && phone.trustID == binding.trustID &&
+                phone.aliases.contains(binding.serial)
+        }
+    }
+    private func cancelInvalidAudioCommits() {
+        for (id, binding) in audioCommits where !hasAudioBinding(binding) {
+            // Cancellation follows the existing command task to the storage
+            // worker, which checks it immediately before publishing the write.
+            commands[id]?.cancel()
+        }
+    }
     private func apply(_ command: [String: CompanionJSON], localSessionStop: CompanionJSON? = nil) async throws -> [String: CompanionJSON] {
         guard !stopped, !Task.isCancelled, let launcher, !launcher.quitting,
               let deviceID = command["device_id"]?.string,
@@ -479,6 +553,20 @@ struct CompanionDesktopPendingPairing: Equatable {
         }
         guard brokerUnavailableMessage == nil, let phone = devices.first(where: { $0.id == deviceID && $0.connected && $0.paired }),
               let device = launcher.devices.first(where: { phone.aliases.contains($0.serial) && $0.state == "device" }) else { throw CompanionBoundaryError("phone_unavailable", "The paired authorized Android device is unavailable.") }
+        func applyAudioCommit(_ effect: () async throws -> Void) async throws {
+            try checkAdmission()
+            let binding = AudioBinding(deviceID: deviceID, trustID: phone.trustID, serial: device.serial)
+            guard let id = command["id"]?.string, commands[id] != nil, hasAudioBinding(binding) else {
+                throw CompanionBoundaryError("phone_unavailable", "The paired authorized Android device is unavailable.")
+            }
+            audioCommits[id] = binding
+            defer { audioCommits.removeValue(forKey: id) }
+            try await effect()
+        }
+        let checkAudioCommit: @Sendable () throws -> Void = {
+            try Task.checkCancellation()
+            guard deadline.isValid else { throw CompanionBoundaryError("command_expired", "The request expired before DroidAlly could apply it.") }
+        }
         // Commands carry only the canonical phone ID; the explicit serial is
         // selected from that broker-verified alias set, never from the payload.
         switch kind {
@@ -499,15 +587,17 @@ struct CompanionDesktopPendingPairing: Equatable {
         case "run_preset":
             let preset = try CompanionDesktopPreset(payload: payload)
             guard !launcher.isWrapper, let id = command["id"]?.string else { throw CompanionBoundaryError("launcher_unavailable", "Open the updated Mac launcher to use a desktop preset.") }
-            var completed = 0, step = "profile"
+            var completed = 0, step = "profile", audioPreferenceSaved = false, audioOutputConfirmed = false
             let route = preset.audioRoute == "mac_and_phone" ? DeviceAudioRoute.macAndPhone : DeviceAudioRoute(rawValue: preset.audioRoute)!
             do {
                 try checkAdmission()
                 _ = try await broker.request(operation: "command_profile_commit", payload: ["device_id": .string(deviceID), "command_id": .string(id), "generation": .number(generation)])
                 try await refreshStatus(); completed += 1
                 step = "audio"
-                try checkAdmission()
-                try launcher.audioControls.setRoute(route, serial: device.serial)
+                try await applyAudioCommit {
+                    try await launcher.audioControls.setRoute(route, serial: device.serial, beforeCommit: checkAudioCommit)
+                }
+                audioPreferenceSaved = true
                 var child = command
                 for package in preset.packages {
                     step = "app"
@@ -515,12 +605,12 @@ struct CompanionDesktopPendingPairing: Equatable {
                     try checkAdmission(); _ = try await apply(child); completed += 1
                 }
                 step = "audio_confirmation"
-                try checkAdmission()
-                let audio = try await waitForAudio(route, serial: device.serial, launcher: launcher)
-                guard audio["output_confirmed"]?.bool != false, audio["phase"]?.string != "saved_for_next_session" else {
+                let audio = try await waitForAudio(route, serial: device.serial, launcher: launcher, deadline: deadline, preferenceSaved: true)
+                guard audio["output_confirmed"]?.bool != false else {
                     return ["phase": .string("preset_partial"), "completed_steps": .number(Double(completed)), "failed_step": .string(step),
-                            "intent_committed": .bool(true), "output_confirmed": .bool(false), "message": .string("Apps opened and audio preference was saved; output remains unconfirmed. Inspect audio before repeating the preset.")]
+                            "intent_committed": .bool(true), "output_confirmed": .bool(false), "message": audio["message"] ?? .string("Audio preference saved. Check the Mac before repeating the preset.")]
                 }
+                audioOutputConfirmed = true
                 completed += 1
                 if preset.screenOff {
                     step = "phone_display"
@@ -531,8 +621,13 @@ struct CompanionDesktopPendingPairing: Equatable {
             } catch {
                 // Earlier effects remain real. Never turn a partially applied preset
                 // into an automatic replay of its already-opened applications.
-                return ["phase": .string("preset_partial"), "completed_steps": .number(Double(completed)), "failed_step": .string(step),
-                        "code": .string((error as? CompanionBoundaryError)?.code ?? "preset_step_failed"), "message": .string(String(error.localizedDescription.prefix(350)))]
+                var outcome: [String: CompanionJSON] = ["phase": .string("preset_partial"), "completed_steps": .number(Double(completed)), "failed_step": .string(step),
+                    "code": .string((error as? CompanionBoundaryError)?.code ?? "preset_step_failed"), "message": .string(String(error.localizedDescription.prefix(350)))]
+                if audioPreferenceSaved {
+                    outcome["intent_committed"] = .bool(true)
+                    outcome["output_confirmed"] = .bool(audioOutputConfirmed)
+                }
+                return outcome
             }
         case "open_app":
             guard !launcher.isWrapper, let package = payload["package_name"]?.string else { throw CompanionBoundaryError("launcher_unavailable", "Open DroidAlly on the Mac to launch an app.") }
@@ -549,13 +644,18 @@ struct CompanionDesktopPendingPairing: Equatable {
             let raw = payload["route"]?.string ?? payload["audio_route"]?.string ?? ""
             let route = raw == "mac_and_phone" ? DeviceAudioRoute.macAndPhone : DeviceAudioRoute(rawValue: raw)
             guard let route else { throw CompanionBoundaryError("invalid_route", "Choose Mac, Phone or Mac + Phone.") }
-            try launcher.audioControls.setRoute(route, serial: device.serial)
-            return try await waitForAudio(route, serial: device.serial, launcher: launcher)
+            try await applyAudioCommit {
+                try await launcher.audioControls.setRoute(route, serial: device.serial, beforeCommit: checkAudioCommit)
+            }
+            return try await waitForAudio(route, serial: device.serial, launcher: launcher, deadline: deadline, preferenceSaved: true)
         case "retry_audio":
+            await launcher.audioControls.refreshPreferenceSnapshot()
             let route = launcher.audioControls.presentation(for: device.serial).route
-            guard route != .phone else { throw CompanionBoundaryError("phone_audio_selected", "Phone audio is selected. Choose Mac or Mac + Phone before retrying Mac output.") }
-            launcher.audioControls.retry(serial: device.serial)
-            return try await waitForAudio(route, serial: device.serial, launcher: launcher)
+            try await applyAudioCommit {
+                guard route != .phone else { throw CompanionBoundaryError("phone_audio_selected", "Phone audio is selected. Choose Mac or Mac + Phone before retrying Mac output.") }
+                try await launcher.audioControls.retry(serial: device.serial, expectedRoute: route, beforeRetry: checkAudioCommit)
+            }
+            return try await waitForAudio(route, serial: device.serial, launcher: launcher, deadline: deadline, preferenceSaved: false)
         case "set_screen_power":
             guard let off = payload["off"]?.bool else { throw CompanionBoundaryError("invalid_screen_power", "The phone screen request must specify off as true or false.") }
             let power = PhoneDisplayPower(toolchain: launcher.toolchain)
@@ -589,23 +689,33 @@ struct CompanionDesktopPendingPairing: Equatable {
         return ["session_id": .string(id.uuidString), "phase": .string("stopped")]
     }
 
-    private func waitForAudio(_ route: DeviceAudioRoute, serial: String, launcher: LauncherController) async throws -> [String: CompanionJSON] {
-            let deadline = CompanionClock.nowMS() + 24_000
-            repeat {
-                try Task.checkCancellation()
-                guard !stopped, !launcher.quitting else { throw CancellationError() }
-                launcher.pollAudioControls()
-                let state = launcher.audioControls.presentation(for: serial)
-                if state.phase == .failed { throw CompanionBoundaryError("audio_unavailable", state.message) }
-                if (route == .phone && state.phase == .phone) || (route != .phone && [.ready, .shared].contains(state.phase)) { return ["route": .string(route == .macAndPhone ? "mac_and_phone" : route.rawValue), "phase": .string(state.phase.rawValue)] }
-                let ownRunning = launcher.sessions.values.contains { $0.descriptor.device.serial == serial && $0.state == .running }
-                let sharedRunning = sessionSnapshot.contains { $0["serial"]?.string == serial && $0["phase"]?.string == "running" }
-                if !ownRunning && !sharedRunning { return ["route": .string(route == .macAndPhone ? "mac_and_phone" : route.rawValue), "phase": .string("saved_for_next_session")] }
-                try await Task.sleep(nanoseconds: 150_000_000)
-            } while CompanionClock.nowMS() < deadline
-            // The routing intent was already saved before waiting for output.
-            // A completion timeout cannot truthfully reject that committed intent.
-            return ["route": .string(route == .macAndPhone ? "mac_and_phone" : route.rawValue), "phase": .string("output_not_confirmed"), "intent_committed": .bool(true), "output_confirmed": .bool(false), "message": .string("Routing preference saved; Mac output was not confirmed. Video continues. Use Phone audio or Retry Audio.")]
+    private func waitForAudio(_ route: DeviceAudioRoute, serial: String, launcher: LauncherController,
+                              deadline: CompanionCommandDeadline, preferenceSaved: Bool) async throws -> [String: CompanionJSON] {
+        let controls = launcher.audioControls
+        let stopAt = min(deadline.expiresMS, CompanionClock.nowMS() + 24_000)
+        var nextRead = -Double.infinity
+        func observe() -> CompanionAudioReceipt? {
+            CompanionAudioReceipt.observe(route, state: controls.presentation(for: serial), sessionActive: controls.hasActiveSession(for: serial))
+        }
+        while CompanionClock.nowMS() < stopAt {
+            guard !stopped, !launcher.quitting, !Task.isCancelled else {
+                return try CompanionAudioReceipt.interrupted.result(route: route, preferenceSaved: preferenceSaved)
+            }
+            // Reuse playback status, refresh shared intent at a bounded cadence,
+            // and confirm terminal observations against a fresh preference read.
+            if CompanionClock.nowMS() >= nextRead || observe() != nil {
+                await controls.refreshPreferenceSnapshot()
+                guard !stopped, !launcher.quitting, !Task.isCancelled else {
+                    return try CompanionAudioReceipt.interrupted.result(route: route, preferenceSaved: preferenceSaved)
+                }
+                guard CompanionClock.nowMS() < stopAt else { break }
+                nextRead = CompanionClock.nowMS() + 1_000
+                if let receipt = observe() { return try receipt.result(route: route, preferenceSaved: preferenceSaved) }
+            }
+            do { try await Task.sleep(for: .milliseconds(150)) }
+            catch { return try CompanionAudioReceipt.interrupted.result(route: route, preferenceSaved: preferenceSaved) }
+        }
+        return try CompanionAudioReceipt.timedOut.result(route: route, preferenceSaved: preferenceSaved)
     }
 
     func shutdown() async {

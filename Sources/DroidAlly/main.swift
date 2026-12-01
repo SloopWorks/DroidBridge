@@ -182,6 +182,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         guard let launcher else {return}
         let device = launcher.deviceForControlsMenu(), state = launcher.audioControls.presentation(for: device?.serial)
         let blocker = launcher.liveDeviceControlBlocker(for: device)
+        let preferenceBlocker = launcher.audioControls.preferenceActionBlocker(for: device?.serial)
         func note(_ text:String) {let item=NSMenuItem(title:String(text.prefix(180)),action:nil,keyEquivalent:"");item.isEnabled=false;item.toolTip=text;audioMenu.addItem(item)}
         note(device.map {"Audio for \($0.model)"} ?? "Select an Android device")
         note("Device-wide · includes other Android apps")
@@ -191,7 +192,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
             item.target = self
             item.representedObject = device.map { AudioMenuRouteSelection(serial: $0.serial, route: route) }
             item.state = state.route == route ? .on : .off
-            item.isEnabled = device != nil && (route == .phone || blocker == nil)
+            item.isEnabled = device != nil && preferenceBlocker == nil && (route == .phone || blocker == nil)
             audioMenu.addItem(item)
         }
         audioMenu.addItem(.separator());note(state.title);note(state.message)
@@ -202,12 +203,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
             retry.target = self
             retry.representedObject = device?.serial
             retry.isEnabled = state.canRetry && blocker == nil
-            audioMenu.addItem(retry)
+            if state.canRetry { audioMenu.addItem(retry) }
             let phone = NSMenuItem(title: "Use Phone", action: #selector(selectAudioMenuRoute(_:)), keyEquivalent: "")
             phone.target = self
             phone.representedObject = device.map { AudioMenuRouteSelection(serial: $0.serial, route: .phone) }
             phone.isEnabled = state.canUsePhone && device != nil
-            audioMenu.addItem(phone)
+            if state.canUsePhone { audioMenu.addItem(phone) }
         }
     }
     @objc func selectAudioMenuRoute(_ sender: NSMenuItem) {

@@ -52,24 +52,57 @@ public struct DroidAllyPreferences: Codable, Equatable, Sendable {
         try await Task.detached(priority: .userInitiated) { try Self.update(url: url, change) }.value
     }
     @discardableResult public static func update(url: URL = defaultURL, _ change: (inout Self) -> Void) throws -> Self {
+        try update(url: url, beforeCommit: {}, change)
+    }
+
+    static func update(url: URL, beforeCommit: () throws -> Void, _ change: (inout Self) throws -> Void) throws -> Self {
+        try withStorageLock(url: url, operation: LOCK_EX) {
+            var preferences = try load(url: url)
+            try change(&preferences)
+            try preferences.validate()
+            let data = try JSONEncoder().encode(preferences)
+            guard data.count <= 16_384 else {
+                throw BridgeError.message("DroidAlly preferences exceed the supported size")
+            }
+            try publish(data, to: url, beforeCommit: beforeCommit)
+            return preferences
+        }
+    }
+
+    static func withStorageLock<Value>(url: URL, operation: Int32, _ body: () throws -> Value) throws -> Value {
         let directory = url.deletingLastPathComponent()
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let lockPath = url.appendingPathExtension("lock").path
         let descriptor = open(lockPath, O_CREAT | O_RDWR | O_CLOEXEC, 0o600)
         guard descriptor >= 0 else { throw BridgeError.message("Cannot open DroidAlly preference lock") }
         defer { flock(descriptor, LOCK_UN); close(descriptor) }
-        let deadline = ProcessInfo.processInfo.systemUptime+0.1
-        while flock(descriptor,LOCK_EX|LOCK_NB) != 0 {
-            guard !Task.isCancelled, ProcessInfo.processInfo.systemUptime < deadline, errno == EWOULDBLOCK || errno == EINTR else { throw BridgeError.message("DroidAlly preferences are busy. Try again.") }
+        let deadline = ProcessInfo.processInfo.systemUptime + 0.1
+        while flock(descriptor, operation | LOCK_NB) != 0 {
+            let lockError = errno
+            try Task.checkCancellation()
+            guard (lockError == EWOULDBLOCK || lockError == EINTR), ProcessInfo.processInfo.systemUptime < deadline else {
+                throw BridgeError.message("DroidAlly preferences are busy. Try again.")
+            }
             usleep(1_000)
         }
-        var preferences = try load(url: url)
-        change(&preferences)
-        try preferences.validate()
-        let data = try JSONEncoder().encode(preferences)
-        guard data.count <= 16_384 else {throw BridgeError.message("DroidAlly preferences exceed the supported size")}
-        try data.write(to: url, options: .atomic)
-        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
-        return preferences
+        try Task.checkCancellation()
+        return try body()
+    }
+
+    private static func publish(_ data: Data, to url: URL, beforeCommit: () throws -> Void) throws {
+        let staged = url.deletingLastPathComponent().appendingPathComponent(".droidally-preferences-\(UUID().uuidString).tmp")
+        let descriptor = open(staged.path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
+        guard descriptor >= 0 else { throw BridgeError.message("Cannot stage DroidAlly preferences") }
+        defer { close(descriptor); unlink(staged.path) }
+        guard fchmod(descriptor, 0o600) == 0 else { throw BridgeError.message("Cannot set DroidAlly preference permissions") }
+        let file = FileHandle(fileDescriptor: descriptor, closeOnDealloc: false)
+        try file.write(contentsOf: data)
+        guard fsync(descriptor) == 0 else { throw BridgeError.message("Cannot synchronize DroidAlly preferences") }
+        try Task.checkCancellation()
+        // Serialization, permissions, and file writes are finished. An admission
+        // failure leaves the existing file in place, and nothing can throw after
+        // a successful atomic replacement.
+        try beforeCommit()
+        guard rename(staged.path, url.path) == 0 else { throw BridgeError.message("Cannot publish DroidAlly preferences") }
     }
 }

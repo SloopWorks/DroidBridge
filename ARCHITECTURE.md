@@ -255,8 +255,15 @@ after audio failure admits a new attempt. Polling and automatic video recovery
 retain the failure latch. Port
 leases persist through exact serial/local/remote forward cleanup. The custom
 client uses no-rebind and delegates supervised forward cleanup to the owner.
-Launcher and native-wrapper menus share atomic audio-preferences.json independently of the older screen/Spotlight settings file; legacy wrappers cannot erase audio intent. Audio work and
-failure are independent of video sessions. See AUDIO_DESIGN.md and
+Launcher and native-wrapper menus share atomic audio-preferences.json
+independently of the older screen/Spotlight settings file. Legacy wrappers
+cannot erase audio intent. The Mac reads a route and canonical capacity snapshot
+away from the main actor. A picker save keeps the previous selection visible
+until the new value is committed, then publishes that exact result. The audio
+control worker checks durable intent and the canonical device key before
+changing a control token. Companion results distinguish a saved setting from
+confirmed output on that route. Audio work and failure are independent of video
+sessions. See AUDIO_DESIGN.md and
 verification/audio/ for contracts, limits and executable evidence.
 
 ## Android companion boundary (0.2)
