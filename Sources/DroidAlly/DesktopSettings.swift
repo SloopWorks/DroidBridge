@@ -240,6 +240,7 @@ import DroidAllyCore
             else if waitingForDevice { quickStatus.stringValue = "\(targetSelection) Then choose \(saveTitle) to finish turning on automatic opening." }
             else if let issue = quick.persistenceIssue ?? (quick.enabled ? savedTargetIssue : nil) { quickStatus.stringValue = issue }
             else if quick.isSaving { quickStatus.stringValue = "Saving automatic opening settings…" }
+            else if quick.checkingBackgroundService { quickStatus.stringValue = "Checking automatic opening after quit…" }
             else { quickStatus.stringValue = quick.message }
             quickRetry.isHidden = !supported || quick.persistenceIssue == nil || waitingForDevice
             quickShortcutIssue.stringValue = supported ? quick.shortcutIssue ?? "" : ""

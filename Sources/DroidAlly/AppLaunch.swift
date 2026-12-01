@@ -14,6 +14,15 @@ struct RunningAppLaunch: Sendable {
     let url: URL
     let identifier: String
     let owner: CompanionBrokerOwner
+
+    @MainActor func application() -> NSRunningApplication? {
+        guard owner.isAlive,
+              let application = NSRunningApplication(processIdentifier: owner.pid),
+              !application.isTerminated,
+              application.bundleURL?.standardizedFileURL.path == url.standardizedFileURL.path,
+              application.bundleIdentifier == identifier else { return nil }
+        return application
+    }
 }
 
 struct ResolvedAppLaunch: Sendable {
@@ -88,13 +97,14 @@ enum AppLaunchResolver {
         guard !validated.isEmpty else { return nil }
         try Task.checkCancellation()
         // The running host may be installed for all users by an administrator.
+        let host = metadataAppURL(host)
         let hostInfo = try dictionary(host.appendingPathComponent("Contents/Info.plist"), plist: true, owner: .installedHost)
         let hostUsageEndpoint = DesktopUsageRouting.productionEndpoint(in: hostInfo)
         for (url, identifier, info) in validated {
             try Task.checkCancellation()
-            guard info["CFBundleVersion"] as? String == hostInfo["CFBundleVersion"] as? String,
-                  info["CFBundleShortVersionString"] as? String == hostInfo["CFBundleShortVersionString"] as? String,
-                  DesktopUsageRouting.productionEndpoint(in: info) == hostUsageEndpoint else { continue }
+            guard matchesHostVersion(info, hostInfo: hostInfo),
+                  DesktopUsageRouting.productionEndpoint(in: info) == hostUsageEndpoint,
+                  matchesHostADBRuntime(url, host: host, hostInfo: hostInfo) else { continue }
             let executable = url.appendingPathComponent("Contents/MacOS/DroidAlly")
             try rejectSymlinks(executable)
             guard info["DroidAllyAppIdentityVersion"] as? Int == AppBinaryIdentity.format,
@@ -103,6 +113,60 @@ enum AppLaunchResolver {
             return ResolvedAppLaunch(url: url, identifier: identifier, running: nil)
         }
         return nil
+    }
+
+    /// Launch Services can start a new process if the observed one quits just
+    /// before a reopen request. Only a current bundle is eligible for that path.
+    static func canReopenRunningWrapper(_ url: URL, identifier: String, host: URL) async -> Bool {
+        // The development CLI has no installed host bundle or embedded runtime.
+        guard host.pathExtension == "app" else { return true }
+        let work = Task.detached {
+            let url = metadataAppURL(url), host = metadataAppURL(host)
+            guard let info = try? dictionary(url.appendingPathComponent("Contents/Info.plist"), plist: true),
+                  info["CFBundleIdentifier"] as? String == identifier,
+                  let hostInfo = try? dictionary(host.appendingPathComponent("Contents/Info.plist"), plist: true, owner: .installedHost) else { return false }
+            return matchesHostVersion(info, hostInfo: hostInfo)
+                && DesktopUsageRouting.productionEndpoint(in: info) == DesktopUsageRouting.productionEndpoint(in: hostInfo)
+                && matchesHostADBRuntime(url, host: host, hostInfo: hostInfo)
+        }
+        return await work.value
+    }
+
+    private static func metadataAppURL(_ url: URL) -> URL {
+        // AppKit and URL standardization may return the macOS /tmp system
+        // alias for an app copied outside the build directory.
+        guard url.path.hasPrefix("/tmp/"), let physicalTmp = realpath("/tmp", nil) else { return url }
+        defer { free(physicalTmp) }
+        guard String(cString: physicalTmp) == "/private/tmp" else { return url }
+        return URL(fileURLWithPath: "/private" + url.path, isDirectory: true)
+    }
+
+    private static func matchesHostVersion(_ wrapperInfo: [String: Any], hostInfo: [String: Any]) -> Bool {
+        guard let build = hostInfo["CFBundleVersion"] as? String, !build.isEmpty,
+              let version = hostInfo["CFBundleShortVersionString"] as? String, !version.isEmpty else { return false }
+        return wrapperInfo["CFBundleVersion"] as? String == build
+            && wrapperInfo["CFBundleShortVersionString"] as? String == version
+    }
+
+    private static func matchesHostADBRuntime(_ wrapper: URL, host: URL, hostInfo: [String: Any]) -> Bool {
+        let relative = "Contents/Resources/Runtime/bin/adb-runtime.json"
+        let hostManifest = host.appendingPathComponent(relative)
+        let wrapperManifest = wrapper.appendingPathComponent(relative)
+        // Packaged releases and their generated wrappers always include this
+        // manifest. Local bundles without a portable runtime may omit both.
+        if hostInfo["CFBundleIdentifier"] as? String != "com.sloopworks.droidally",
+           !FileManager.default.fileExists(atPath: hostManifest.path),
+           !FileManager.default.fileExists(atPath: wrapperManifest.path) { return true }
+        guard let expected = try? dictionary(hostManifest, plist: false, owner: .installedHost),
+              let installed = try? dictionary(wrapperManifest, plist: false) else { return false }
+        return NSDictionary(dictionary: expected).isEqual(to: installed)
+    }
+
+    static func wrapperUpdateGuidance(_ identifier: String) -> String {
+        if identifier.hasPrefix("com.sloopworks.droidally.wrapper.") {
+            return "Choose Close App in Sessions, then use Create / Update Mac App in Apps to update this Finder copy. Launch App in Apps can also open a current copy."
+        }
+        return "Choose Close App in Sessions, then launch it again from Apps."
     }
 
     static func dictionary(_ url: URL, plist: Bool, owner: MetadataOwner = .currentUser) throws -> [String: Any] {
@@ -187,12 +251,26 @@ extension LauncherController {
                     try admissionCheck?()
                     resolved = ResolvedAppLaunch(url: url, identifier: MacAppWrapper.onDemandIdentifier(device: device, application: app, backend: backend), running: nil)
                 }
+                let canReopen = if resolved.running != nil {
+                    await AppLaunchResolver.canReopenRunningWrapper(resolved.url, identifier: resolved.identifier, host: host)
+                } else { true }
                 try self.checkAppLaunch(request)
                 try admissionCheck?()
                 // NSWorkspace may reuse an application by bundle identity. Refuse
                 // an ambiguous copy rather than focusing the wrong installed app.
                 let conflicts = self.runningAppLaunches().filter { $0.identifier == resolved.identifier && $0.url.standardizedFileURL.path != resolved.url.standardizedFileURL.path }
                 guard conflicts.isEmpty else { throw BridgeError.message("Another copy of this Mac app is running. Quit that copy, then retry.") }
+                if let running = resolved.running, !canReopen {
+                    let guidance = AppLaunchResolver.wrapperUpdateGuidance(resolved.identifier)
+                    guard let application = running.application(), application.activate(options: .activateAllWindows) else {
+                        throw BridgeError.message("This Mac app needs the current DroidAlly runtime. " + guidance)
+                    }
+                    self.trackAppLaunch(application, owner: running.owner, device: device, app: app, backend: backend)
+                    self.appLaunchProgress = AppLaunchProgress(name: app.name,
+                        message: "This Mac app needs the current DroidAlly runtime. " + guidance,
+                        busy: false, canCancel: false)
+                    return
+                }
                 self.setAppLaunchMessage(resolved.running == nil ? "Opening app…" : "Bringing app to front…", request: request)
                 self.appLaunchProgress?.canCancel = false; self.updateLauncherPresentation()
                 let configuration = NSWorkspace.OpenConfiguration()

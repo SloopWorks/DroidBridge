@@ -16,9 +16,11 @@ import DroidAllyCore
     var isOpening: Bool { task != nil }
     private(set) var preferences = QuickOpenPreferences()
     private var saveTask: Task<Void, Never>?
+    private var backgroundServiceTask: Task<Void, Never>?
     private var saveAttempt: UUID?
     private(set) var persistenceIssue: String?
     var isSaving: Bool { saveAttempt != nil }
+    private(set) var checkingBackgroundService = false
     var enabled: Bool { get { preferences.enabled } set { preferences.enabled = newValue; editGeneration = UUID() } }
     var target: Target { get { Target(rawValue: preferences.target) ?? .control } set { preferences.target = newValue.rawValue; editGeneration = UUID() } }
     var serial: String? { preferences.serial }
@@ -35,11 +37,37 @@ import DroidAllyCore
             case .success(let value):
                 self.preferences = value
                 self.configure()
+                self.launcher?.settingsWindowController?.refresh()
+                let upkeep = Task { [weak self] in
+                    guard let self else { return }
+                    await self.maintainBackgroundService(for: value, generation: generation)
+                }
+                self.backgroundServiceTask = upkeep
+                await upkeep.value
+                self.backgroundServiceTask = nil
             case .failure:
                 self.persistenceIssue = "DroidAlly couldn’t read automatic opening settings. Check your choice, then retry saving."
             }
             self.launcher?.settingsWindowController?.refresh()
         }
+    }
+    private func maintainBackgroundService(for value: QuickOpenPreferences, generation: UUID) async {
+        guard value.enabled, CompanionQAScope.current == nil, let launcher, !launcher.isWrapper else { return }
+        let hostBundleURL = Bundle.main.bundleURL
+        do {
+            guard let host = try await Task.detached(priority: .utility, operation: {
+                try QuickOpenHost.validateSavedInstallation(value.hostBundlePath, currentBundleURL: hostBundleURL)
+            }).value, !Task.isCancelled, editGeneration == generation, !launcher.quitting else { return }
+            checkingBackgroundService = true
+            launcher.settingsWindowController?.refresh()
+            try await DeviceOnboardingAgent.ensureInstalled(hostBundleURL: host, toolchain: launcher.toolchain,
+                                                            paths: launcher.managedCatalog.paths, maintaining: value)
+        } catch {
+            if !Task.isCancelled, editGeneration == generation, !launcher.quitting {
+                persistenceIssue = "DroidAlly couldn’t update automatic opening after quit. \(String(error.localizedDescription.prefix(260)))"
+            }
+        }
+        checkingBackgroundService = false
     }
     func persist(confirming confirmation: String? = nil) {
         guard let launcher, !launcher.isWrapper, !launcher.quitting, !enabled || serial != nil else { return }
@@ -48,6 +76,7 @@ import DroidAllyCore
         let value = preferences
         let needsBackgroundSetup = value.enabled && CompanionQAScope.current == nil
         let predecessor = saveTask
+        backgroundServiceTask?.cancel()
         let attempt = UUID()
         saveAttempt = attempt
         persistenceIssue = nil
@@ -206,7 +235,7 @@ import DroidAllyCore
             catch { guard !Task.isCancelled, !launcher.quitting else { return }; self.fail("Quick Access couldn’t open: \(String(error.localizedDescription.prefix(300))). Choose Window → Quick Access to retry.") }
         }
     }
-    func stop() { task?.cancel(); pollTimer?.invalidate(); pollTimer = nil; hotKey.disable() }
+    func stop() { task?.cancel(); backgroundServiceTask?.cancel(); pollTimer?.invalidate(); pollTimer = nil; hotKey.disable() }
     func stopAndWait() async {
         stop()
         await task?.value

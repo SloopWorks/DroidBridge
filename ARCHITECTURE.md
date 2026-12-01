@@ -124,6 +124,11 @@ An explicit Settings save can recover a malformed policy by retaining its bytes
 in a uniquely named local backup before atomic replacement; automatic reads fail
 closed. The availability helper observes only the saved serial and opens the exact
 user-owned saved main bundle when no copy at that exact URL is running. The GUI
+checks the background service when it loads an enabled choice for this same
+installation. It upgrades only the existing running job with the verified
+generation. A disabled or unverified job requires an explicit Settings retry.
+Once a replacement begins, the saved configuration points to the new generation
+for the next login, even if launchd cannot complete the current switch. The GUI
 owns presentation when already running. Each observer consumes one authorized,
 ready connection edge; missing/offline/unauthorized transport re-arms it, while a
 readiness fluctuation alone does not. Starting DroidAlly with its saved device

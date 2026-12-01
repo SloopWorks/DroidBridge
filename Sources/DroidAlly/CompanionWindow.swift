@@ -140,7 +140,11 @@ struct CompanionAppPresentation {
     private var sessionStopActionToken: UUID?
     private let pendingPairings = NSStackView()
     private let hostRegistration = NSTextField(wrappingLabelWithString: "")
-    private lazy var retryHostButton = button("Retry Mac Launch Registration") { [weak self] in self?.adapter.retryHostRegistration() }
+    private lazy var retryHostButton = button("Retry Mac Launch Registration") { [weak self] in
+        guard let self else { return }
+        if adapter.showsBrokerSetup { adapter.retryBrokerSetup() }
+        else { adapter.retryHostRegistration() }
+    }
     private var presentedPendingPairings: [CompanionDesktopPendingPairing] = []
     private let transferStatus = NSTextField(wrappingLabelWithString: "Files are limited to 50 MiB and verified by SHA-256. Received content is never opened automatically.")
     private lazy var handoffAvailability = label("")
@@ -684,7 +688,10 @@ struct CompanionAppPresentation {
         refreshTrustsButton.isEnabled = idle && isConnected
         disconnectCompanionButton.isEnabled = idle && isConnected
         forgetPairingButton.isEnabled = idle && isPaired && brokerIssue == nil
-        retryHostButton.isEnabled = adapter.launcher?.isWrapper == false && Bundle.main.bundleURL.pathExtension == "app" && brokerIssue == nil
+        let setup = adapter.showsBrokerSetup
+        retryHostButton.title = setup ? "Retry Local Service Setup" : "Retry Mac Launch Registration"
+        retryHostButton.isEnabled = idle && (setup ? adapter.canRetryBrokerSetup :
+            adapter.launcher?.isWrapper == false && Bundle.main.bundleURL.pathExtension == "app" && brokerIssue == nil)
         trusts.isHidden = brokerIssue != nil
         let trustMessage = brokerIssue ?? phone.map { saved in
             if !saved.paired { return "Choose a saved pairing to manage it." }

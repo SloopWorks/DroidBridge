@@ -161,9 +161,22 @@ extension LauncherController {
     func focusLaunchedApp(_ target: DesktopAppProcess) {
         Task { [weak self] in
             // Sessions can replace a row at the same PID before this task runs.
-            guard let self, let tracked = self.launchedAppForAction(target) else { return }
+            guard let self, self.launchedAppForAction(target) != nil else { return }
+            let canReopen = await AppLaunchResolver.canReopenRunningWrapper(target.bundleURL, identifier: target.bundleIdentifier, host: Bundle.main.bundleURL)
+            guard !self.quitting else { return }
+            guard let tracked = self.launchedAppForAction(target) else {
+                if !canReopen { self.status.stringValue = AppLaunchResolver.wrapperUpdateGuidance(target.bundleIdentifier) }
+                return
+            }
             guard !self.runningAppLaunches().contains(where: { $0.identifier == target.bundleIdentifier && $0.url.standardizedFileURL.path != target.bundleURL.standardizedFileURL.path }) else {
                 self.status.stringValue = "Another copy of \(tracked.app.name) is running. Quit that copy before reopening this app."
+                return
+            }
+            if !canReopen {
+                let shown = target.owner.isAlive && tracked.application.activate(options: .activateAllWindows)
+                let guidance = AppLaunchResolver.wrapperUpdateGuidance(target.bundleIdentifier)
+                self.status.stringValue = (shown ? "This Mac app needs the current DroidAlly runtime. "
+                    : "Couldn’t bring this Mac app forward. It needs the current DroidAlly runtime. ") + guidance
                 return
             }
             let configuration = NSWorkspace.OpenConfiguration()

@@ -75,6 +75,13 @@ public struct QuickOpenConnectionTracker: Sendable {
 
 /// Use the broker's signed main-app boundary before crossing Launch Services.
 public enum QuickOpenHost {
+    public static func validateSavedInstallation(_ savedPath: String?, currentBundleURL: URL) throws -> URL? {
+        guard let savedPath,
+              let saved = CompanionBrokerHostApplication.canonicalPath(savedPath),
+              saved == CompanionBrokerHostApplication.canonicalPath(currentBundleURL.path) else { return nil }
+        return try validate(path: currentBundleURL.path)
+    }
+
     public static func validate(path: String) throws -> URL {
         // Preserve saved paths under system aliases such as /tmp while refusing
         // an app that is itself a symlink to a replacement installation.

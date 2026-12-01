@@ -48,11 +48,36 @@ struct CompanionDesktopPendingPairing: Equatable {
     weak var launcher: LauncherController?
     let broker: CompanionBrokerIPCClient
     let fetchRelease: () async throws -> CompanionReleaseMetadata
+    private let installBroker: (URL, URL) async throws -> Void
     private(set) var devices: [CompanionDesktopDevice] = []
     private(set) var pendingPairings: [CompanionDesktopPendingPairing] = []
     private(set) var sessionSnapshot: [[String: CompanionJSON]] = []
     private(set) var statusMessage = "Companion not connected. Existing Android app windows work independently."
-    private(set) var brokerUnavailableMessage: String?
+    private enum BrokerSetup: Equatable {
+        case idle, installing, verifying, failed(String)
+
+        var canReadStatus: Bool {
+            switch self {
+            case .idle, .verifying: return true
+            case .installing, .failed: return false
+            }
+        }
+    }
+    private var brokerSetup = BrokerSetup.idle
+    private var brokerConnectionIssue: String?
+    var brokerUnavailableMessage: String? {
+        switch brokerSetup {
+        case .idle: return brokerConnectionIssue
+        case .installing: return "Setting up DroidAlly’s local companion service on this Mac…"
+        case .verifying: return "Waiting for DroidAlly’s local companion service to respond…"
+        case .failed(let message): return message
+        }
+    }
+    var showsBrokerSetup: Bool { brokerSetup != .idle }
+    var canRetryBrokerSetup: Bool {
+        guard case .failed = brokerSetup, !stopped, let launcher, !launcher.quitting, !launcher.isWrapper else { return false }
+        return true
+    }
     private(set) var statusEpoch = UUID()
     private(set) var hostRegistrationMessage = ""
     var onChange: (() -> Void)?
@@ -79,6 +104,7 @@ struct CompanionDesktopPendingPairing: Equatable {
         self?.catalogDemands.contains { $0.origin == demand.origin && $0.consumer == demand.consumer && $0.serial == demand.serial } == true
     })
     private var lifecycle: Task<Void, Never>?
+    private var brokerInstallation: Task<Void, Never>?
     private var hostRegistration: Task<Void, Never>?
     private var commands: [String: Task<Void, Never>] = [:]
     private var stoppingSessions = Set<String>()
@@ -103,10 +129,14 @@ struct CompanionDesktopPendingPairing: Equatable {
     private var lastCommandPollMS = -Double.infinity
 
     init(launcher: LauncherController, broker: CompanionBrokerIPCClient = CompanionBrokerIPCClient(),
-         fetchRelease: @escaping () async throws -> CompanionReleaseMetadata = { try await CompanionReleaseMetadata.fetch() }) {
+         fetchRelease: @escaping () async throws -> CompanionReleaseMetadata = { try await CompanionReleaseMetadata.fetch() },
+         installBroker: @escaping (URL, URL) async throws -> Void = { executable, adb in
+             try await CompanionBrokerInstaller.ensureInstalled(executable: executable, adb: adb)
+         }) {
         self.launcher = launcher
         self.broker = broker
         self.fetchRelease = fetchRelease
+        self.installBroker = installBroker
     }
 
     func start(installService: Bool = true) {
@@ -114,19 +144,14 @@ struct CompanionDesktopPendingPairing: Equatable {
         commandWakeup = DistributedNotificationCenter.default().addObserver(forName: CompanionCommandWakeup.name, object: String(ProcessInfo.processInfo.processIdentifier), queue: .main) { [weak self] _ in
             Task { @MainActor [weak self] in try? await self?.pollCommands() }
         }
+        if installService { startBrokerSetup() }
         lifecycle = Task { [weak self] in
-            guard let self, let launcher = self.launcher else { return }
-            if installService, !launcher.isWrapper {
-                let executable = Bundle.main.bundleURL.appendingPathComponent("Contents/Resources/Runtime/bin/DroidAllyCompanionBroker")
-                let development = URL(fileURLWithPath: ProcessInfo.processInfo.arguments[0]).deletingLastPathComponent().appendingPathComponent("DroidAllyCompanionBroker")
-                let candidate = FileManager.default.isExecutableFile(atPath: executable.path) ? executable : development
-                do {
-                    try await CompanionBrokerInstaller.ensureInstalled(executable: candidate, adb: URL(fileURLWithPath: launcher.toolchain.adb))
-                    self.retryHostRegistration()
-                }
-                catch { if !Task.isCancelled, !self.stopped { self.markStatusUnavailable() } }
-            }
+            guard let self else { return }
             while !Task.isCancelled, !self.stopped {
+                guard self.brokerSetup.canReadStatus else {
+                    try? await Task.sleep(for: .milliseconds(500))
+                    continue
+                }
                 do {
                     if CompanionClock.nowMS() - self.lastStatusMS >= self.statusReadInterval * 1000 { try await self.refreshStatus() }
                     guard self.brokerUnavailableMessage == nil else {
@@ -148,10 +173,45 @@ struct CompanionDesktopPendingPairing: Equatable {
         }
     }
 
+    func retryBrokerSetup() {
+        guard canRetryBrokerSetup else { return }
+        startBrokerSetup()
+    }
+
+    private func startBrokerSetup() {
+        guard brokerInstallation == nil, let launcher, !launcher.isWrapper, !launcher.quitting else { return }
+        let executable = Bundle.main.bundleURL.appendingPathComponent("Contents/Resources/Runtime/bin/DroidAllyCompanionBroker")
+        let development = URL(fileURLWithPath: ProcessInfo.processInfo.arguments[0]).deletingLastPathComponent().appendingPathComponent("DroidAllyCompanionBroker")
+        let candidate = FileManager.default.isExecutableFile(atPath: executable.path) ? executable : development
+        let adb = URL(fileURLWithPath: launcher.toolchain.adb)
+        // A reply from before installation cannot certify the installed service.
+        appliedStatusRevision = statusRequestRevision
+        brokerConnectionIssue = nil
+        brokerSetup = .installing
+        brokerInstallation = Task { [weak self] in
+            guard let self else { return }
+            defer { self.brokerInstallation = nil }
+            do {
+                try await self.installBroker(candidate, adb)
+                guard !Task.isCancelled, !self.stopped, self.launcher?.quitting == false else { return }
+                self.brokerSetup = .verifying
+                self.lastStatusMS = -Double.infinity
+                self.brokerAvailabilityChanged()
+                self.retryHostRegistration()
+            } catch {
+                guard !Task.isCancelled, !self.stopped, self.launcher?.quitting == false else { return }
+                let detail = String(error.localizedDescription.split(whereSeparator: \.isWhitespace).joined(separator: " ").prefix(250))
+                self.brokerSetup = .failed("DroidAlly couldn’t set up its local companion service. \(detail) In Devices, choose Retry Local Service Setup.")
+                self.brokerAvailabilityChanged()
+            }
+        }
+        brokerAvailabilityChanged()
+    }
+
     /// Fresh LaunchAgent bootstrap can precede its first usable IPC connection.
     /// This explicit mutation retries finitely; status reads never register a host.
     func retryHostRegistration(bundleURL: URL = Bundle.main.bundleURL) {
-        guard !stopped, hostRegistration == nil, let launcher, !launcher.isWrapper,
+        guard !stopped, brokerSetup.canReadStatus, hostRegistration == nil, let launcher, !launcher.isWrapper,
               bundleURL.pathExtension == "app" else { return }
         hostRegistrationMessage = "Registering this installed Mac app for phone launch requests…"; onChange?()
         hostRegistration = Task { [weak self] in
@@ -183,7 +243,7 @@ struct CompanionDesktopPendingPairing: Equatable {
     }
 
     func refreshStatus() async throws {
-        guard !stopped else { throw CancellationError() }
+        guard !stopped, brokerSetup.canReadStatus else { throw CancellationError() }
         statusRequestRevision += 1
         let revision = statusRequestRevision
         let reply: CompanionBrokerReply
@@ -195,20 +255,22 @@ struct CompanionDesktopPendingPairing: Equatable {
             }
             snapshot = devices
         } catch {
-            guard !stopped, !Task.isCancelled else { throw CancellationError() }
+            guard !stopped, !Task.isCancelled, brokerSetup.canReadStatus else { throw CancellationError() }
             if revision > appliedStatusRevision {
                 appliedStatusRevision = revision
                 lastStatusMS = CompanionClock.nowMS()
+                if brokerSetup == .verifying { brokerSetup = .idle }
                 markStatusUnavailable()
             }
             throw error
         }
-        guard !stopped, !Task.isCancelled else { throw CancellationError() }
+        guard !stopped, !Task.isCancelled, brokerSetup.canReadStatus else { throw CancellationError() }
         guard revision > appliedStatusRevision else { return }
         appliedStatusRevision = revision
         let recovered = brokerUnavailableMessage != nil
         if recovered {
-            brokerUnavailableMessage = nil
+            brokerSetup = .idle
+            brokerConnectionIssue = nil
             statusEpoch = UUID()
             lastPublishMS = -Double.infinity
             offlinePublications.removeAll()
@@ -231,10 +293,13 @@ struct CompanionDesktopPendingPairing: Equatable {
         catalogVisibilityChanged()
     }
     private func markStatusUnavailable() {
-        guard brokerUnavailableMessage == nil else { return }
+        guard brokerConnectionIssue == nil else { return }
         let message = "DroidAlly can’t reach its local service on this Mac. Keep DroidAlly open while it retries. If this continues, quit and reopen DroidAlly."
-        brokerUnavailableMessage = message
+        brokerConnectionIssue = message
         statusMessage = message
+        brokerAvailabilityChanged()
+    }
+    private func brokerAvailabilityChanged() {
         statusEpoch = UUID()
         catalogVisibilityChanged()
         onChange?()
@@ -333,7 +398,7 @@ struct CompanionDesktopPendingPairing: Equatable {
         lastPublishMS = revision == publishRevision ? CompanionClock.nowMS() : -Double.infinity
     }
     private func pollCommands() async throws {
-        guard !publishedDeviceIDs.isEmpty, !commandPollInFlight, !stopped, CompanionClock.nowMS() - lastCommandPollMS >= 100 else { return }
+        guard brokerSetup == .idle, !publishedDeviceIDs.isEmpty, !commandPollInFlight, !stopped, CompanionClock.nowMS() - lastCommandPollMS >= 100 else { return }
         commandPollInFlight = true; lastCommandPollMS = CompanionClock.nowMS()
         defer { commandPollInFlight = false }
         let reply = try await broker.request(operation: "command_poll", payload: ["generation": .number(generation)])
@@ -544,12 +609,13 @@ struct CompanionDesktopPendingPairing: Equatable {
     }
 
     func shutdown() async {
-        guard !stopped else { return }; stopped = true; lifecycle?.cancel(); hostRegistration?.cancel()
+        guard !stopped else { return }; stopped = true; lifecycle?.cancel(); brokerInstallation?.cancel(); hostRegistration?.cancel()
         if let commandWakeup { DistributedNotificationCenter.default().removeObserver(commandWakeup); self.commandWakeup = nil }
         catalogSync.shutdown(); windowController?.shutdown()
         for task in commands.values { task.cancel() }
         await broker.invalidate()
         for task in commands.values { await task.value }
+        if let brokerInstallation { await brokerInstallation.value }
         if let lifecycle { await lifecycle.value }
         if let hostRegistration { await hostRegistration.value }
     }
