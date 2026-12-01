@@ -200,6 +200,8 @@ struct CompanionAppPresentation {
     private let progress = NSProgressIndicator()
     private var selectedID: String?
     private var apps: [CompanionApp] = [], filtered: [CompanionApp] = []
+    private var appsProjectionDirty = true
+    private var notificationProjectionDirty = true
     private var selection: [String: Bool] = [:]
     private var pendingExports = Set<String>()
     private var lastExportUpdate: (package: String, message: String, running: Bool)?
@@ -216,6 +218,7 @@ struct CompanionAppPresentation {
         let token: UUID
         let view: NSView
         var fileButton: NSButton?
+        var localButtons: [NSButton] = []
         var notificationButtons: [(button: NSButton, package: String)] = []
     }
     private var inboxRows: [InboxRowKey: InboxRow] = [:]
@@ -224,6 +227,8 @@ struct CompanionAppPresentation {
     private var inboxToken = UUID()
     private var inboxLoadingToken: UUID?
     private var inboxReadToken: UUID?
+    private enum InboxClearPhase: Equatable { case clearing, awaitingRefresh }
+    private var inboxClear: (token: UUID, phase: InboxClearPhase)?
     private var mirrorShown = Set<String>()
     private var mirrorInFlight = Set<String>()
     private var lastInboxMS = -Double.infinity
@@ -292,6 +297,17 @@ struct CompanionAppPresentation {
     private var surfaceVisible: Bool {
         let owner = embedded ? hostWindow : window
         return !stopped && !windowClosed && owner?.isVisible == true && owner?.isMiniaturized != true && (!embedded || activePage != nil)
+    }
+    private var visibleCatalogTable: CompanionPage? {
+        guard surfaceVisible else { return nil }
+        // The embedded Apps workspace presents LauncherController's table.
+        // This controller still supplies its model, but never draws a second table there.
+        if embedded { return activePage == .notifications ? .notifications : nil }
+        switch tabs.selectedTabViewItem?.identifier as? String {
+        case "Apps": return .apps
+        case "Notifications": return .notifications
+        default: return nil
+        }
     }
     var catalogDeviceID: String? {
         surfaceVisible && (!embedded || activePage == .apps || activePage == .notifications) ? selectedID : nil
@@ -403,7 +419,10 @@ struct CompanionAppPresentation {
             case .sendFile: break
             }
         }
-        clearInboxButton.isEnabled = idle && brokerIssue == nil && phone?.paired == true && !items.isEmpty && inboxLoadingToken != inboxToken
+        let clearIssue = inboxActionBlocker ?? brokerIssue
+        clearInboxButton.isEnabled = idle && clearIssue == nil && phone?.paired == true && phone?.trustID != nil && !items.isEmpty && inboxLoadingToken != inboxToken
+        clearInboxButton.toolTip = clearIssue
+        clearInboxButton.setAccessibilityHelp(clearIssue)
         refreshCatalogButton.isEnabled = idle && brokerIssue == nil
         refreshCatalogButton.toolTip = brokerIssue
         refreshCatalogButton.setAccessibilityHelp(brokerIssue)
@@ -456,11 +475,17 @@ struct CompanionAppPresentation {
     }
     private var canStartFileTransfer: Bool { !stopped && fileTransferBlocker == nil }
     private func updateTransferButtons() {
-        let blocker = fileTransferBlocker
-        for button in [taskButtons[.sendFile]].compactMap({ $0 }) + inboxRows.values.compactMap(\.fileButton) {
+        func update(_ button: NSButton, blocker: String?) {
             button.isEnabled = !stopped && blocker == nil
             button.toolTip = blocker
             button.setAccessibilityHelp(blocker)
+        }
+        if let sendFile = taskButtons[.sendFile] { update(sendFile, blocker: fileTransferBlocker) }
+        let inboxBlocker = inboxActionBlocker
+        let saveBlocker = inboxBlocker ?? fileTransferBlocker
+        for row in inboxRows.values {
+            if let save = row.fileButton { update(save, blocker: saveBlocker) }
+            for button in row.localButtons { update(button, blocker: inboxBlocker) }
         }
         cancelTransferButton.isEnabled = !stopped && transfers.canCancel
         let canResolve = !stopped && transfers.confirmationPending && !transfers.running
@@ -474,6 +499,7 @@ struct CompanionAppPresentation {
     }
     func windowWillClose(_ notification: Notification) {
         windowClosed = true; notificationIntent = UUID(); actionToken = UUID(); inboxToken = UUID()
+        inboxClear = nil
         resetNotificationPolicy(clearDraft: true)
         macNotificationPermission.setActive(false)
         resetSetupProbe()
@@ -558,6 +584,7 @@ struct CompanionAppPresentation {
         if !embedded {
             let notifications = page == .notifications
             macNotificationPermission.setActive(notifications && surfaceVisible)
+            refreshCatalogProjection()
             if notifications { refreshNotificationPolicy(force: true) }
             updateSetupProbe()
         }
@@ -961,13 +988,14 @@ struct CompanionAppPresentation {
         if presentedProfile != phone?.profile || previous != selectedID { profile.selectItem(at: phone?.profile == .responsive ? 1 : phone?.profile == .battery ? 2 : 0); presentedProfile = phone?.profile }
         if availabilityChanged {
             notificationIntent = UUID()
-            appTable.reloadData()
+            reloadCatalogTable(.apps)
             if !brokerUnavailable {
                 lastInboxMS = -.infinity
                 notificationReadAfter = -.infinity
                 pumpIcons()
             }
         }
+        refreshCatalogProjection()
         renderSessions(force: availabilityChanged)
         updateTaskButtonEnablement()
         refreshNotificationPolicy()
@@ -1001,13 +1029,17 @@ struct CompanionAppPresentation {
         }
         sessionStopActionToken = nil
         notificationIntent = UUID(); inboxToken = UUID(); lastInboxMS = -Double.infinity
+        inboxClear = nil
         showNotificationActionStatus("")
         lastExportUpdate = nil
-        catalogTask?.cancel(); catalogToken = UUID(); apps = []; filtered = []; selection = [:]; pendingExports.removeAll(); appTable.reloadData(); items = []; renderInbox(); trusts.setViews([]); diagnostics.string = ""; appStatus.stringValue = "Choose Refresh Catalog to read this paired phone's apps."
+        catalogTask?.cancel(); catalogToken = UUID(); apps = []; filtered = []; selection = [:]; pendingExports.removeAll(); items = []; renderInbox(); trusts.setViews([]); diagnostics.string = ""; appStatus.stringValue = "Choose Refresh Catalog to read this paired phone's apps."
         for task in iconTasks.values { task.cancel() }; iconTasks.removeAll(); iconQueue.removeAll(); icons.removeAll()
         favoritePackages = Set(localDefaults.stringArray(forKey: "companion-favorites-\(selectedID ?? "none")") ?? [])
+        notificationApps = []
+        appsProjectionDirty = true
+        notificationProjectionDirty = true
         resetNotificationPolicy(clearDraft: true)
-        notificationApps = []; notificationTable.reloadData()
+        refreshCatalogProjection()
         health.stringValue = Self.unknownHealthStatus
         presentedSessions = []; presentedSessionPhone = nil
         onCatalogChange?()
@@ -1316,25 +1348,70 @@ struct CompanionAppPresentation {
     }
     func acceptCatalog(_ snapshot: CompanionCatalogSync.Snapshot, phone origin: CompanionDesktopDevice, complete: Bool) {
         guard surfaceVisible, adapter.brokerUnavailableMessage == nil, selectedID == origin.id, phone?.trustID == origin.trustID else { return }
-        apps = snapshot.apps; selection = snapshot.selection; filterApps()
+        apps = snapshot.apps
+        selection = snapshot.selection
+        appsProjectionDirty = true
+        notificationProjectionDirty = true
+        refreshCatalogProjection()
         appStatus.stringValue = "\(apps.count) apps loaded\(complete ? ". Changes update automatically while this window is visible." : " · reading more…")"
         if complete {
+            onCatalogChange?()
             catalogTask?.cancel(); let token = UUID(); catalogToken = token
             catalogTask = Task { [weak self] in
                 guard let self else { return }
                 let chosen = Set(snapshot.selection.compactMap { $0.value ? $0.key : nil })
-                guard !chosen.isEmpty, let catalog = self.adapter.launcher?.managedCatalog else { self.pendingExports.removeAll(); self.onCatalogChange?(); return }
+                guard !chosen.isEmpty, let catalog = self.adapter.launcher?.managedCatalog else { self.updatePendingExports([]); return }
                 let aliases = Set(origin.aliases)
                 guard let active = try? await Task.detached(priority: .utility, operation: {
                     Set(try catalog.records().filter { aliases.contains($0.deviceSerial) && $0.availability == .active && $0.location == .active }.map(\.packageName))
                 }).value, !Task.isCancelled, self.catalogToken == token, self.selectedID == origin.id, self.phone?.trustID == origin.trustID else { return }
-                self.pendingExports = chosen.subtracting(active); self.appTable.reloadData(); self.onCatalogChange?()
+                self.updatePendingExports(chosen.subtracting(active))
             }
         }
     }
-    func controlTextDidChange(_ obj: Notification) { if obj.object as? NSTextField === notificationFilters { notificationDraftChanged() } else if obj.object as? NSSearchField === notificationSearch { filterNotificationApps() } else { filterApps() } }
-    private func filterApps() { let query = appSearch.stringValue; filtered = apps.filter { query.isEmpty || $0.label.localizedCaseInsensitiveContains(query) || $0.packageName.localizedCaseInsensitiveContains(query) }.sorted { a, b in let af = favoritePackages.contains(a.packageName), bf = favoritePackages.contains(b.packageName); return af != bf ? af : a.label.localizedStandardCompare(b.label) == .orderedAscending }; appTable.reloadData(); filterNotificationApps(); onCatalogChange?() }
-    private func filterNotificationApps() { let query = notificationSearch.stringValue; notificationApps = apps.filter { query.isEmpty || $0.label.localizedCaseInsensitiveContains(query) || $0.packageName.localizedCaseInsensitiveContains(query) }; notificationTable.reloadData() }
+    private func updatePendingExports(_ updated: Set<String>) {
+        guard pendingExports != updated else { return }
+        pendingExports = updated
+        reloadCatalogTable(.apps)
+        onCatalogChange?()
+    }
+    func controlTextDidChange(_ obj: Notification) {
+        if obj.object as? NSTextField === notificationFilters { notificationDraftChanged(); return }
+        if obj.object as? NSSearchField === notificationSearch { notificationProjectionDirty = true }
+        else if obj.object as? NSSearchField === appSearch { appsProjectionDirty = true }
+        refreshCatalogProjection()
+    }
+    private func catalogMatches(_ query: String) -> [CompanionApp] {
+        guard !query.isEmpty else { return apps }
+        return apps.filter { $0.label.localizedCaseInsensitiveContains(query) || $0.packageName.localizedCaseInsensitiveContains(query) }
+    }
+    private func refreshCatalogProjection() {
+        switch visibleCatalogTable {
+        case .apps where appsProjectionDirty:
+            appsProjectionDirty = false
+            filtered = catalogMatches(appSearch.stringValue).sorted { a, b in
+                let af = favoritePackages.contains(a.packageName), bf = favoritePackages.contains(b.packageName)
+                return af != bf ? af : a.label.localizedStandardCompare(b.label) == .orderedAscending
+            }
+            appTable.reloadData()
+        case .notifications where notificationProjectionDirty:
+            notificationProjectionDirty = false
+            notificationApps = catalogMatches(notificationSearch.stringValue)
+            notificationTable.reloadData()
+        default: break
+        }
+    }
+    private func reloadCatalogTable(_ page: CompanionPage) {
+        switch page {
+        case .apps:
+            if visibleCatalogTable == .apps { appTable.reloadData() }
+            else { appsProjectionDirty = true }
+        case .notifications:
+            if visibleCatalogTable == .notifications { notificationTable.reloadData() }
+            else { notificationProjectionDirty = true }
+        default: break
+        }
+    }
     func numberOfRows(in tableView: NSTableView) -> Int { tableView === notificationTable ? notificationApps.count : filtered.count }
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row index: Int) -> NSView? {
         if tableView === notificationTable {
@@ -1366,7 +1443,17 @@ struct CompanionAppPresentation {
         }
         actions.append(open); return row(actions)
     }
-    private func toggleFavorite(_ package: String) { guard let selectedID else { return }; if favoritePackages.contains(package) { favoritePackages.remove(package) } else if favoritePackages.count < 4096 { favoritePackages.insert(package) }; localDefaults.set(Array(favoritePackages).sorted(), forKey: "companion-favorites-\(selectedID)"); filterApps() }
+    private func toggleFavorite(_ package: String) {
+        guard let selectedID else { return }
+        if favoritePackages.remove(package) == nil {
+            guard favoritePackages.count < 4096 else { return }
+            favoritePackages.insert(package)
+        }
+        localDefaults.set(Array(favoritePackages).sorted(), forKey: "companion-favorites-\(selectedID)")
+        appsProjectionDirty = true
+        refreshCatalogProjection()
+        onCatalogChange?()
+    }
     private func queueIcon(_ hash: String) {
         guard adapter.brokerUnavailableMessage == nil, let phone, icons[hash] == nil, iconTasks[hash] == nil, !iconQueue.contains(where: { $0.0 == hash }), iconQueue.count < 64 else { return }
         iconQueue.append((hash, phone.id)); pumpIcons()
@@ -1400,19 +1487,19 @@ struct CompanionAppPresentation {
             guard self.adapter.statusEpoch == epoch, self.selectedID == phone.id, self.phone?.trustID == phone.trustID else { throw CancellationError() }
             let id = UUID()
             do { _ = try await self.adapter.broker.request(operation: "export_selection_set", payload: ["device_id": .string(phone.id), "package_name": .string(app.packageName), "selected": .bool(selected)], requestID: id) }
-            catch { self.appTable.reloadData(); throw error }
+            catch { self.reloadCatalogTable(.apps); throw error }
             try Task.checkCancellation()
             guard self.selectedID == phone.id, self.phone?.trustID == phone.trustID else { throw CancellationError() }
             self.selection[app.packageName] = selected
             if selected { self.pendingExports.insert(app.packageName) }
             else { self.pendingExports.remove(app.packageName) }
-            self.appTable.reloadData(); self.onCatalogChange?()
+            self.reloadCatalogTable(.apps); self.onCatalogChange?()
             return try await self.waitForHostReceipt(id, device: phone.id, pending: "Choice saved. Waiting for the Mac app update…", appliedMessage: { result in
                 guard !Task.isCancelled, self.selectedID == phone.id, self.phone?.trustID == phone.trustID else { return nil }
                 let isPending = result["materialization_pending"]?.bool == true
                 if isPending { self.pendingExports.insert(app.packageName) }
                 else { self.pendingExports.remove(app.packageName) }
-                self.appTable.reloadData(); self.onCatalogChange?()
+                self.reloadCatalogTable(.apps); self.onCatalogChange?()
                 if isPending {
                     let retry = self.embedded ? "Retry Mac App" : "Retry Wrapper"
                     let detail = result["message"]?.string.map { " \($0)" } ?? ""
@@ -1592,17 +1679,30 @@ struct CompanionAppPresentation {
         }
         transfers.send(url, device: phone.id)
     }
+    private var inboxClearInProgress: Bool {
+        inboxClear?.token == inboxToken && inboxClear?.phase == .clearing
+    }
+    private var inboxActionBlocker: String? {
+        guard let clear = inboxClear, clear.token == inboxToken else { return nil }
+        return clear.phase == .clearing
+            ? "Wait for the inbox clear to finish."
+            : "Choose Refresh Inbox or Refresh Notifications to check which items remain."
+    }
+    private func inboxScopeIsCurrent(token: UUID, epoch: UUID, deviceID: String, trustID: String) -> Bool {
+        !stopped && !windowClosed && !Task.isCancelled && adapter.statusEpoch == epoch &&
+            inboxToken == token && selectedID == deviceID && phone?.trustID == trustID
+    }
     func loadInbox(force: Bool = false) async {
         guard adapter.brokerUnavailableMessage == nil, let phone, phone.paired, let trustID = phone.trustID else { return }
         let token = inboxToken
         let epoch = adapter.statusEpoch
         let shouldPoll = (phone.connected || inboxReadToken != token) && CompanionClock.nowMS() - lastInboxMS >= 3000
-        guard inboxLoadingToken != token, force || shouldPoll else { return }
+        guard !inboxClearInProgress, inboxLoadingToken != token, force || shouldPoll else { return }
         lastInboxMS = CompanionClock.nowMS()
         inboxLoadingToken = token; updateTaskButtonEnablement()
         defer { if inboxLoadingToken == token { inboxLoadingToken = nil; updateTaskButtonEnablement() } }
         func scopeIsCurrent() -> Bool {
-            !stopped && !windowClosed && !Task.isCancelled && adapter.statusEpoch == epoch && inboxToken == token && selectedID == phone.id && self.phone?.trustID == trustID
+            !inboxClearInProgress && inboxScopeIsCurrent(token: token, epoch: epoch, deviceID: phone.id, trustID: trustID)
         }
         do {
             var result: [[String: CompanionJSON]] = [], cursor: String?
@@ -1621,6 +1721,7 @@ struct CompanionAppPresentation {
             } while cursor != nil
             guard scopeIsCurrent() else { return }
             inboxReadToken = token
+            if inboxClear?.token == token, inboxClear?.phase == .awaitingRefresh { inboxClear = nil }
             if items != result {
                 refreshNotificationPolicyOnNewEvidence(in: result)
                 items = result
@@ -1672,7 +1773,7 @@ struct CompanionAppPresentation {
         updateNotificationActionButtons()
     }
     private func inboxRowIsCurrent(_ key: InboxRowKey, token: UUID) -> Bool {
-        !stopped && !windowClosed && inboxRows[key]?.token == token
+        !stopped && !windowClosed && inboxActionBlocker == nil && inboxRows[key]?.token == token
     }
     private func inboxAction(_ title: String, label: String, key: InboxRowKey, token: UUID,
                              _ handler: @escaping (CompanionWindowController) -> Void) -> NSButton {
@@ -1706,13 +1807,14 @@ struct CompanionAppPresentation {
             NSPasteboard.general.clearContents()
             NSPasteboard.general.setString(text, forType: .string)
         }
-        var controls: [NSView] = [label("\(kind.replacingOccurrences(of: "_", with: " ")) · \(String(text.prefix(1000)))"), copy]
+        var actions = [copy]
         if kind == "share_url", let url = CompanionShareAction.webURL(text) {
-            controls.append(inboxAction("Open Link…", label: "Open received link, \(preview)", key: key, token: token) {
+            actions.append(inboxAction("Open Link…", label: "Open received link, \(preview)", key: key, token: token) {
                 $0.openReceivedLink(url, key: key, token: token)
             })
         }
-        return .init(item: item, token: token, view: column(controls))
+        let title = label("\(kind.replacingOccurrences(of: "_", with: " ")) · \(String(text.prefix(1000)))")
+        return .init(item: item, token: token, view: column([title] + actions), localButtons: actions)
     }
     private func openReceivedLink(_ url: URL, key: InboxRowKey, token: UUID) {
         let alert = NSAlert()
@@ -1743,23 +1845,48 @@ struct CompanionAppPresentation {
         transfers.receive(payload, destination: url, phone: phone)
     }
     private func clearInbox() {
-        guard let phone else { status.stringValue = "Select a saved phone before clearing its inbox."; return }
-        let token = inboxToken
+        guard clearInboxButton.isEnabled, let phone, let trustID = phone.trustID else { return }
+        let token = inboxToken, epoch = adapter.statusEpoch
         let alert = NSAlert()
         alert.messageText = "Clear received items for \(phone.name)?"
         alert.informativeText = "This clears shared items and mirrored notifications for this phone inside DroidAlly. Files you saved elsewhere stay in place."
         alert.addButton(withTitle: "Clear Inbox")
         alert.addButton(withTitle: "Cancel")
         guard alert.runModal() == .alertFirstButtonReturn else { return }
-        guard clearInboxButton.isEnabled, inboxToken == token else {
+        guard clearInboxButton.isEnabled, inboxScopeIsCurrent(token: token, epoch: epoch, deviceID: phone.id, trustID: trustID) else {
             status.stringValue = "The inbox changed while confirmation was open. Review the selected phone’s inbox before trying again."
             return
         }
-        run("Clearing companion inbox…") { [weak self] in
+        // Reserve the exact inbox before yielding so a background refresh
+        // cannot publish a snapshot captured before the clear.
+        inboxClear = (token, .clearing)
+        run("Clearing companion inbox…", requiresBroker: false) { [weak self] in
             guard let self else { throw CancellationError() }
-            _ = try await self.adapter.broker.request(operation: "inbox_clear", payload: ["device_id": .string(phone.id)])
-            try Task.checkCancellation()
-            guard self.inboxToken == token else { throw CancellationError() }
+            var confirmed = false
+            defer {
+                if self.inboxClear?.token == token {
+                    self.inboxClear = confirmed ? nil : (token, .awaitingRefresh)
+                    self.updateTaskButtonEnablement()
+                }
+            }
+            let unconfirmed = "Couldn’t confirm that the inbox was cleared. Choose Refresh Inbox to check the saved items before trying again."
+            guard self.inboxScopeIsCurrent(token: token, epoch: epoch, deviceID: phone.id, trustID: trustID) else { return unconfirmed }
+            let reply: CompanionBrokerReply
+            do {
+                reply = try await self.adapter.broker.request(operation: "inbox_clear_scoped", payload: [
+                    "device_id": .string(phone.id), "expected_trust_id": .string(trustID)
+                ])
+            } catch let error as CompanionBoundaryError where error.code == "trust_changed" {
+                return "The saved pairing changed. Choose Refresh Inbox and review the current phone before clearing its items."
+            } catch let error as CompanionBoundaryError where ["unsupported_operation", "phone_unavailable"].contains(error.code) {
+                return "The local companion service could not verify this pairing for clearing. Quit and reopen the current DroidAlly app, then choose Refresh Inbox."
+            } catch {
+                return unconfirmed
+            }
+            guard reply.data["status"]?.string == "cleared",
+                  self.inboxScopeIsCurrent(token: token, epoch: epoch, deviceID: phone.id, trustID: trustID) else { return unconfirmed }
+            confirmed = true
+            self.inboxReadToken = token
             self.items = []
             self.renderInbox()
             return "Inbox cleared."
@@ -1789,7 +1916,7 @@ struct CompanionAppPresentation {
     @objc private func notificationDraftChanged() {
         let entries = notificationPackageEntries
         let selection = Set(entries)
-        if selection != notificationSelection { notificationSelection = selection; notificationTable.reloadData() }
+        if selection != notificationSelection { notificationSelection = selection; reloadCatalogTable(.notifications) }
         notificationDraftPackages = try? CompanionNotificationPolicy.validatedPackages(entries)
         notificationSaveNotice = nil
         updateNotificationPresentation()
@@ -1801,7 +1928,7 @@ struct CompanionAppPresentation {
         notificationFilters.stringValue = packages.joined(separator: ", ")
         notificationDraftPackages = packages
         notificationSelection = Set(packages)
-        notificationTable.reloadData()
+        reloadCatalogTable(.notifications)
     }
     private func discardNotificationDraft() {
         guard let policy = notificationPolicy, notificationAllowsEditing else { return }
@@ -1844,7 +1971,7 @@ struct CompanionAppPresentation {
             notificationOptIn.isEnabled = editable
             notificationFilters.isEnabled = editable
             notificationSearch.isEnabled = editable
-            notificationTable.reloadData()
+            reloadCatalogTable(.notifications)
         }
         reloadNotificationSettings.isEnabled = notificationUnavailable == nil && notificationPolicyTask == nil
         resetNotificationDraft.isEnabled = editable && dirty
@@ -2042,6 +2169,7 @@ struct CompanionAppPresentation {
         return .init(item: item, token: token, view: column(controls), notificationButtons: actions)
     }
     private func notificationActionIssue(package: String) -> String? {
+        if let blocker = inboxActionBlocker { return blocker }
         if let unavailable = companionUnavailableMessage { return unavailable }
         guard phone?.capabilities.contains("notification_scope_v2") == true else {
             return "Update Android Companion in Devices to reply or dismiss notifications."

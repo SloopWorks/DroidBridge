@@ -12,35 +12,100 @@ struct DeviceOnboardingProgress {
 
 /// A durable admission lease, not a long-held filesystem lock. Expensive icon,
 /// copy and signing work runs after the short metadata critical section exits.
-final class DeviceOnboardingLease {
-    let url: URL; let token = UUID()
-    init(root: URL) throws {
-        try FileManager.default.createDirectory(at:root,withIntermediateDirectories:true)
-        url = root.appendingPathComponent("onboarding-owner.json")
-        try locked {
-            if let bytes = try? Data(contentsOf:url), let value = try? JSONSerialization.jsonObject(with:bytes) as? [String:Any], let pid = value["pid"] as? Int32,
-               kill(pid,0) == 0 || errno == EPERM { throw BridgeError.message("Another DroidAlly window is already updating Mac apps. Wait for that update to finish.") }
-            try JSONSerialization.data(withJSONObject:["pid":getpid(),"token":token.uuidString]).write(to:url,options:.atomic)
+struct DeviceOnboardingLease: Sendable {
+    private struct Owner: Codable, Sendable {
+        let pid: Int32
+        let token: UUID
+        let birth: UInt64?
+
+        var isAlive: Bool {
+            if let birth { return CompanionBrokerOwner(pid: pid, start: birth).isAlive }
+            // Older builds record a PID and token. Preserve their claim as
+            // long as the process might still exist.
+            return kill(pid, 0) == 0 || errno == EPERM
         }
     }
-    func locked(_ body: () throws -> Void) throws {
-        let fd = open(url.appendingPathExtension("lock").path,O_CREAT|O_RDWR|O_CLOEXEC,0o600)
-        guard fd >= 0 else { throw BridgeError.message("Cannot open onboarding admission lock") }
-        defer { flock(fd,LOCK_UN); close(fd) }
-        let deadline=ProcessInfo.processInfo.systemUptime+0.1
-        while flock(fd,LOCK_EX|LOCK_NB) != 0 {
-            guard !Task.isCancelled, ProcessInfo.processInfo.systemUptime < deadline, errno == EWOULDBLOCK || errno == EINTR else { throw BridgeError.message("Onboarding admission is busy. Try again.") }
+
+    private let url: URL
+    private let record: Owner
+
+    @MainActor static func withLease<Value>(root: URL, _ operation: () async throws -> Value) async throws -> Value {
+        let worker = Task.detached(priority: .userInitiated) { try acquire(root: root) }
+        let lease = try await withTaskCancellationHandler(operation: { try await worker.value }, onCancel: { worker.cancel() })
+        let result: Result<Value, Error>
+        do {
+            try Task.checkCancellation()
+            result = .success(try await operation())
+        } catch { result = .failure(error) }
+        await lease.release()
+        return try result.get()
+    }
+
+    private static func acquire(root: URL) throws -> Self {
+        try Task.checkCancellation()
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let url = root.appendingPathComponent("onboarding-owner.json")
+        guard let process = CompanionBrokerOwner.live(getpid()) else {
+            throw BridgeError.message("DroidAlly couldn’t verify this Mac process. Quit and reopen DroidAlly before retrying.")
+        }
+        let lease = Self(url: url, record: Owner(pid: process.pid, token: UUID(), birth: process.start))
+        try lease.locked(timeout: 0.1) {
+            if let owner = try readOwner(url), owner.isAlive {
+                throw BridgeError.message("Another DroidAlly window is already updating Mac apps. Wait for that update to finish.")
+            }
+            try Task.checkCancellation()
+            try JSONEncoder().encode(lease.record).write(to: url, options: .atomic)
+        }
+        return lease
+    }
+
+    private func release() async {
+        // Release is mandatory even when the AppKit task was cancelled. Only
+        // the token from this exact acquisition may be removed.
+        await Task.detached(priority: .utility) {
+            try? locked(timeout: 0.5) {
+                guard try Self.readOwner(url)?.token == record.token else { return }
+                try FileManager.default.removeItem(at: url)
+            }
+        }.value
+    }
+
+    private func locked(timeout: TimeInterval, _ body: () throws -> Void) throws {
+        let lock = url.appendingPathExtension("lock")
+        let fd = open(lock.path, O_CREAT | O_RDWR | O_NOFOLLOW | O_CLOEXEC, 0o600)
+        guard fd >= 0 else { throw Self.unreadable(lock) }
+        defer { close(fd) }
+        var metadata = stat()
+        guard fstat(fd, &metadata) == 0, metadata.st_mode & S_IFMT == S_IFREG,
+              metadata.st_uid == geteuid(), metadata.st_mode & 0o022 == 0 else { throw Self.unreadable(lock) }
+        let deadline = ProcessInfo.processInfo.systemUptime + timeout
+        while flock(fd, LOCK_EX | LOCK_NB) != 0 {
+            try Task.checkCancellation()
+            guard ProcessInfo.processInfo.systemUptime < deadline, errno == EWOULDBLOCK || errno == EINTR else {
+                throw BridgeError.message("Mac app setup is busy. Wait for the other update to finish, then try again.")
+            }
             usleep(1_000)
         }
         try body()
     }
-    func release() {
-        try? locked {
-            guard let data = try? Data(contentsOf:url), let value = try? JSONSerialization.jsonObject(with:data) as? [String:Any], value["token"] as? String == token.uuidString else { return }
-            try FileManager.default.removeItem(at:url)
-        }
+
+    private static func readOwner(_ url: URL) throws -> Owner? {
+        let fd = open(url.path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+        if fd < 0, errno == ENOENT { return nil }
+        guard fd >= 0 else { throw unreadable(url) }
+        let file = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+        defer { try? file.close() }
+        var metadata = stat()
+        guard fstat(fd, &metadata) == 0, metadata.st_mode & S_IFMT == S_IFREG,
+              metadata.st_uid == geteuid(), metadata.st_mode & 0o022 == 0, metadata.st_size <= 4096,
+              let data = try file.read(upToCount: 4097), data.count <= 4096,
+              let owner = try? JSONDecoder().decode(Owner.self, from: data), owner.pid > 1 else { throw unreadable(url) }
+        return owner
     }
-    deinit { release() }
+
+    private static func unreadable(_ url: URL) -> BridgeError {
+        .message("DroidAlly couldn’t verify \(url.lastPathComponent). Quit DroidAlly and its Android app windows first. If the problem persists, move that file aside in Finder, then reopen DroidAlly.\n\(url.deletingLastPathComponent().path)")
+    }
 }
 
 @MainActor final class DeviceOnboardingController {
@@ -65,30 +130,39 @@ final class DeviceOnboardingLease {
     }
     func begin(device: AndroidDevice, applications: [AndroidApplication], backend: BackendKind) throws {
         guard !isRunning else { throw BridgeError.message("Device app onboarding is already running") }
-        guard try DroidAllyPreferences.load().bulkWrapperOnboardingEnabled else { throw BridgeError.message("Device apps in Spotlight are disabled") }
-        let lease = try DeviceOnboardingLease(root:catalog.paths.privateRoot)
         var seen = Set<String>()
         self.applications = applications.filter { seen.insert($0.packageName).inserted }
         cursor=0; cancelled=false; isRunning=true; active.removeAll(); failures.removeAll(); omittedFailures=0; capturedSerial=device.serial
         progress=DeviceOnboardingProgress(); progress.total=self.applications.count
-        progress.message="Preparing background device availability…"; publish()
+        progress.message="Checking Mac app setup…"; publish()
         cohort = Task { [self] in
-            defer { lease.release(); isRunning=false; active.removeAll(); publish() }
+            defer { isRunning=false; active.removeAll(); publish() }
             do {
-                try await DeviceOnboardingAgent.ensureInstalled(hostBundleURL:hostBundleURL,toolchain:toolchain,paths:catalog.paths)
-                try Task.checkCancellation()
-                let info = Bundle(url:hostBundleURL)?.infoDictionary ?? [:]
-                let version = info["CFBundleShortVersionString"] as? String ?? "0.1.2"
-                let build = info["CFBundleVersion"] as? String ?? "3"
-                let records = try await Task.detached { try self.catalog.records() }.value
-                let existing = Dictionary(uniqueKeysWithValues:records.filter { $0.deviceSerial == device.serial }.map { ($0.packageName,$0) })
-                await withTaskGroup(of:Void.self) { group in
-                    for _ in 0..<2 { group.addTask { await self.worker(device:device,backend:backend,existing:existing,version:version,build:build) } }
+                try await DeviceOnboardingLease.withLease(root: catalog.paths.privateRoot) {
+                    guard try await DroidAllyPreferences.loadOffMain().bulkWrapperOnboardingEnabled else {
+                        throw BridgeError.message("Enable device apps in Spotlight in Settings, then choose Add All Device Apps again.")
+                    }
+                    try Task.checkCancellation()
+                    progress.message = "Preparing background device availability…"; publish()
+                    try await DeviceOnboardingAgent.ensureInstalled(hostBundleURL:hostBundleURL,toolchain:toolchain,paths:catalog.paths)
+                    try Task.checkCancellation()
+                    let (version, build, existing) = try await Task.detached { [catalog, hostBundleURL] in
+                        let info = Bundle(url: hostBundleURL)?.infoDictionary ?? [:]
+                        let version = info["CFBundleShortVersionString"] as? String ?? "0.1.2"
+                        let build = info["CFBundleVersion"] as? String ?? "3"
+                        let records = try catalog.records().filter { $0.deviceSerial == device.serial }
+                        return (version, build, Dictionary(records.map { ($0.packageName, $0) }, uniquingKeysWith: { first, _ in first }))
+                    }.value
+                    await withTaskGroup(of:Void.self) { group in
+                        for _ in 0..<2 { group.addTask { await self.worker(device:device,backend:backend,existing:existing,version:version,build:build) } }
+                    }
+                    if cancelled { throw CancellationError() }
+                    try Task.checkCancellation()
+                    let monitor = ManagedAvailabilityMonitor(toolchain:toolchain,catalog:catalog)
+                    let result = await monitor.cycle()
+                    for message in result.messages { retainDetail("Background availability: "+String(message.prefix(600))) }
+                    progress.message = cancelled ? Self.cancelledCohortMessage : (result.messages.isEmpty ? "Finished. \(result.pendingRegistrations) Spotlight updates pending in the background." : "Finished with availability warnings. Open Onboarding Details. The background agent will retry.")
                 }
-                let monitor = ManagedAvailabilityMonitor(toolchain:toolchain,catalog:catalog)
-                let result = await monitor.cycle()
-                for message in result.messages { retainDetail("Background availability: "+String(message.prefix(600))) }
-                progress.message = cancelled ? Self.cancelledCohortMessage : (result.messages.isEmpty ? "Finished. \(result.pendingRegistrations) Spotlight updates pending in the background." : "Finished with availability warnings. Open Onboarding Details; the background agent will retry.")
             } catch is CancellationError {
                 cancelled = true
                 progress.message = Self.cancelledCohortMessage
@@ -97,19 +171,30 @@ final class DeviceOnboardingLease {
             }
         }
     }
-    private func next() -> AndroidApplication? {
+    private func next() async -> AndroidApplication? {
         guard !cancelled, !Task.isCancelled, cursor < applications.count else { return nil }
-        guard (try? DroidAllyPreferences.load().bulkWrapperOnboardingEnabled) == true else { cancelled=true;return nil }
+        guard (try? await DroidAllyPreferences.loadOffMain().bulkWrapperOnboardingEnabled) == true else { cancelled=true;return nil }
+        guard !cancelled, !Task.isCancelled, cursor < applications.count else { return nil }
         defer { cursor += 1 }; return applications[cursor]
     }
-    private func runningPaths() -> Set<String> { Set(NSWorkspace.shared.runningApplications.compactMap { $0.bundleURL?.standardizedFileURL.resolvingSymlinksInPath().path }) }
+    private func checkOnboardingEnabled() async throws {
+        let enabled = try await DroidAllyPreferences.loadOffMain().bulkWrapperOnboardingEnabled
+        guard enabled, !cancelled, !Task.isCancelled else { throw CancellationError() }
+    }
+    static func runningPaths() async -> Set<String> {
+        let urls = NSWorkspace.shared.runningApplications.compactMap(\.bundleURL)
+        return await Task.detached(priority: .utility) {
+            Set(urls.map { $0.standardizedFileURL.resolvingSymlinksInPath().path })
+        }.value
+    }
     private func worker(device: AndroidDevice, backend: BackendKind, existing: [String:ManagedAppRecord], version: String, build: String) async {
         let provider = AndroidIconProvider(toolchain:toolchain)
-        while let app = next() {
+        while let app = await next() {
             active[app.packageName]=app.name; publish()
             var reservation: ManagedAppReservation?
             do {
-                let running = runningPaths()
+                let running = await Self.runningPaths()
+                try Task.checkCancellation()
                 if let record=existing[app.packageName] {
                     if running.contains(record.bundleURL.standardizedFileURL.resolvingSymlinksInPath().path) { progress.running += 1; finish(app); continue }
                     if try await Task.detached(operation: { try self.catalog.isCurrent(record,hostVersion:version,hostBuild:build,backend:record.backend,name:record.name) }).value { progress.current += 1; finish(app); continue }
@@ -120,10 +205,10 @@ final class DeviceOnboardingLease {
                 let claim = try await Task.detached { try self.catalog.reserve(device:device,application:requestedApp,backend:requestedBackend,runningBundlePaths:running,adoptManualWrappers:true) }.value
                 reservation=claim
                 let icon = try await provider.icon(device:device,application:claim.application)
-                guard !cancelled, !Task.isCancelled, try DroidAllyPreferences.load().bulkWrapperOnboardingEnabled else { throw CancellationError() }
+                try await checkOnboardingEnabled()
                 _ = try await MacAppWrapper.createManaged(application:claim.application,device:device,backend:claim.backend,iconPNG:icon,reservation:claim,hostBundleURL:hostBundleURL)
-                guard !cancelled, !Task.isCancelled, try DroidAllyPreferences.load().bulkWrapperOnboardingEnabled else { throw CancellationError() }
-                let nowRunning = runningPaths()
+                let nowRunning = await Self.runningPaths()
+                try await checkOnboardingEnabled()
                 _ = try await Task.detached { try self.catalog.commit(claim,runningBundlePaths:nowRunning) }.value
                 reservation=nil; progress.created += 1
             } catch ManagedAppCatalogError.running { progress.running += 1 }

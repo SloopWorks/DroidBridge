@@ -1139,17 +1139,23 @@ final class LauncherController: NSWindowController, NSWindowDelegate, NSTableVie
         wrapperTask = Task {
             defer { creatingWrapper = false; wrapperTask = nil;updateLauncherPresentation() }
             do {
-                let lease=try DeviceOnboardingLease(root:managedCatalog.paths.privateRoot)
-                defer {lease.release()}
-                let png: Data
-                if let cached = iconData[iconKey(device, app)] { png = cached }
-                else { png = try await iconProvider.icon(device: device, application: app) }
+                let url = try await DeviceOnboardingLease.withLease(root: managedCatalog.paths.privateRoot) {
+                    guard !quitting, !Task.isCancelled else { throw CancellationError() }
+                    guard deviceDiscoveryIssue == nil, devices.contains(device), readySerials.contains(device.serial) else {
+                        throw BridgeError.message("The selected Android device is unavailable. Reconnect it, then try Create / Update Mac App again.")
+                    }
+                    let png: Data
+                    if let cached = iconData[iconKey(device, app)] { png = cached }
+                    else { png = try await iconProvider.icon(device: device, application: app) }
+                    guard !quitting, !Task.isCancelled else { throw CancellationError() }
+                    let qaDestination = CompanionQAScope.current?.root.appendingPathComponent("ManualApps", isDirectory: true)
+                    return try await MacAppWrapper.create(application: app, device: device, backend: chosenBackend, iconPNG: png, destinationRoot: qaDestination)
+                }
                 guard !quitting, !Task.isCancelled else { return }
-                let qaDestination = CompanionQAScope.current?.root.appendingPathComponent("ManualApps", isDirectory: true)
-                let url = try await MacAppWrapper.create(application: app, device: device, backend: chosenBackend, iconPNG: png, destinationRoot: qaDestination)
                 status.stringValue = "Created or updated \(url.path). Updates preserve launch settings and keep the previous version in .DroidAlly Backups."
                 NSWorkspace.shared.activateFileViewerSelecting([url])
-            } catch { status.stringValue = "Mac app was not changed: " + error.localizedDescription }
+            } catch is CancellationError { return }
+            catch { if !quitting { status.stringValue = "Couldn’t update the Mac app. " + error.localizedDescription } }
         }
     }
     var processedArguments = false

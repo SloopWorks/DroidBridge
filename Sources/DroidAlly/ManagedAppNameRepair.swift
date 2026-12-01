@@ -89,60 +89,60 @@ struct ManagedAppNameRepairProgress {
                 }
                 let due=candidates.filter {Date() >= (retryAfter[$0.key] ?? .distantPast)}
                 guard !due.isEmpty else {return}
-                let lease=try DeviceOnboardingLease(root:catalog.paths.privateRoot)
-                defer {lease.release()}
-                try checkAdmission()
-                // Reverify each batch: another old main process may have
-                // replaced the per-user job since the previous batch.
-                report("Preparing background availability for existing Mac app updates…",total:candidates.count)
-                try await DeviceOnboardingAgent.ensureInstalled(hostBundleURL:hostBundleURL,toolchain:toolchain,paths:catalog.paths)
-                try checkAdmission()
-                let deadline=Date().addingTimeInterval(20)
-                var completed=0,attempted=0,deferred=0
-                for record in due.prefix(4) {
-                    guard Date()<deadline else {break}
-                    try checkAdmission();attempted += 1
-                    let prefix=compatibilityPass ? "Preparing existing Mac apps" : "Repairing Mac app names"
-                    report("\(prefix): \(record.name)",completed:completed,total:candidates.count)
-                    var reservation:ManagedAppReservation?
-                    do {
-                        let running=runningPaths()
-                        guard !isRunning(record:record,reservation:nil,paths:running) else {throw ManagedAppCatalogError.running}
-                        let device=AndroidDevice(serial:record.deviceSerial,model:record.deviceModel)
-                        let application=AndroidApplication(packageName:record.packageName,name:record.name)
-                        let claim=try await Task.detached {try self.catalog.reserve(device:device,application:application,backend:record.backend,runningBundlePaths:running,preserveLegacyFilename:compatibilityPass)}.value
-                        reservation=claim
-                        try checkAdmission()
-                        // A newly admitted old-reader reservation may have closed
-                        // the global barrier after planning this batch.
-                        if !compatibilityPass && canonicalPath(claim.activeBundleURL) == canonicalPath(record.activeBundleURL) {throw ManagedAppCatalogError.busy}
-                        let saved=try await Task.detached {(try self.catalog.savedIcon(for:record),try self.catalog.savedLaunchConfiguration(for:record))}.value
-                        try checkAdmission()
-                        _=try await MacAppWrapper.createManaged(application:claim.application,device:device,backend:claim.backend,iconPNG:saved.0,reservation:claim,hostBundleURL:hostBundleURL,preservingConfiguration:saved.1)
-                        try checkAdmission()
-                        let currentRunning=runningPaths()
-                        guard !isRunning(record:record,reservation:claim,paths:currentRunning) else {throw ManagedAppCatalogError.running}
-                        _=try await Task.detached {try self.catalog.commit(claim,runningBundlePaths:currentRunning)}.value
-                        reservation=nil;completed += 1
-                        // Publication is asynchronous. Do not rebuild the same
-                        // accepted intent while its unregister receipts drain.
-                        retryAfter[record.key]=Date().addingTimeInterval(12)
-                    } catch ManagedAppCatalogError.running {
-                        deferred += 1;retryAfter[record.key]=Date().addingTimeInterval(12)
-                    } catch ManagedAppCatalogError.busy {
-                        deferred += 1;retryAfter[record.key]=Date().addingTimeInterval(12)
-                    } catch is CancellationError {
+                try await DeviceOnboardingLease.withLease(root: catalog.paths.privateRoot) {
+                    try checkAdmission()
+                    // Reverify each batch: another old main process may have
+                    // replaced the per-user job since the previous batch.
+                    report("Preparing background availability for existing Mac app updates…",total:candidates.count)
+                    try await DeviceOnboardingAgent.ensureInstalled(hostBundleURL:hostBundleURL,toolchain:toolchain,paths:catalog.paths)
+                    try checkAdmission()
+                    let deadline=Date().addingTimeInterval(20)
+                    var completed=0,attempted=0,deferred=0
+                    for record in due.prefix(4) {
+                        guard Date()<deadline else {break}
+                        try checkAdmission();attempted += 1
+                        let prefix=compatibilityPass ? "Preparing existing Mac apps" : "Repairing Mac app names"
+                        report("\(prefix): \(record.name)",completed:completed,total:candidates.count)
+                        var reservation:ManagedAppReservation?
+                        do {
+                            let running=runningPaths()
+                            guard !isRunning(record:record,reservation:nil,paths:running) else {throw ManagedAppCatalogError.running}
+                            let device=AndroidDevice(serial:record.deviceSerial,model:record.deviceModel)
+                            let application=AndroidApplication(packageName:record.packageName,name:record.name)
+                            let claim=try await Task.detached {try self.catalog.reserve(device:device,application:application,backend:record.backend,runningBundlePaths:running,preserveLegacyFilename:compatibilityPass)}.value
+                            reservation=claim
+                            try checkAdmission()
+                            // A newly admitted old-reader reservation may have closed
+                            // the global barrier after planning this batch.
+                            if !compatibilityPass && canonicalPath(claim.activeBundleURL) == canonicalPath(record.activeBundleURL) {throw ManagedAppCatalogError.busy}
+                            let saved=try await Task.detached {(try self.catalog.savedIcon(for:record),try self.catalog.savedLaunchConfiguration(for:record))}.value
+                            try checkAdmission()
+                            _=try await MacAppWrapper.createManaged(application:claim.application,device:device,backend:claim.backend,iconPNG:saved.0,reservation:claim,hostBundleURL:hostBundleURL,preservingConfiguration:saved.1)
+                            try checkAdmission()
+                            let currentRunning=runningPaths()
+                            guard !isRunning(record:record,reservation:claim,paths:currentRunning) else {throw ManagedAppCatalogError.running}
+                            _=try await Task.detached {try self.catalog.commit(claim,runningBundlePaths:currentRunning)}.value
+                            reservation=nil;completed += 1
+                            // Publication is asynchronous. Do not rebuild the same
+                            // accepted intent while its unregister receipts drain.
+                            retryAfter[record.key]=Date().addingTimeInterval(12)
+                        } catch ManagedAppCatalogError.running {
+                            deferred += 1;retryAfter[record.key]=Date().addingTimeInterval(12)
+                        } catch ManagedAppCatalogError.busy {
+                            deferred += 1;retryAfter[record.key]=Date().addingTimeInterval(12)
+                        } catch is CancellationError {
+                            if let reservation {await abandon(reservation)}
+                            throw CancellationError()
+                        } catch {
+                            deferred += 1;retryAfter[record.key]=Date().addingTimeInterval(60)
+                            onDetail?("\(record.name) [\(record.packageName)]: \(String(error.localizedDescription.prefix(500)))")
+                        }
                         if let reservation {await abandon(reservation)}
-                        throw CancellationError()
-                    } catch {
-                        deferred += 1;retryAfter[record.key]=Date().addingTimeInterval(60)
-                        onDetail?("\(record.name) [\(record.packageName)]: \(String(error.localizedDescription.prefix(500)))")
                     }
-                    if let reservation {await abandon(reservation)}
+                    nextSweep=Date().addingTimeInterval(4)
+                    let phase=compatibilityPass ? "Existing Mac app preparation" : "Mac app name repair"
+                    report("\(phase): \(completed) updated; \(deferred) deferred. Running apps are retried after they quit; remaining updates continue in the background.",completed:completed,total:max(attempted,candidates.count))
                 }
-                nextSweep=Date().addingTimeInterval(4)
-                let phase=compatibilityPass ? "Existing Mac app preparation" : "Mac app name repair"
-                report("\(phase): \(completed) updated; \(deferred) deferred. Running apps are retried after they quit; remaining updates continue in the background.",completed:completed,total:max(attempted,candidates.count))
             } catch is CancellationError {
                 nextSweep=Date().addingTimeInterval(4)
             } catch {

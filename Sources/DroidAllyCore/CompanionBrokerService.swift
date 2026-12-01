@@ -506,7 +506,15 @@ public actor CompanionBrokerEngine {
             let next: CompanionJSON = start + items.count < all.count ? items.last.map { .string($0.id) } ?? .null : .null
             return ["items": try json(items), "next_cursor": next]
         }
-        if operation == "inbox_clear" {
+        if operation == "inbox_clear" || operation == "inbox_clear_scoped" {
+            // An older broker must reject the scoped operation rather than
+            // silently ignore a trust field supplied to the legacy operation.
+            if operation == "inbox_clear_scoped" {
+                let expected = try uuid(p, "expected_trust_id")
+                guard storage.devices.contains(where: { $0.deviceID == deviceID && $0.trustID == expected }) else {
+                    throw CompanionBoundaryError("trust_changed", "The saved pairing changed. Refresh the current inbox before clearing it.")
+                }
+            }
             let id = p["item_id"]?.string
             storage.inbox.removeAll { $0.deviceID == deviceID && (id == nil || $0.id == id) }; try persist(); return ["status": .string("cleared")]
         }

@@ -682,7 +682,7 @@ enum CompanionAudioReceipt {
         case "set_export":
             guard !launcher.isWrapper, let package = payload["package_name"]?.string, let selected = payload["selected"]?.bool else { throw CompanionBoundaryError("launcher_unavailable", "Open DroidAlly on the Mac to update Spotlight apps.") }
             try AndroidDiscovery.validatePackage(package)
-            return try await launcher.applyCompanionExport(device: device, package: package, selected: selected)
+            return try await launcher.applyCompanionExport(device: device, package: package, selected: selected, admissionCheck: checkAdmission)
         case "diagnostics_request": return ["broker": .string("connected"), "owned_sessions": .number(Double(launcher.sessions.count)), "content_included": .bool(false)]
         default: throw CompanionBoundaryError("unsupported_command", "This Mac does not support that companion action.")
         }

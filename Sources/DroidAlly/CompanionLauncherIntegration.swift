@@ -73,32 +73,45 @@ extension LauncherController {
     /// The broker has already published accepted policy. This host only
     /// materializes the selected wrapper and reports its actual final result;
     /// it never writes a competing selection decision over a newer broker map.
-    func applyCompanionExport(device: AndroidDevice, package: String, selected: Bool) async throws -> [String: CompanionJSON] {
+    func applyCompanionExport(device: AndroidDevice, package: String, selected: Bool,
+                              admissionCheck: () throws -> Void) async throws -> [String: CompanionJSON] {
         if let issue = companion.brokerUnavailableMessage { throw CompanionBoundaryError("local_broker_unavailable", issue, retryable: true) }
         guard let phone = companion.device(for: device.serial), phone.connected, !quitting else { throw CompanionBoundaryError("phone_unavailable", "Connect the paired phone before updating its Mac app.") }
         let reply = try await companion.broker.request(operation: "export_selection_get", payload: ["device_id": .string(phone.id)])
+        func checkCurrentPhone() throws {
+            try admissionCheck()
+            guard let current = companion.device(for: device.serial), current.connected, current.paired,
+                  current.id == phone.id, current.trustID == phone.trustID else {
+                throw CompanionBoundaryError("phone_unavailable", "Connect the same paired phone before updating its Mac app.")
+            }
+        }
+        try checkCurrentPhone()
         guard reply.data["selection"]?.object?[package]?.bool == selected else { throw CompanionBoundaryError("export_superseded", "A newer Spotlight choice superseded this request.") }
         try AndroidDiscovery.validatePackage(package)
         if selected {
-            guard (try DroidAllyPreferences.load()).bulkWrapperOnboardingEnabled else {
+            guard try await DroidAllyPreferences.loadOffMain().bulkWrapperOnboardingEnabled else {
                 return ["phase": .string("saved_disabled"), "selected": .bool(true), "wrapper_created": .bool(false), "message": .string("Selection saved. Enable device apps in Spotlight in the Mac launcher to create the wrapper.")]
             }
             guard !onboarding.isRunning, !onboardingPending, managedNameRepair?.isRunning != true else { throw CompanionBoundaryError("wrapper_update_busy", "Another Mac app update is running. Retry this Spotlight choice after it finishes.", retryable: true) }
-            let lease = try DeviceOnboardingLease(root: managedCatalog.paths.privateRoot); defer { lease.release() }
-            let known = appsDeviceSerial == device.serial ? applications.first(where: { $0.packageName == package }) : nil
-            let app = known ?? AndroidApplication(packageName: package, name: package)
-            let running = Set(NSWorkspace.shared.runningApplications.compactMap { $0.bundleURL?.standardizedFileURL.resolvingSymlinksInPath().path })
-            let catalog = managedCatalog, chosenBackend = backend
-            let reservation = try await Task.detached { try catalog.reserve(device: device, application: app, backend: chosenBackend, runningBundlePaths: running, adoptManualWrappers: true) }.value
-            do {
-                let png = try await iconProvider.icon(device: device, application: app)
-                try Task.checkCancellation(); guard !quitting else { throw CancellationError() }
-                _ = try await MacAppWrapper.createManaged(application: reservation.application, device: device, backend: reservation.backend, iconPNG: png, reservation: reservation)
-                let latest = try await companion.broker.request(operation: "export_selection_get", payload: ["device_id": .string(phone.id)])
-                guard latest.data["selection"]?.object?[package]?.bool == true else { throw CompanionBoundaryError("export_superseded", "The app was deselected before its wrapper was published.") }
-                let nowRunning = Set(NSWorkspace.shared.runningApplications.compactMap { $0.bundleURL?.standardizedFileURL.resolvingSymlinksInPath().path })
-                _ = try await Task.detached { try catalog.commit(reservation, runningBundlePaths: nowRunning) }.value
-            } catch { try? await Task.detached { try catalog.abandon(reservation) }.value; throw error }
+            try await DeviceOnboardingLease.withLease(root: managedCatalog.paths.privateRoot) {
+                let known = appsDeviceSerial == device.serial ? applications.first(where: { $0.packageName == package }) : nil
+                let app = known ?? AndroidApplication(packageName: package, name: package)
+                let running = await DeviceOnboardingController.runningPaths()
+                try checkCurrentPhone()
+                let catalog = managedCatalog, chosenBackend = backend
+                let reservation = try await Task.detached { try catalog.reserve(device: device, application: app, backend: chosenBackend, runningBundlePaths: running, adoptManualWrappers: true) }.value
+                do {
+                    try checkCurrentPhone()
+                    let png = try await iconProvider.icon(device: device, application: app)
+                    try checkCurrentPhone()
+                    _ = try await MacAppWrapper.createManaged(application: reservation.application, device: device, backend: reservation.backend, iconPNG: png, reservation: reservation)
+                    let nowRunning = await DeviceOnboardingController.runningPaths()
+                    let latest = try await companion.broker.request(operation: "export_selection_get", payload: ["device_id": .string(phone.id)])
+                    try checkCurrentPhone()
+                    guard latest.data["selection"]?.object?[package]?.bool == true else { throw CompanionBoundaryError("export_superseded", "The app was deselected before its wrapper was published.") }
+                    _ = try await Task.detached { try catalog.commit(reservation, runningBundlePaths: nowRunning) }.value
+                } catch { try? await Task.detached { try catalog.abandon(reservation) }.value; throw error }
+            }
         }
         _ = await availabilityMonitor.cycle()
         let catalog = managedCatalog

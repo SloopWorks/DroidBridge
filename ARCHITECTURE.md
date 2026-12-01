@@ -215,6 +215,12 @@ Icon requests persist an ownership receipt before any remote staging. The tracke
 
 Bulk onboarding is explicit and controlled by a default-enabled shared preference. A captured device/application cohort runs with at most two workers; completed wrappers persist across cancellation. `ManagedAppCatalog` in Core owns a bounded local manifest, cross-process locking, generation-fenced reservations/publication and durable Launch Services actions. The off-main wrapper factory clones runtime files using copy-on-write where available, signs/verifies a private generation and publishes only complete bundles. Existing matching manual wrappers require ownership validation before migration; unrelated or running apps remain protected.
 
+Bulk onboarding, manual creation, name repair and companion Spotlight updates
+share one Mac app setup claim. The short metadata lock and preference checks
+run off the main actor. New claims bind the PID, process birth and random token.
+Older PID-only claims remain readable. Completion or cancellation releases the
+exact token acquired for the operation.
+
 Managed identities include a device hash and Android package. Public bundles live below `~/Applications/DroidAlly Apps/Devices`; unavailable bundles and previous generations live below `~/Library/Application Support/DroidAlly/ManagedApps.noindex`. Availability is positive authorization plus boot/package-service readiness. Missing, unauthorized, failed probes and feature-off state fail closed. Exact owned bundles move atomically; Launch Services work runs outside catalog locks and is reconciled through durable receipts. Launch admission checks also protect against stale indexed results.
 
 `DroidAllyAvailability` is a Core-only executable installed as an owned per-user LaunchAgent after the first explicit onboarding. Its stable helper/runtime survives host-bundle movement and GUI quit. It probes only device/catalog readiness and reconciles the same catalog, with bounded work and retries. Shared atomic preferences are read by the GUI, wrappers and helper. The Mac settings controls publish saved values after file work completes off the main actor. While a change is saving, the controls show the last saved values and wait before accepting another change. A failed save preserves the previous values and provides retry guidance. Turning bulk onboarding off retains history while hiding managed apps and stopping Android polling. See `APP_ONBOARDING_DESIGN.md` for contracts and `BUILD.md` for uninstall steps.
