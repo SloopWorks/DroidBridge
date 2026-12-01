@@ -13,12 +13,14 @@ import sys
 import tempfile
 import zipfile
 
-from release_artifacts import (APP_NAME, MAX_INSTALLER_BYTES, RELEASE_VERSION_PATTERN, app_inventory,
+from release_artifacts import (APP_NAME, MAX_INSTALLER_BYTES, RELEASE_VERSION_PATTERN, app_inventory, application_payload,
                                inventory_digest, publish_cohort, validate_zip_layout)
 from release_signing import configuration, digest, notarize, run, sign, source_revision, verify
 
 RECORD = 'resume-release.json'
 UPLOAD_RECOVERY = ('Restore the original signed app and notarization.zip in the retained stage, '
+                   'or prepare a new candidate if the original inputs are unavailable.')
+SOURCE_RECOVERY = ('Restore the original corresponding-source archive and its verification receipt, '
                    'or prepare a new candidate if the original inputs are unavailable.')
 
 
@@ -56,17 +58,6 @@ def application_upload_hash(archive):
         raise ValueError(f'{error} {UPLOAD_RECOVERY}') from None
 
 
-def application_payload(inventory, *, allow_ticket):
-    # Apple's Security framework reads the supplemental bundle ticket here.
-    # The signed resource seal at Contents/_CodeSignature/CodeResources stays bound.
-    ticket = 'Contents/CodeResources'
-    if ticket not in inventory:
-        return inventory
-    if not allow_ticket or inventory[ticket][0] != 'file':
-        raise ValueError(f'The app has an unexpected supplemental notarization ticket. {UPLOAD_RECOVERY}')
-    return {name: entry for name, entry in inventory.items() if name != ticket}
-
-
 def verify_application_upload(app, archive, *, resuming):
     try:
         payload = application_payload(app_inventory(app), allow_ticket=resuming)
@@ -76,9 +67,46 @@ def verify_application_upload(app, archive, *, resuming):
     return payload
 
 
-def save_resume_record(stage, inputs, config, upload_hash):
-    record = {**inputs, 'schema': 1, 'identity': config['identity'],
-              'team': config['team'], 'app_upload_sha256': upload_hash}
+def verify_source_binding(root, app, archive, receipt, commit, app_payload_sha256, *, expected, legacy):
+    try:
+        if any(path.is_symlink() or not path.is_file() for path in (archive, receipt)) or not 0 < receipt.stat().st_size <= 65_536:
+            raise ValueError('The corresponding-source archive or receipt is missing or invalid.')
+        binding = {'archive_sha256': digest(archive), 'receipt_sha256': digest(receipt)}
+        if expected is not None and binding != expected:
+            raise ValueError('The corresponding source or its verification receipt changed after preparing the candidate.')
+        staged = json.loads(receipt.read_bytes())
+        if (not isinstance(staged, dict) or staged.get('droidally_commit') != commit or
+                staged.get('archive_sha256') != binding['archive_sha256']):
+            raise ValueError('The corresponding-source receipt does not describe this source archive.')
+        if expected is None:
+            with tempfile.TemporaryDirectory(prefix='.source-binding-', dir=receipt.parent) as directory:
+                checked = Path(directory) / 'verified.json'
+                run([sys.executable, root / 'scripts/verify-companion-source-archive.py', '--archive', archive,
+                     '--app', app, '--expected-commit', commit, '--output', checked], timeout=300)
+                verified = json.loads(checked.read_bytes())
+                required = {'droidally_commit': commit, 'archive_sha256': binding['archive_sha256'],
+                            'app_payload_sha256': app_payload_sha256}
+                if not isinstance(verified, dict) or any(verified.get(key) != value for key, value in required.items()):
+                    raise ValueError('Independent source verification did not identify the exact signed app payload.')
+                if digest(archive) != binding['archive_sha256'] or digest(receipt) != binding['receipt_sha256']:
+                    raise ValueError('The corresponding source changed during independent verification.')
+                if legacy and 'app_payload_sha256' not in staged and {**staged, 'app_payload_sha256': app_payload_sha256} == verified:
+                    checked.replace(receipt)
+                    staged = verified
+                    binding['receipt_sha256'] = digest(receipt)
+                elif verified != staged:
+                    raise ValueError('The retained source receipt differs from independent source verification.')
+        if staged.get('app_payload_sha256') != app_payload_sha256:
+            raise ValueError('The corresponding source was verified against a different signed app payload.')
+    except (OSError, ValueError, subprocess.CalledProcessError, subprocess.TimeoutExpired) as error:
+        detail = 'Independent corresponding-source verification failed.' if isinstance(error, (subprocess.CalledProcessError, subprocess.TimeoutExpired)) else str(error)
+        raise ValueError(f'{detail} {SOURCE_RECOVERY}') from None
+    return binding
+
+
+def save_resume_record(stage, inputs, config, upload_hash, source_binding):
+    record = {**inputs, 'schema': 2, 'identity': config['identity'], 'team': config['team'],
+              'app_upload_sha256': upload_hash, 'source_binding': source_binding}
     with tempfile.NamedTemporaryFile(mode='w', dir=stage, prefix='.resume-', delete=False) as stream:
         temporary = Path(stream.name)
         try:
@@ -98,13 +126,18 @@ def resume_inputs(stage, config):
     except (OSError, ValueError):
         raise ValueError('This stage did not reach the signed packaging checkpoint. Check the original build output.') from None
     required = ('version', 'build', 'output', 'adb', 'source_commit')
-    if (not isinstance(record, dict) or record.get('schema') != 1 or
+    if (not isinstance(record, dict) or type(record.get('schema')) is not int or record['schema'] not in (1, 2) or
             any(not isinstance(record.get(field), str) or not record[field] for field in required)):
         raise ValueError(f'The signed packaging checkpoint is incomplete. {UPLOAD_RECOVERY}')
     if record.get('identity') != config['identity'] or record.get('team') != config['team']:
         raise ValueError('The staged candidate belongs to a different signing identity.')
     if record.get('app_upload_sha256') != application_upload_hash(stage / 'notarization.zip'):
         raise ValueError(f'The staged app archive changed. {UPLOAD_RECOVERY}')
+    if record['schema'] == 2:
+        binding = record.get('source_binding')
+        if (not isinstance(binding, dict) or set(binding) != {'archive_sha256', 'receipt_sha256'} or
+                any(not isinstance(value, str) or not re.fullmatch(r'[a-f0-9]{64}', value) for value in binding.values())):
+            raise ValueError(f'The checkpoint lacks an exact corresponding-source identity. {SOURCE_RECOVERY}')
     return record
 
 
@@ -117,6 +150,7 @@ def finish(root, stage, inputs, config, *, resuming=False):
     evidence = cohort / f'release-evidence-{version}-{build}'
     app = cohort / APP_NAME
     developer = config['mode'] == 'developer-id'
+    source_binding = None
     try:
         info = plistlib.loads((app / 'Contents/Info.plist').read_bytes())
         if not isinstance(info, dict):
@@ -139,8 +173,14 @@ def finish(root, stage, inputs, config, *, resuming=False):
             raise ValueError(f'The staged app archive changed while being verified. {UPLOAD_RECOVERY}')
         if resuming:
             verify(app, config['team'])
-        else:
-            save_resume_record(stage, inputs, config, upload_hash)
+        legacy = resuming and inputs['schema'] == 1
+        source_archive = cohort / f'DroidAlly-{version}-corresponding-source.tar.gz'
+        source_binding = verify_source_binding(root, app, source_archive, evidence / 'corresponding-source.json',
+                                               inputs['source_commit'], inventory_digest(expected_payload),
+                                               expected=inputs['source_binding'] if resuming and not legacy else None,
+                                               legacy=legacy)
+        if not resuming or legacy:
+            save_resume_record(stage, inputs, config, upload_hash, source_binding)
         print(f'Continue this candidate with scripts/package.sh --resume "{stage}"', flush=True)
         # The app ticket is carried into both of the final delivery archives.
         mask = os.umask(0o022)
@@ -190,7 +230,7 @@ def finish(root, stage, inputs, config, *, resuming=False):
         'signing_mode': config['mode'], 'version': version, 'build': build, 'adb': inputs['adb'],
     }, indent=2) + '\n')
     (cohort / 'SHA256SUMS').write_text(''.join(f'{digest(path)}  {path.name}\n' for path in artifacts))
-    return publish_cohort(cohort, output, config['mode'], version, build, resume=resuming)
+    return publish_cohort(cohort, output, config['mode'], version, build, resume=resuming, source_binding=source_binding)
 
 
 def main():

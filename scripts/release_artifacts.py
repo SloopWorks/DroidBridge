@@ -127,6 +127,17 @@ def inventory_digest(inventory):
     return hashlib.sha256(json.dumps(inventory, sort_keys=True).encode()).hexdigest()
 
 
+def application_payload(inventory, *, allow_ticket):
+    # Apple's supplemental ticket does not replace the signed resource seal at
+    # Contents/_CodeSignature/CodeResources.
+    ticket = 'Contents/CodeResources'
+    if ticket not in inventory:
+        return inventory
+    if not allow_ticket or inventory[ticket][0] != 'file':
+        raise ValueError('The app has an unexpected supplemental notarization ticket.')
+    return {name: entry for name, entry in inventory.items() if name != ticket}
+
+
 def validate_zip_layout(archive, inventory, *, verify_payload=False):
     # ditto restores AppleDouble metadata during extraction. Admit only files
     # corresponding to the expected app, with its exact relative link targets.
@@ -248,7 +259,7 @@ def resume_inventory(inventory, evidence, dmg):
             for name, identity in inventory.items()}
 
 
-def publish_cohort(source, output, signing, version, build, *, resume=False):
+def publish_cohort(source, output, signing, version, build, *, resume=False, source_binding=None):
     if output.is_symlink():
         raise ValueError('Choose a real directory for DROIDALLY_OUTPUT_DIR')
     output = output.resolve()
@@ -287,7 +298,14 @@ def publish_cohort(source, output, signing, version, build, *, resume=False):
             raise ValueError('Release manifest differs from the verified cohort')
         manifest = json.loads((source / 'release-manifest.json').read_text())
         apk = json.loads((source / evidence / 'companion-input.json').read_text())
-        corresponding = json.loads((source / evidence / 'corresponding-source.json').read_text())
+        source_receipt = f'{evidence}/corresponding-source.json'
+        source_archive = f'DroidAlly-{version}-corresponding-source.tar.gz'
+        if inventory.get(source_receipt, (None,))[0] != 'file':
+            raise ValueError('Corresponding-source verification receipt is missing or invalid')
+        actual_binding = {'archive_sha256': hashes[source_archive], 'receipt_sha256': inventory[source_receipt][3]}
+        if source_binding is not None and actual_binding != source_binding:
+            raise ValueError('Corresponding source or its verification receipt changed before publication')
+        corresponding = json.loads((source / source_receipt).read_text())
         expected_manifest = {key: verified.get(key) for key in ('version', 'build', 'signing', 'source_commit', 'team_id')}
         expected_manifest['sha256'] = hashes[dmg]
         embedded_apk = app_entries.get('Contents/Resources/Companion/DroidAllyCompanion.apk')
@@ -297,8 +315,10 @@ def publish_cohort(source, output, signing, version, build, *, resume=False):
                 embedded_apk[3] != hashes['DroidAllyCompanion.apk'] or apk.get('apk_sha256') != hashes['DroidAllyCompanion.apk']):
             raise ValueError('Standalone or embedded companion APK differs from the approved APK')
         if (corresponding.get('droidally_commit') != verified.get('source_commit') or
-                corresponding.get('archive_sha256') != hashes[f'DroidAlly-{version}-corresponding-source.tar.gz']):
+                corresponding.get('archive_sha256') != hashes[source_archive]):
             raise ValueError('Corresponding source differs from the verified source cohort')
+        if corresponding.get('app_payload_sha256') != inventory_digest(application_payload(app_entries, allow_ticket=True)):
+            raise ValueError('Corresponding source was verified against a different signed app payload')
     output.parent.mkdir(parents=True, exist_ok=True)
     # Both lanes share a lock so a development directory exchange cannot move
     # a concurrent signed publisher's output root.

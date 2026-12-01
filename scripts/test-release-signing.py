@@ -365,6 +365,23 @@ class PackagingResumeTests(unittest.TestCase):
         self.config = configuration(PREFLIGHT_CONFIG)
         for name in ('DroidAllyCompanion.apk', f'DroidAlly-{self.version}-corresponding-source.tar.gz'):
             (self.cohort / name).write_bytes(name.encode())
+        self.source_archive = self.cohort / f'DroidAlly-{self.version}-corresponding-source.tar.gz'
+        self.source_receipt = self.evidence / 'corresponding-source.json'
+        self.verified_source = {'droidally_commit': self.source, 'archive_sha256': digest(self.source_archive),
+                                'app_payload_sha256': inventory_digest(app_inventory(self.app))}
+        self.source_receipt.write_text(json.dumps(self.verified_source))
+        self.source_verifications = 0
+        source_tools = patch('release_packaging.run', side_effect=self.verify_sources)
+        source_tools.start()
+        self.addCleanup(source_tools.stop)
+
+    def verify_sources(self, argv, **_):
+        self.assertEqual(Path(argv[1]).name, 'verify-companion-source-archive.py')
+        self.assertEqual(argv[argv.index('--app') + 1], self.app)
+        self.assertEqual(argv[argv.index('--archive') + 1], self.source_archive)
+        self.source_verifications += 1
+        Path(argv[argv.index('--output') + 1]).write_text(json.dumps(self.verified_source))
+        return ''
 
     def test_finish_reuses_submissions_and_continues_after_staple_interruption(self):
         app_id = '4024ead8-ab6c-4831-8ab9-6b22b4f4ae37'
@@ -389,6 +406,8 @@ class PackagingResumeTests(unittest.TestCase):
                 Path(arguments[-1]).write_bytes(b'fixture image')
             elif program == '/usr/sbin/spctl':
                 return 'fixture accepted'
+            elif Path(arguments[0]).name == 'verify-companion-source-archive.py':
+                return self.verify_sources(command)
             elif Path(arguments[0]).name == 'create-release-manifest.py':
                 self.assertIn('--require-notarized', arguments)
                 Path(arguments[arguments.index('--output') + 1]).write_text('fixture verified manifest')
@@ -448,7 +467,10 @@ class PackagingResumeTests(unittest.TestCase):
                     finish(self.root, self.stage, resume_inputs(self.stage, self.config), self.config, resuming=True)
             result = finish(self.root, self.stage, resume_inputs(self.stage, self.config), self.config, resuming=True)
         self.assertEqual(result, self.output)
-        publish.assert_called_once_with(self.cohort, self.output, 'developer-id', self.version, self.build, resume=True)
+        publish.assert_called_once_with(self.cohort, self.output, 'developer-id', self.version, self.build, resume=True,
+                                        source_binding={'archive_sha256': digest(self.source_archive),
+                                                        'receipt_sha256': digest(self.source_receipt)})
+        self.assertEqual(self.source_verifications, 1)
         self.assertEqual(len(image_builds), 1)
         self.assertEqual(len(signed), 1)
         self.assertEqual(staple_attempts, [self.app, self.dmg, self.dmg])
@@ -511,6 +533,8 @@ class PackagingResumeTests(unittest.TestCase):
         (self.cohort / self.dmg_name).write_bytes(b'fixture image')
 
         def tool(argv, **_):
+            if Path(argv[1]).name == 'verify-companion-source-archive.py':
+                return self.verify_sources(argv)
             if '--evidence' in argv:
                 receipt = Path(argv[argv.index('--evidence') + 1])
                 receipt.write_text(json.dumps({'app_inventory_sha256': '0' * 64}))
@@ -523,6 +547,41 @@ class PackagingResumeTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'delivery archives do not contain the exact stapled app'):
                 finish(self.root, self.stage, self.inputs, self.config)
             publish.assert_not_called()
+
+    def test_source_pair_swap_after_checkpoint_stops_before_notary(self):
+        with (patch('release_packaging.source_revision', return_value=self.source),
+              patch('release_packaging.notarize', side_effect=ValueError('fixture stopped')) as notary,
+              patch('release_packaging.verify')):
+            with self.assertRaisesRegex(ValueError, 'fixture stopped'):
+                finish(self.root, self.stage, self.inputs, self.config)
+            self.source_archive.write_bytes(b'separate source archive')
+            self.source_receipt.write_text(json.dumps({**self.verified_source, 'archive_sha256': digest(self.source_archive)}))
+            with self.assertRaisesRegex(ValueError, 'changed after preparing.*Restore the original corresponding-source archive'):
+                finish(self.root, self.stage, resume_inputs(self.stage, self.config), self.config, resuming=True)
+            notary.assert_called_once()
+
+    def test_complete_legacy_stage_verifies_source_and_upgrades_checkpoint(self):
+        legacy = {**self.inputs, 'schema': 1, 'identity': self.config['identity'], 'team': self.config['team'],
+                  'app_upload_sha256': digest(self.app_upload)}
+        record = self.stage / 'resume-release.json'
+        record.write_text(json.dumps(legacy))
+        self.source_receipt.write_text(json.dumps({key: value for key, value in self.verified_source.items()
+                                                   if key != 'app_payload_sha256'}))
+        with (patch('release_packaging.source_revision', return_value=self.source),
+              patch('release_packaging.notarize', side_effect=ValueError('fixture stopped')), patch('release_packaging.verify')):
+            with self.assertRaisesRegex(ValueError, 'fixture stopped'):
+                finish(self.root, self.stage, resume_inputs(self.stage, self.config), self.config, resuming=True)
+        self.assertEqual(self.source_verifications, 1)
+        self.assertEqual(json.loads(self.source_receipt.read_text()), self.verified_source)
+        self.assertEqual(resume_inputs(self.stage, self.config)['schema'], 2)
+
+    def test_missing_source_receipt_stops_before_notary(self):
+        self.source_receipt.unlink()
+        with (patch('release_packaging.source_revision', return_value=self.source),
+              patch('release_packaging.notarize') as notary):
+            with self.assertRaisesRegex(ValueError, 'source archive or receipt is missing.*prepare a new candidate'):
+                finish(self.root, self.stage, self.inputs, self.config)
+            notary.assert_not_called()
 
 
 if __name__ == '__main__':

@@ -14,6 +14,7 @@ import subprocess
 import tarfile
 import tempfile
 
+from release_artifacts import application_payload, directory_inventory, inventory_digest
 from scrcpy_fallback_provenance import (FALLBACK_ARCHIVE_DIRECTORY, FALLBACK_ARCHIVE_FILES, FALLBACK_NOTICE_DIRECTORY,
                                         FALLBACK_PATCH, SCRCPY_COMMIT, git_file_sha256, validate_signed_fallback)
 
@@ -239,6 +240,7 @@ with tarfile.open(args.archive) as archive:
 
 result = {'status': 'passed', 'scope': 'Independent source/archive/app byte-binding review; provisional candidate, no installed interoperability or legal compliance claim',
           'archive_sha256': digest(args.archive), 'droidally_commit': commit, 'archive_members': len(members), 'hashed_files': len(sums),
+          'app_payload_sha256': inventory_digest(application_payload(directory_inventory(args.app), allow_ticket=True)),
           'git_source_blobs_verified': len(tracked_names), 'committed_archive_transformations': archive_transforms, 'dependency_formula_versions': sorted('/'.join(x) for x in provided),
           'signed_formula_recipe_identities_verified': sealed_recipe_count,
           'adb_runtime_manifest_sha256': identities['adb_runtime_manifest_sha256'], 'adb_notices': len(provenance['notices']),

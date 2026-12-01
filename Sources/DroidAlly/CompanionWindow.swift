@@ -172,7 +172,7 @@ struct CompanionAppPresentation {
     private let health = NSTextField(wrappingLabelWithString: CompanionWindowController.unknownHealthStatus)
     private let notificationOptIn = NSButton(checkboxWithTitle: "Mirror permitted phone notifications", target: nil, action: nil)
     private let notificationFilters = NSTextField(string: "")
-    private let notificationSearch = NSSearchField(), notificationTable = NSTableView()
+    private let notificationSearch = NSSearchField(), notificationTable = CompanionNotificationAppTable()
     private var notificationSelection = Set<String>(), notificationApps: [CompanionApp] = []
     private let notificationStatus = NSTextField(wrappingLabelWithString: "")
     private lazy var reloadNotificationSettings = button("Reload Saved Settings") { [weak self] in self?.refreshNotificationPolicy(force: true) }
@@ -892,6 +892,13 @@ struct CompanionAppPresentation {
         notificationFilters.placeholderString = "Advanced: comma-separated package names (optional)"; notificationFilters.setAccessibilityLabel("Advanced notification package allowlist"); notificationFilters.delegate = self
         notificationSearch.placeholderString = "Search app names for notification filters"; notificationSearch.delegate = self; notificationSearch.setAccessibilityLabel("Notification app filter search")
         let column = NSTableColumn(identifier: .init("notification-app")); column.width = 600; notificationTable.addTableColumn(column); notificationTable.headerView = nil; notificationTable.rowHeight = 34; notificationTable.delegate = self; notificationTable.dataSource = self; notificationTable.setAccessibilityLabel("Apps permitted to mirror notifications")
+        let keyboardHelp = "Use the arrow keys to select an app and press Space to change your draft. Choose Apply Notification Settings to save it."
+        notificationTable.setAccessibilityHelp(keyboardHelp)
+        notificationTable.toggleSelectedApp = { [weak self] row in
+            guard let self, self.notificationApps.indices.contains(row) else { return }
+            let package = self.notificationApps[row].packageName
+            self.setNotificationAppAllowed(package, allowed: !self.notificationSelection.contains(package))
+        }
         let scroll = NSScrollView(); scroll.documentView = notificationTable; scroll.hasVerticalScroller = true; scroll.heightAnchor.constraint(equalToConstant: 180).isActive = true
         notificationStatus.setAccessibilityLabel("Saved phone notification settings")
         notificationActionStatus.font = .systemFont(ofSize: 12)
@@ -899,7 +906,7 @@ struct CompanionAppPresentation {
         notificationActionStatus.isHidden = true
         let editor = self.column([
             notificationOptIn,
-            label("Choose which apps can send notifications. An empty list permits every app allowed by Android. Enter package names directly to include apps missing from the catalog."),
+            label("Choose which apps can send notifications. An empty list permits every app allowed by Android. Enter package names directly to include apps missing from the catalog.\n\(keyboardHelp)"),
             notificationSearch, scroll, notificationFilters, row([applyNotificationSettings, resetNotificationDraft])
         ])
         for child in editor.arrangedSubviews { child.widthAnchor.constraint(equalTo: editor.widthAnchor).isActive = true }
@@ -1451,9 +1458,24 @@ struct CompanionAppPresentation {
             appTable.reloadData()
         case .notifications where notificationProjectionDirty:
             notificationProjectionDirty = false
+            let selectedPackage = selectedNotificationPackage
             notificationApps = catalogMatches(notificationSearch.stringValue)
-            notificationTable.reloadData()
+            reloadNotificationRows(retaining: selectedPackage)
         default: break
+        }
+    }
+    private var selectedNotificationPackage: String? {
+        let row = notificationTable.selectedRow
+        return notificationApps.indices.contains(row) ? notificationApps[row].packageName : nil
+    }
+    private func reloadNotificationRows(retaining package: String?) {
+        notificationTable.reloadData()
+        guard let package, let row = notificationApps.firstIndex(where: { $0.packageName == package }) else {
+            notificationTable.deselectAll(nil)
+            return
+        }
+        if notificationTable.selectedRow != row {
+            notificationTable.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
         }
     }
     private func reloadCatalogTable(_ page: CompanionPage) {
@@ -1462,7 +1484,7 @@ struct CompanionAppPresentation {
             if visibleCatalogTable == .apps { appTable.reloadData() }
             else { appsProjectionDirty = true }
         case .notifications:
-            if visibleCatalogTable == .notifications { notificationTable.reloadData() }
+            if visibleCatalogTable == .notifications { reloadNotificationRows(retaining: selectedNotificationPackage) }
             else { notificationProjectionDirty = true }
         default: break
         }
@@ -1473,13 +1495,7 @@ struct CompanionAppPresentation {
             guard notificationApps.indices.contains(index) else { return nil }; let app = notificationApps[index]
             let check = NSButton(checkboxWithTitle: app.label, target: nil, action: nil); check.state = notificationSelection.contains(app.packageName) ? .on : .off; check.isEnabled = notificationAllowsEditing; check.toolTip = app.packageName; check.setAccessibilityLabel("Allow notifications from \(app.label)")
             return CompanionCheckCell(button: check) { [weak self] selected in
-                guard let self, self.notificationAllowsEditing else { return }
-                var packages = self.notificationPackageEntries
-                if selected {
-                    if !packages.contains(app.packageName) { packages.append(app.packageName) }
-                } else { packages.removeAll { $0 == app.packageName } }
-                self.notificationFilters.stringValue = packages.joined(separator: ", ")
-                self.notificationDraftChanged()
+                self?.setNotificationAppAllowed(app.packageName, allowed: selected)
             }
         }
         guard filtered.indices.contains(index) else { return nil }; let app = filtered[index]
@@ -1968,6 +1984,15 @@ struct CompanionAppPresentation {
     private var notificationAllowsEditing: Bool {
         notificationUnavailable == nil && notificationPolicy != nil && !notificationIsSaving
     }
+    private func setNotificationAppAllowed(_ package: String, allowed: Bool) {
+        guard notificationAllowsEditing else { return }
+        var packages = notificationPackageEntries
+        if allowed {
+            if !packages.contains(package) { packages.append(package) }
+        } else { packages.removeAll { $0 == package } }
+        notificationFilters.stringValue = packages.joined(separator: ", ")
+        notificationDraftChanged()
+    }
     @objc private func notificationDraftChanged() {
         let entries = notificationPackageEntries
         let selection = Set(entries)
@@ -2398,6 +2423,19 @@ struct CompanionAppPresentation {
         resetSetupProbe()
         releaseTask?.cancel()
         stopped = true; action?.cancel(); refresh?.cancel(); catalogTask?.cancel(); pairingTask?.cancel(); scanner?.close(); wireless?.shutdown(); transfers.shutdown(); for task in iconTasks.values { task.cancel() }; iconQueue.removeAll(); adapter.onChange = nil
+    }
+}
+
+@MainActor private final class CompanionNotificationAppTable: NSTableView {
+    var toggleSelectedApp: ((Int) -> Void)?
+
+    override func keyDown(with event: NSEvent) {
+        guard event.keyCode == 49, event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty else {
+            super.keyDown(with: event)
+            return
+        }
+        guard !event.isARepeat, selectedRow >= 0 else { return }
+        toggleSelectedApp?(selectedRow)
     }
 }
 

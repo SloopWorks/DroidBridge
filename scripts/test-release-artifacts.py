@@ -355,12 +355,29 @@ class ReleaseArtifactTests(unittest.TestCase):
             shutil.copy2(stage / 'DroidAllyCompanion.apk', embedded_apk)
             (evidence / 'companion-input.json').write_text(json.dumps({'apk_sha256': digest(embedded_apk)}))
             source = stage / f'DroidAlly-{VERSION}-corresponding-source.tar.gz'
-            (evidence / 'corresponding-source.json').write_text(json.dumps({'droidally_commit': '1' * 40, 'archive_sha256': digest(source)}))
         normalize_app_permissions(stage / APP_NAME)
         verification['app_inventory_sha256'] = inventory_digest(app_inventory(stage / APP_NAME))
+        if signing == 'developer-id':
+            (evidence / 'corresponding-source.json').write_text(json.dumps({
+                'droidally_commit': '1' * 40, 'archive_sha256': digest(source),
+                'app_payload_sha256': verification['app_inventory_sha256'],
+            }))
         (evidence / 'archive-verification.json').write_text(json.dumps(verification))
         (stage / 'SHA256SUMS').write_text(''.join(f'{digest(stage / asset)}  {asset}\n' for asset in assets))
         return stage
+
+    def test_publish_rechecks_checkpointed_source_receipt_before_copy(self):
+        build = '42'
+        stage = self.make_cohort('source-change', build, 'developer-id')
+        receipt = stage / f'release-evidence-{VERSION}-{build}' / 'corresponding-source.json'
+        archive = stage / f'DroidAlly-{VERSION}-corresponding-source.tar.gz'
+        binding = {'archive_sha256': digest(archive), 'receipt_sha256': digest(receipt)}
+        with receipt.open('a') as stream:
+            stream.write('\n')
+        destination = self.root / 'public'
+        with self.assertRaisesRegex(ValueError, 'verification receipt changed before publication'):
+            publish_cohort(stage, destination, 'developer-id', VERSION, build, resume=True, source_binding=binding)
+        self.assertFalse(destination.exists())
 
 
 if __name__ == '__main__':
