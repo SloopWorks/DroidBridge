@@ -38,7 +38,7 @@ public enum BetaAccessPackagedPolicy {
 
     // Freeze the exact distributed build and raw Ed25519 public keys as
     // standard base64. A controlled build with an unset freeze refuses access.
-    private static let brokerBuild: UInt64 = 953
+    private static let brokerBuild: UInt64 = 954
     private static let trustedSigningKeys: [String: String] = [
         "droidally-beta-2026-v1": "QZA55WH7VaLFQzsxol3gYVUMvxFOWVBv2dUGwuyU91w=",
     ]
