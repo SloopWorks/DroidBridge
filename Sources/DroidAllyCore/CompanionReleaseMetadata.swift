@@ -1,11 +1,13 @@
+import CryptoKit
 import Foundation
 
-/// User-requested installer metadata only. No phone content, credentials or
-/// device identifiers enter this public GitHub request.
+/// Public installer metadata. Requests contain no phone content, credentials or
+/// device identifiers.
 public struct CompanionReleaseMetadata: Codable, Sendable, Equatable {
     private static let releasesURL = "https://github.com/SloopWorks/DroidBridge/releases"
     public static let releasesPageURL = URL(string: releasesURL)!
     public static let manifestURL = URL(string: releasesURL + "/latest/download/release-manifest.json")!
+    static let betaManifestPointerURL = URL(string: "https://sloopworks.com/droidally/beta/release-manifest.json")!
     public let version: String
     public let architecture: String
     public let minimumMacOS: String
@@ -65,9 +67,25 @@ public struct CompanionReleaseMetadata: Codable, Sendable, Equatable {
         let (bytes, version) = try await CompanionReleaseRequest.fetch(manifestURL)
         return try decode(bytes, expectedVersion: version)
     }
+
+    /// Resolves the first-party beta pointer and verifies the version and bytes
+    /// of the exact GitHub release manifest named by that pointer.
+    public static func fetchBeta() async throws -> Self {
+        let (pointerBytes, _) = try await CompanionReleaseRequest.fetch(betaManifestPointerURL)
+        let pointer = try DesktopBetaReleasePointer.decode(pointerBytes)
+        let (manifestBytes, _) = try await CompanionReleaseRequest.fetch(pointer.manifestURL, pinnedVersion: pointer.version)
+        return try pointer.decodeManifest(manifestBytes)
+    }
     /// Release manifests are bounded, flat JSON objects. Reject duplicate keys
     /// before Foundation's decoder can silently choose one of their values.
     public static func decode(_ bytes: Data, expectedVersion: String? = nil) throws -> Self {
+        _ = try flatJSONKeys(bytes)
+        let metadata = try JSONDecoder().decode(Self.self, from: bytes)
+        try metadata.validate(expectedVersion: expectedVersion)
+        return metadata
+    }
+
+    static func flatJSONKeys(_ bytes: Data) throws -> Set<String> {
         guard bytes.count <= 16_384, String(data: bytes, encoding: .utf8) != nil else {
             throw CompanionBoundaryError("invalid_release_metadata", "Release metadata exceeds its byte limit or is not valid UTF-8.")
         }
@@ -99,8 +117,7 @@ public struct CompanionReleaseMetadata: Codable, Sendable, Equatable {
             }
             index += 1
         }
-        let metadata = try JSONDecoder().decode(Self.self, from: bytes)
-        try metadata.validate(expectedVersion: expectedVersion); return metadata
+        return keys
     }
     public var installationInstructions: String {
         let trust = signing == "developer_id_notarized"
@@ -116,6 +133,51 @@ public struct CompanionReleaseMetadata: Codable, Sendable, Equatable {
     }
 }
 
+struct DesktopBetaReleasePointer: Equatable, Sendable {
+    let version: String
+    let manifestURL: URL
+    private let manifestSHA256: String
+
+    private struct Payload: Decodable {
+        let schemaVersion: Int
+        let channel: String
+        let manifestURL: URL
+        let manifestSHA256: String
+
+        enum CodingKeys: String, CodingKey, CaseIterable {
+            case channel
+            case schemaVersion = "schema_version"
+            case manifestURL = "manifest_url"
+            case manifestSHA256 = "manifest_sha256"
+        }
+    }
+
+    static func decode(_ bytes: Data) throws -> Self {
+        guard bytes.count <= 1_024,
+              try CompanionReleaseMetadata.flatJSONKeys(bytes) == Set(Payload.CodingKeys.allCases.map(\.rawValue)) else {
+            throw invalidPointer
+        }
+        let pointer = try JSONDecoder().decode(Payload.self, from: bytes)
+        guard pointer.schemaVersion == 1, pointer.channel == "beta",
+              let version = CompanionReleaseMetadata.manifestTagVersion(pointer.manifestURL),
+              pointer.manifestSHA256.utf8.count == 64,
+              pointer.manifestSHA256.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }) else {
+            throw invalidPointer
+        }
+        return Self(version: version, manifestURL: pointer.manifestURL, manifestSHA256: pointer.manifestSHA256)
+    }
+
+    func decodeManifest(_ bytes: Data) throws -> CompanionReleaseMetadata {
+        let actual = SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined()
+        guard actual == manifestSHA256 else { throw Self.invalidPointer }
+        return try CompanionReleaseMetadata.decode(bytes, expectedVersion: version)
+    }
+
+    private static var invalidPointer: CompanionBoundaryError {
+        CompanionBoundaryError("invalid_beta_release_pointer", "The official beta update pointer did not match a versioned installer manifest.")
+    }
+}
+
 private final class CompanionReleaseRequest: NSObject, URLSessionDataDelegate, @unchecked Sendable {
     private let lock = NSLock()
     private var continuation: CheckedContinuation<(Data, String?), Error>?
@@ -125,9 +187,16 @@ private final class CompanionReleaseRequest: NSObject, URLSessionDataDelegate, @
     private var failure: Error?
     private var redirects = 0
     private var selectedVersion: String?
-    private let maximumBytes = 16_384
-    static func fetch(_ url: URL) async throws -> (Data, String?) {
-        let operation = CompanionReleaseRequest()
+    private let isBetaPointer: Bool
+    private var maximumBytes: Int { isBetaPointer ? 1_024 : 16_384 }
+
+    private init(url: URL, pinnedVersion: String?) {
+        isBetaPointer = url == CompanionReleaseMetadata.betaManifestPointerURL
+        selectedVersion = pinnedVersion
+    }
+
+    static func fetch(_ url: URL, pinnedVersion: String? = nil) async throws -> (Data, String?) {
+        let operation = CompanionReleaseRequest(url: url, pinnedVersion: pinnedVersion)
         return try await withTaskCancellationHandler(operation: {
             try await withCheckedThrowingContinuation { continuation in
                 let configuration = URLSessionConfiguration.ephemeral
@@ -152,18 +221,21 @@ private final class CompanionReleaseRequest: NSObject, URLSessionDataDelegate, @
     }
     private func allowed(_ url: URL?) -> Bool {
         guard let url, url.scheme == "https", url.user == nil, url.password == nil, url.port == nil || url.port == 443 else { return false }
+        if isBetaPointer { return url == CompanionReleaseMetadata.betaManifestPointerURL }
         if url == CompanionReleaseMetadata.manifestURL { return selectedVersion == nil }
         if let version = CompanionReleaseMetadata.manifestTagVersion(url) { return selectedVersion == nil || selectedVersion == version }
         return selectedVersion != nil && ["release-assets.githubusercontent.com", "objects.githubusercontent.com"].contains(url.host ?? "")
     }
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
         redirects += 1
-        guard redirects <= 5, allowed(request.url) else { failure = CompanionBoundaryError("unsafe_release_redirect", "The official release redirected outside its approved HTTPS download hosts."); completionHandler(nil); return }
+        guard !isBetaPointer, redirects <= 5, allowed(request.url) else { failure = CompanionBoundaryError("unsafe_release_redirect", "The official release redirected outside its approved HTTPS download hosts."); completionHandler(nil); return }
         if let url = request.url, let version = CompanionReleaseMetadata.manifestTagVersion(url) { selectedVersion = version }
         completionHandler(request)
     }
     func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse, completionHandler: @escaping (URLSession.ResponseDisposition) -> Void) {
-        guard let http = response as? HTTPURLResponse, http.statusCode == 200, allowed(response.url), response.expectedContentLength <= Int64(maximumBytes) else {
+        guard let http = response as? HTTPURLResponse, http.statusCode == 200, allowed(response.url),
+              !isBetaPointer || http.mimeType == "application/json",
+              response.expectedContentLength <= Int64(maximumBytes) else {
             failure = CompanionBoundaryError("release_metadata_unavailable", "Official installer details are unavailable. Open Official Releases to check manually.")
             completionHandler(.cancel); return
         }

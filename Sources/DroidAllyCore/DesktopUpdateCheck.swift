@@ -14,6 +14,12 @@ public enum DesktopUpdateStatus: Equatable, Sendable {
 }
 
 public enum DesktopUpdateCheck {
+    public static func shouldAutomaticallyCheck(lastAttempt: Date?, now: Date) -> Bool {
+        guard let lastAttempt else { return true }
+        let elapsed = now.timeIntervalSince(lastAttempt)
+        return elapsed < 0 || elapsed >= 86_400
+    }
+
     public static func evaluate(
         _ release: CompanionReleaseMetadata,
         installedVersion: String,

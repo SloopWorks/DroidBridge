@@ -1,3 +1,4 @@
+import CryptoKit
 import XCTest
 @testable import DroidAllyCore
 
@@ -42,6 +43,44 @@ final class DesktopUpdateCheckTests: XCTestCase {
         XCTAssertThrowsError(try evaluate(substituted))
     }
 
+    func testAutomaticChecksAreDueDailyFromLastAttempt() {
+        let now = Date(timeIntervalSince1970: 1_797_049_600)
+        XCTAssertTrue(DesktopUpdateCheck.shouldAutomaticallyCheck(lastAttempt: nil, now: now))
+        XCTAssertFalse(DesktopUpdateCheck.shouldAutomaticallyCheck(lastAttempt: now, now: now))
+        XCTAssertFalse(DesktopUpdateCheck.shouldAutomaticallyCheck(lastAttempt: now.addingTimeInterval(-86_399), now: now))
+        XCTAssertTrue(DesktopUpdateCheck.shouldAutomaticallyCheck(lastAttempt: now.addingTimeInterval(-86_400), now: now))
+        XCTAssertTrue(DesktopUpdateCheck.shouldAutomaticallyCheck(lastAttempt: now.addingTimeInterval(60), now: now))
+    }
+
+    func testBetaPointerBindsExactGitHubTagAndManifestBytes() throws {
+        let release = try makeRelease(version: "0.2.2", build: "948")
+        let manifest = try JSONEncoder().encode(release)
+        let pointer = try DesktopBetaReleasePointer.decode(makePointer(manifest: manifest))
+        XCTAssertEqual(pointer.version, "0.2.2")
+        XCTAssertEqual(try evaluate(pointer.decodeManifest(manifest)), .available(release))
+
+        let changed = manifest + Data("\n".utf8)
+        XCTAssertThrowsError(try pointer.decodeManifest(changed))
+        let wrongVersion = try DesktopBetaReleasePointer.decode(makePointer(manifest: manifest, version: "0.2.3"))
+        XCTAssertThrowsError(try wrongVersion.decodeManifest(manifest))
+    }
+
+    func testBetaPointerRejectsOtherChannelsLocationsAndDuplicateKeys() throws {
+        let manifest = try JSONEncoder().encode(makeRelease(version: "0.2.2", build: "948"))
+        for changes in [
+            ["channel": "stable"], ["schema_version": 2], ["manifest_sha256": "unverified"], ["unexpected": 1],
+            ["manifest_url": "https://github.com/SloopWorks/DroidBridge/releases/latest/download/release-manifest.json"],
+            ["manifest_url": "https://github.com/SloopWorks/DroidBridge/releases/download/v0.2.2/release-manifest.json?another=1"],
+            ["manifest_url": "https://github.com/another-org/DroidBridge/releases/download/v0.2.2/release-manifest.json"],
+        ] {
+            XCTAssertThrowsError(try DesktopBetaReleasePointer.decode(makePointer(manifest: manifest, changes: changes)))
+        }
+        let encoded = try makePointer(manifest: manifest)
+        let duplicate = Data("{\"ch\\u0061nnel\":\"beta\",".utf8) + encoded.dropFirst()
+        XCTAssertThrowsError(try DesktopBetaReleasePointer.decode(duplicate))
+        XCTAssertThrowsError(try DesktopBetaReleasePointer.decode(encoded + Data(repeating: 32, count: 1_024)))
+    }
+
     private func evaluate(
         _ release: CompanionReleaseMetadata,
         version: String = "0.2.1",
@@ -76,5 +115,16 @@ final class DesktopUpdateCheckTests: XCTestCase {
             json["build"] = build
         }
         return try JSONDecoder().decode(CompanionReleaseMetadata.self, from: JSONSerialization.data(withJSONObject: json))
+    }
+
+    private func makePointer(manifest: Data, version: String = "0.2.2", changes: [String: Any] = [:]) throws -> Data {
+        let digest = SHA256.hash(data: manifest).map { String(format: "%02x", $0) }.joined()
+        let fields: [String: Any] = [
+            "schema_version": 1,
+            "channel": "beta",
+            "manifest_url": "https://github.com/SloopWorks/DroidBridge/releases/download/v\(version)/release-manifest.json",
+            "manifest_sha256": digest,
+        ]
+        return try JSONSerialization.data(withJSONObject: fields.merging(changes) { _, supplied in supplied })
     }
 }
