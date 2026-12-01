@@ -64,6 +64,7 @@ struct CompanionAppPresentation {
     }
 
     private static let companionPackage = "com.sloopworks.droidally"
+    private static let minimumCompanionAPI = 33
     private let adapter: CompanionDesktopAdapter
     private let embedded: Bool
     private let contentRoot = LauncherBackground()
@@ -71,7 +72,7 @@ struct CompanionAppPresentation {
     private var activePage: CompanionPage?
     private var hostSerial: String?
     private var managingSavedPairing = false
-    private var setupSerial: String?
+    private var setupProbeDevice: AndroidDevice?
     private var companionInstallation = CompanionInstallation.unchecked
     private var setupProbe: Task<Void, Never>?
     private var primarySetupAction: SetupAction?
@@ -455,6 +456,14 @@ struct CompanionAppPresentation {
               adapter.launcher?.readySerials.contains(setupDevice.serial) == true else { return nil }
         return setupDevice
     }
+    private func setupUpgradeGuidance(for device: AndroidDevice) -> String? {
+        guard let api = adapter.launcher?.knownAndroidAPI(for: device), api < Self.minimumCompanionAPI else { return nil }
+        return "DroidAlly requires Android 13 or later. \(device.model) reports Android API \(api). Update Android and refresh Devices, or connect a supported device."
+    }
+    private func awaitingSetupAndroidAPI(for device: AndroidDevice) -> Bool {
+        guard let launcher = adapter.launcher, launcher.selectedDevice == device else { return false }
+        return !launcher.hasCheckedAndroidAPI(for: device)
+    }
     private var setupPageVisible: Bool {
         surfaceVisible && (embedded ? activePage == .connection : tabs.selectedTabViewItem?.identifier as? String == "Connection")
     }
@@ -563,8 +572,14 @@ struct CompanionAppPresentation {
         if readySetupDevice == nil {
             return ("Waiting for Android to start", "When \(device.model) finishes starting, unlock it and refresh.", .refreshDevices, network)
         }
+        if let guidance = setupUpgradeGuidance(for: device) {
+            return ("Android update required", guidance, .refreshDevices, network)
+        }
         if let issue = adapter.brokerUnavailableMessage {
             return ("Local companion service unavailable", issue + " You can still open Android apps from Apps.", .browseApps, network)
+        }
+        if awaitingSetupAndroidAPI(for: device) {
+            return ("Checking Android compatibility", "Checking the Android version on \(device.model)…", nil, network)
         }
         let saved = adapter.device(for: device.serial)
         if saved?.paired == true, saved?.connected == true {
@@ -649,15 +664,23 @@ struct CompanionAppPresentation {
     private func resetSetupProbe() {
         setupProbe?.cancel()
         setupProbe = nil
-        setupSerial = nil
+        setupProbeDevice = nil
         companionInstallation = .unchecked
+    }
+    func refreshSetupCompatibility() {
+        if let scanner {
+            scanner.connectionIssue = pairingConnectionIssue(for: scanner.serial)
+        }
+        guard setupPageVisible else { return }
+        updateSetupProbe()
+        renderDeviceSetup(idle: action == nil && pairingTask == nil)
     }
     var setupRefreshSerial: String? {
         guard setupPageVisible, action == nil, pairingTask == nil, scanner?.window?.isVisible != true else { return nil }
         return readySetupDevice?.serial
     }
     func refreshSetupInstallState(for serial: String) {
-        guard setupRefreshSerial == serial, setupSerial == serial,
+        guard setupRefreshSerial == serial, setupProbeDevice == readySetupDevice,
               adapter.device(for: serial)?.connected != true else { return }
         let wasOpened = companionInstallation == .opened
         resetSetupProbe()
@@ -665,13 +688,14 @@ struct CompanionAppPresentation {
         updateTaskButtonEnablement()
     }
     private func updateSetupProbe(retainingOpened: Bool = false) {
-        guard setupPageVisible, let device = readySetupDevice, let adb = adapter.launcher?.toolchain.adb else {
+        guard setupPageVisible, let device = readySetupDevice, let adb = adapter.launcher?.toolchain.adb,
+              setupUpgradeGuidance(for: device) == nil, !awaitingSetupAndroidAPI(for: device) else {
             resetSetupProbe()
             return
         }
-        if setupSerial != device.serial {
+        if setupProbeDevice != device {
             resetSetupProbe()
-            setupSerial = device.serial
+            setupProbeDevice = device
         }
         let saved = adapter.device(for: device.serial)
         guard companionInstallation == .unchecked, saved?.connected != true else { return }
@@ -687,8 +711,8 @@ struct CompanionAppPresentation {
                 else if !packages.isEmpty || result.output.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { availability = .missing }
                 else { availability = .unknown }
             } catch { availability = .unknown }
-            guard let self, !Task.isCancelled, self.setupPageVisible, self.setupSerial == serial,
-                  self.readySetupDevice?.serial == serial else { return }
+            guard let self, !Task.isCancelled, self.setupPageVisible, self.setupProbeDevice == device,
+                  self.readySetupDevice == device else { return }
             self.setupProbe = nil
             self.companionInstallation = retainingOpened && availability == .installed ? .opened : availability
             self.updateTaskButtonEnablement()
@@ -965,8 +989,11 @@ struct CompanionAppPresentation {
     private func requireSetupSerial(_ serial: String) throws {
         try Task.checkCancellation()
         try AndroidDiscovery.validateSerial(serial)
-        guard !windowClosed, !stopped, readySetupDevice?.serial == serial else {
+        guard !windowClosed, !stopped, let device = readySetupDevice, device.serial == serial else {
             throw CompanionBoundaryError("setup_device_changed", "The Android connection changed. Select the intended device in the toolbar and complete its connection steps before trying again.")
+        }
+        if let guidance = setupUpgradeGuidance(for: device) {
+            throw CompanionBoundaryError("unsupported_android_version", guidance)
         }
     }
     private func installCompanion() {
@@ -1023,7 +1050,11 @@ struct CompanionAppPresentation {
         }
         switch device.state {
         case "device":
-            return adapter.launcher?.readySerials.contains(device.serial) == true ? nil : "Wait for Android to finish starting, then refresh Devices."
+            guard adapter.launcher?.readySerials.contains(device.serial) == true else {
+                return "Wait for Android to finish starting, then refresh Devices."
+            }
+            if awaitingSetupAndroidAPI(for: device) { return "Wait for DroidAlly to check the phone’s Android version." }
+            return setupUpgradeGuidance(for: device)
         case "unauthorized": return "Unlock your phone and accept Android’s USB debugging prompt."
         default: return "The selected phone is offline. Reconnect its USB cable or check Wireless debugging on the phone."
         }

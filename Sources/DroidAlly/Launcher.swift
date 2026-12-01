@@ -32,7 +32,12 @@ final class LauncherController: NSWindowController, NSWindowDelegate, NSTableVie
     var timer: Timer?
     var refreshTask: Task<Void, Never>?
     private var wirelessReconnectTask: Task<Void, Never>?
-    private var wirelessSelection: String?
+    private struct WirelessSelection {
+        let serial: String
+        let id = UUID()
+    }
+    private var wirelessSelection: WirelessSelection?
+    private var deviceSelectionGeneration = UUID()
     private struct ManualRefresh {
         let setupSerial: String?
     }
@@ -249,8 +254,11 @@ final class LauncherController: NSWindowController, NSWindowDelegate, NSTableVie
         return level
     }
     func knownAndroidAPI(for device: AndroidDevice) -> Int? {
-        guard observedAppAPI?.device == device else { return nil }
+        guard hasCheckedAndroidAPI(for: device) else { return nil }
         return observedAppAPI?.level
+    }
+    func hasCheckedAndroidAPI(for device: AndroidDevice) -> Bool {
+        observedAppAPI?.device == device
     }
     var wrapperCreationBlocker: String? {
         if let api = unsupportedAppAPI { return AndroidDiscovery.streamingUpgradeGuidance(apiLevel: api) }
@@ -376,6 +384,7 @@ final class LauncherController: NSWindowController, NSWindowDelegate, NSTableVie
     }
     private func refreshDevices(forceApps: Bool, manual: ManualRefresh?) {
         guard !refreshing, !quitting else { return }; refreshing = true
+        let wirelessRequest = wirelessSelection
         if CompanionQAScope.current == nil { scheduleManagedNameRepair() }
         sharedPreferences=(try? DroidAllyPreferences.load()) ?? DroidAllyPreferences(bulkWrapperOnboardingEnabled:false)
         if launcherUIReady {
@@ -390,8 +399,10 @@ final class LauncherController: NSWindowController, NSWindowDelegate, NSTableVie
                 refreshTask = nil
                 let followUp = pendingManualRefresh
                 pendingManualRefresh = nil
-                if let followUp, !quitting, !Task.isCancelled {
-                    refreshDevices(forceApps: true, manual: followUp)
+                // A scan that began before a Wi-Fi connection cannot resolve that request.
+                let newWirelessRequest = wirelessSelection.map { $0.id != wirelessRequest?.id } ?? false
+                if !quitting, !Task.isCancelled, followUp != nil || newWirelessRequest {
+                    refreshDevices(forceApps: followUp != nil, manual: followUp)
                 }
                 updateLauncherPresentation()
             }
@@ -401,7 +412,7 @@ final class LauncherController: NSWindowController, NSWindowDelegate, NSTableVie
                 guard !quitting, !Task.isCancelled else { return }
                 let discovered = try await discovery.devices()
                 let found = CompanionQAScope.current?.filterDevices(discovered) ?? discovered
-                guard !quitting else { return }
+                guard !quitting, !Task.isCancelled else { return }
                 pollSavedWirelessPhones(found)
                 let connected = Set(found.filter { $0.state == "device" }.map(\.serial))
                 if launcherUIReady, onboarding.isRunning, let captured=onboarding.capturedSerial, !connected.contains(captured) { onboarding.cancel() }
@@ -412,22 +423,31 @@ final class LauncherController: NSWindowController, NSWindowDelegate, NSTableVie
                         session.stop(reason: "device_unavailable")
                     }
                 }
-                let selected = selectedDevice?.serial
+                let selected = selectedDevice
                 let changed = found != devices
+                let previousReadiness = readySerials
+                if changed {
+                    let previousDevices = Set(devices)
+                    let uninterrupted = Set(found.filter { $0.state == "device" && previousDevices.contains($0) }.map(\.serial))
+                    readySerials.formIntersection(uninterrupted)
+                }
+                let requested = wirelessSelection?.id == wirelessRequest?.id ? wirelessRequest?.serial : nil
+                if requested != nil { wirelessSelection = nil }
                 devices = found
-                if launcherUIReady && (changed || devicePicker.numberOfItems == 0 || wirelessSelection != nil) {
-                    let requested = wirelessSelection
-                    wirelessSelection = nil
+                if launcherUIReady && (changed || devicePicker.numberOfItems == 0 || requested != nil) {
                     devicePicker.removeAllItems()
                     devicePicker.addItems(withTitles: devices.map { "\($0.model) · \($0.serial)\($0.state == "device" ? "" : " (\($0.state))")" })
                     if let requested, let index = devices.firstIndex(where: { $0.serial == requested && $0.state == "device" }) { devicePicker.selectItem(at: index) }
-                    else if let index = DeviceSelection.index(in: devices, currentSerial: selected, preferredSerial: preferredSerial) { devicePicker.selectItem(at: index) }
+                    else if let index = DeviceSelection.index(in: devices, currentSerial: selected?.serial, preferredSerial: preferredSerial) { devicePicker.selectItem(at: index) }
                     else { devicePicker.selectItem(at: -1) }
+                    if selectedDevice != selected { invalidateAppCatalog() }
                 }
                 discardStaleIconRequests()
+                let probedSelection = selectedDevice
+                let selectionGeneration = deviceSelectionGeneration
                 let disconnectedSerials = Set(sessions.values.filter { sessionStates[$0.descriptor.id] == "disconnected" }.map { $0.descriptor.device.serial })
                 var probeSerials = disconnectedSerials
-                if let serial = selectedDevice?.serial { probeSerials.insert(serial) }
+                if let serial = probedSelection?.serial { probeSerials.insert(serial) }
                 if let preferredSerial { probeSerials.insert(preferredSerial) }
                 if quickAccess.enabled, let serial = quickAccess.serial { probeSerials.insert(serial) }
                 var ready = Set<String>()
@@ -438,7 +458,7 @@ final class LauncherController: NSWindowController, NSWindowDelegate, NSTableVie
                     // Keep discovery and recovery on every poll. A healthy hidden
                     // wrapper can reuse its last boot/package probe for up to 30 s.
                     if wrapper, processedArguments, !forceApps, window?.isVisible != true,
-                       selected == selectedDevice?.serial, readySerials.contains(device.serial),
+                       selected == probedSelection, readySerials.contains(device.serial),
                        !disconnectedSerials.contains(device.serial), let checkedAt = wrapperReadinessChecks[device],
                        ProcessInfo.processInfo.systemUptime - checkedAt < 30,
                        sessions.values.contains(where: { $0.descriptor.device.serial == device.serial && $0.state == .running && sessionStates[$0.descriptor.id] == "running" }) {
@@ -450,14 +470,31 @@ final class LauncherController: NSWindowController, NSWindowDelegate, NSTableVie
                         if wrapper { checks[device] = ProcessInfo.processInfo.systemUptime }
                     }
                 }
+                guard !quitting, !Task.isCancelled else { return }
+                var recoveryReady = ready.subtracting(reused)
+                if selectionGeneration != deviceSelectionGeneration, let current = selectedDevice {
+                    // The new selection owns its readiness and may already have an Apps catalog.
+                    recoveryReady.remove(current.serial)
+                    checks.removeValue(forKey: current)
+                    if readySerials.contains(current.serial) { ready.insert(current.serial) }
+                    else { ready.remove(current.serial) }
+                }
                 wrapperReadinessChecks = checks
+                let readinessChanged = previousReadiness != ready || readySerials != ready
                 readySerials = ready
+                let compatibilityChanged: Bool
+                if let observedAppAPI, !found.contains(observedAppAPI.device) || !ready.contains(observedAppAPI.device.serial) {
+                    self.observedAppAPI = nil
+                    compatibilityChanged = true
+                } else {
+                    compatibilityChanged = false
+                }
+                if readinessChanged || compatibilityChanged {
+                    companion.windowController?.refreshSetupCompatibility()
+                }
                 if !Task.isCancelled, !quitting, let serial = manual?.setupSerial,
                    selectedDevice?.serial == serial, ready.contains(serial) {
                     companion.windowController?.refreshSetupInstallState(for: serial)
-                }
-                if let observedAppAPI, !found.contains(observedAppAPI.device) || !ready.contains(observedAppAPI.device.serial) {
-                    self.observedAppAPI = nil
                 }
                 quickAccess.observe(devices: found, ready: ready)
                 companion.catalogVisibilityChanged()
@@ -466,11 +503,12 @@ final class LauncherController: NSWindowController, NSWindowDelegate, NSTableVie
                 // intent even when a short USB outage was invisible to polling.
                 // If recovery arrives during another device's probe, wait for
                 // a fresh readiness check for any transport reused above.
-                await recoverInterruptedSessions(ready: ready.subtracting(reused))
+                await recoverInterruptedSessions(ready: recoveryReady)
                 guard !quitting, !Task.isCancelled else { return }
                 // A wrapper already knows its package/name/icon. Never wait for the
                 // full catalog (or fetch every app icon) to launch that identity.
-                if (!isWrapper || window?.isVisible == true),
+                if selectionGeneration == deviceSelectionGeneration, probedSelection == selectedDevice,
+                   (!isWrapper || window?.isVisible == true),
                    forceApps || changed || (appsDeviceSerial != selectedDevice?.serial && unsupportedAppAPI == nil)
                     || selectedDevice.map({ !ready.contains($0.serial) }) == true {
                     await loadApps(readinessChecked: true, forceCompatibilityCheck: forceApps)
@@ -488,7 +526,7 @@ final class LauncherController: NSWindowController, NSWindowDelegate, NSTableVie
 
     func wirelessDidConnect(_ serial: String) {
         guard !quitting, !isWrapper else { return }
-        wirelessSelection = serial
+        wirelessSelection = WirelessSelection(serial: serial)
         refreshDevices()
     }
 
@@ -504,9 +542,9 @@ final class LauncherController: NSWindowController, NSWindowDelegate, NSTableVie
         }
     }
     @objc func deviceChanged() {
-        deviceSelectionTask?.cancel();pollPhoneDisplayControls();pollAudioControls();discardStaleIconRequests()
-        appsDeviceSerial=nil;appsLoadToken=UUID();loadingAppsSerial=nil;appsError=nil;applications=[];filterApps()
-        companion.catalogVisibilityChanged()
+        wirelessSelection = nil
+        invalidateAppCatalog()
+        pollPhoneDisplayControls();pollAudioControls();discardStaleIconRequests()
         let id=UUID()
         let task=Task { [weak self] in
             guard let self else {return}
@@ -516,6 +554,17 @@ final class LauncherController: NSWindowController, NSWindowDelegate, NSTableVie
         }
         deviceSelectionTask=task;deviceSelectionTasks[id]=task
     }
+    private func invalidateAppCatalog() {
+        deviceSelectionGeneration = UUID()
+        deviceSelectionTask?.cancel()
+        appsDeviceSerial = nil
+        appsLoadToken = UUID()
+        loadingAppsSerial = nil
+        appsError = nil
+        applications = []
+        filterApps()
+        companion.catalogVisibilityChanged()
+    }
     func loadApps(readinessChecked: Bool = false, forceCompatibilityCheck: Bool = false) async {
         guard !quitting,!Task.isCancelled else {return}
         guard let device=selectedDevice,device.state == "device" else {applications=[];appsDeviceSerial=nil;filterApps();return}
@@ -523,14 +572,15 @@ final class LauncherController: NSWindowController, NSWindowDelegate, NSTableVie
         let token=UUID();appsLoadToken=token;loadingAppsSerial=device.serial;appsError=nil;updateLauncherPresentation()
         defer {if appsLoadToken==token {loadingAppsSerial=nil;updateLauncherPresentation()}}
         let ready=readinessChecked ? readySerials.contains(device.serial) : await DeviceReadiness.isReady(device:device,toolchain:toolchain)
-        guard selectedDevice?.serial==device.serial,appsLoadToken==token,!quitting,!Task.isCancelled else {return}
+        guard selectedDevice == device, appsLoadToken == token, !quitting, !Task.isCancelled else { return }
         if ready {readySerials.insert(device.serial)} else {readySerials.remove(device.serial)}
         guard ready else {applications=[];appsDeviceSerial=nil;filterApps();status.stringValue="Waiting for Android to finish booting on \(device.model)…";return}
-        if forceCompatibilityCheck || observedAppAPI?.device != device {
+        if forceCompatibilityCheck || !hasCheckedAndroidAPI(for: device) {
             let level = try? await discovery.apiLevel(device: device)
             guard selectedDevice == device, appsLoadToken == token, !quitting, !Task.isCancelled else { return }
-            observedAppAPI = (device, level)
+            observedAppAPI = (device, level ?? knownAndroidAPI(for: device))
             updatePhoneScreenPresentation()
+            companion.windowController?.refreshSetupCompatibility()
         }
         if let api = unsupportedAppAPI {
             applications = []; appsDeviceSerial = nil; filterApps()
@@ -540,11 +590,11 @@ final class LauncherController: NSWindowController, NSWindowDelegate, NSTableVie
         status.stringValue="Reading apps from \(device.model)…"
         do {
             let found=try await discovery.applications(device:device)
-            guard selectedDevice?.serial==device.serial,appsLoadToken==token,!quitting,!Task.isCancelled else {return}
+            guard selectedDevice == device, appsLoadToken == token, !quitting, !Task.isCancelled else { return }
             applications=found;appsDeviceSerial=device.serial;filterApps()
             status.stringValue="\(applications.count) apps ready. Double-click an app to open it."
         } catch {
-            guard selectedDevice?.serial==device.serial,appsLoadToken==token,!quitting,!Task.isCancelled else {return}
+            guard selectedDevice == device, appsLoadToken == token, !quitting, !Task.isCancelled else { return }
             appsError=(device.serial,error.localizedDescription);applications=[];appsDeviceSerial=nil;filterApps();status.stringValue=error.localizedDescription
         }
     }
