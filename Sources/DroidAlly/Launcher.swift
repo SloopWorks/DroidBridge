@@ -1105,6 +1105,7 @@ final class LauncherController: NSWindowController, NSWindowDelegate, NSTableVie
         let selectedSerial = selectedDevice?.serial
         restoreTask = Task {
             defer { restoreTask = nil; updateLauncherPresentation() }
+            guard await admitBetaLaunch(showPanel: true) else { return }
             for descriptor in restore {
                 guard !quitting, !Task.isCancelled else { break }
                 status.stringValue = "Restoring \(descriptor.application.name)…"
@@ -1132,6 +1133,11 @@ final class LauncherController: NSWindowController, NSWindowDelegate, NSTableVie
                 }
                 guard !quitting, !Task.isCancelled else { break }
                 if !admitted {
+                    if BetaAccessPackagedPolicy.requiresActivation, let blocker = betaAccess.launchBlocker {
+                        status.stringValue = blocker
+                        betaAccess.present()
+                        return
+                    }
                     let status = devices.first(where: { $0.serial == savedSerial })?.state
                     let name = descriptor.device.model.replacingOccurrences(of: "_", with: " ")
                     let current = DeviceSelection.restoreCandidates(in: devices, savedSerial: savedSerial,

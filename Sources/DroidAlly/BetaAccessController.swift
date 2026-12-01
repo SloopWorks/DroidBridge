@@ -55,6 +55,8 @@ final class BetaAccessController: NSObject, NSWindowDelegate {
         super.init()
     }
 
+    var launchBlocker: String? { state == .active ? nil : state.explanation }
+
     func start() {
         guard BetaAccessPackagedPolicy.requiresActivation, monitor == nil else { return }
         monitor = Task { [weak self] in
@@ -184,6 +186,8 @@ final class BetaAccessController: NSObject, NSWindowDelegate {
             display(state.explanation, button: "Check for Updates…")
         case .checking:
             display(state.explanation, button: "Check Again", enabled: false)
+        case .unavailable where launcher?.companion.canRetryBrokerSetup == true:
+            display("DroidAlly couldn’t set up its local service. Retry setup to check beta access.", button: "Retry Local Service Setup")
         default:
             display(state.explanation, button: "Check Again")
         }
@@ -204,6 +208,9 @@ final class BetaAccessController: NSObject, NSWindowDelegate {
         } else if state == .updateRequired, !launcher.isWrapper {
             panel?.close()
             (NSApp.delegate as? AppDelegate)?.checkForUpdates(nil)
+        } else if state == .unavailable, launcher.companion.canRetryBrokerSetup {
+            launcher.companion.retryBrokerSetup()
+            display("Setting up DroidAlly’s local service…", button: "Check Again")
         } else {
             display("Checking beta access on this Mac…", button: "Check Again", enabled: false)
             Task { [weak self] in
