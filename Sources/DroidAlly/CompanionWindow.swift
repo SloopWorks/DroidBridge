@@ -751,9 +751,13 @@ struct CompanionAppPresentation {
         disconnectCompanionButton.isEnabled = idle && isConnected
         forgetPairingButton.isEnabled = idle && isPaired && brokerIssue == nil
         let setup = adapter.showsBrokerSetup
-        retryHostButton.title = setup ? "Retry Local Service Setup" : "Retry Mac Launch Registration"
-        retryHostButton.isEnabled = idle && (setup ? adapter.canRetryBrokerSetup :
-            adapter.launcher?.isWrapper == false && Bundle.main.bundleURL.pathExtension == "app" && brokerIssue == nil)
+        let registering = adapter.hostRegistrationInProgress
+        retryHostButton.title = setup ? "Retry Local Service Setup" : registering ? "Registering Mac Launch…" : "Retry Mac Launch Registration"
+        retryHostButton.isHidden = !setup && adapter.hostRegistrationRequiresNewCopy
+        retryHostButton.isEnabled = idle && (setup ? adapter.canRetryBrokerSetup : adapter.canRetryHostRegistration)
+        let registrationHelp = retryHostButton.isEnabled ? nil : brokerIssue ?? (registering ? adapter.hostRegistrationMessage : nil)
+        retryHostButton.toolTip = registrationHelp
+        retryHostButton.setAccessibilityHelp(registrationHelp)
         trusts.isHidden = brokerIssue != nil || (embedded && !isPaired)
         let choosePairing = "Choose a saved pairing to manage it. Device setup uses the phone selected in the toolbar."
         let emptyPairings = "No saved pairings. Pair an Android device to review or forget its pairing here."

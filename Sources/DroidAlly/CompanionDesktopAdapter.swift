@@ -131,6 +131,12 @@ enum CompanionAudioReceipt {
     }
     private(set) var statusEpoch = UUID()
     private(set) var hostRegistrationMessage = ""
+    private var rejectedHostBundle: URL?
+    var hostRegistrationInProgress: Bool { hostRegistration != nil }
+    var hostRegistrationRequiresNewCopy: Bool { rejectedHostBundle == Bundle.main.bundleURL.standardizedFileURL }
+    var canRetryHostRegistration: Bool {
+        brokerUnavailableMessage == nil && canRegisterHost(bundleURL: Bundle.main.bundleURL)
+    }
     var onChange: (() -> Void)?
     var windowController: CompanionWindowController?
     private lazy var catalogSync = CompanionCatalogSync(request: { [weak self] operation, payload in
@@ -271,35 +277,46 @@ enum CompanionAudioReceipt {
     /// Fresh LaunchAgent bootstrap can precede its first usable IPC connection.
     /// This explicit mutation retries finitely; status reads never register a host.
     func retryHostRegistration(bundleURL: URL = Bundle.main.bundleURL) {
-        guard !stopped, brokerSetup.canReadStatus, hostRegistration == nil, let launcher, !launcher.isWrapper,
-              bundleURL.pathExtension == "app" else { return }
-        hostRegistrationMessage = "Registering this installed Mac app for phone launch requests…"; onChange?()
+        guard canRegisterHost(bundleURL: bundleURL), let launcher else { return }
+        hostRegistrationMessage = "Registering this installed Mac app for phone launch requests…"
         hostRegistration = Task { [weak self] in
             guard let self else { return }
-            defer { self.hostRegistration = nil }
+            defer {
+                self.hostRegistration = nil
+                if !self.stopped { self.onChange?() }
+            }
             for attempt in 0..<8 {
                 guard !Task.isCancelled, !self.stopped, !launcher.quitting else { return }
                 do {
                     let reply = try await self.broker.request(operation: "host_register", payload: ["app_path": .string(bundleURL.path)])
                     guard !Task.isCancelled, !self.stopped else { return }
                     guard reply.data["status"]?.string == "registered" else { throw CompanionBoundaryError("host_registration_unconfirmed", "The local service did not confirm Mac launch registration.") }
-                    self.hostRegistrationMessage = "This installed DroidAlly app can reopen for phone launch requests."; self.onChange?(); return
+                    self.hostRegistrationMessage = "This installed DroidAlly app can reopen for phone launch requests."
+                    return
                 } catch {
                     guard !Task.isCancelled, !self.stopped else { return }
                     if let failure = error as? CompanionBoundaryError,
                        ["invalid_host_path", "unsafe_host_path", "invalid_host_bundle", "invalid_host_signature", "invalid_host_executable"].contains(failure.code) {
-                        self.hostRegistrationMessage = "To launch apps from your phone, install DroidAlly in Applications and open that copy. Mac app windows still work in this copy."
-                        self.onChange?(); return
+                        self.rejectedHostBundle = bundleURL.standardizedFileURL
+                        self.hostRegistrationMessage = "DroidAlly couldn’t verify this running copy for phone launches. Quit this copy, reinstall DroidAlly in Applications, and open the installed app. Android app windows can still run here until you quit."
+                        return
                     }
                     if attempt == 7 {
                         let detail = String(error.localizedDescription.prefix(250)).trimmingCharacters(in: CharacterSet(charactersIn: " ."))
-                        self.hostRegistrationMessage = "Phone launch registration failed. \(detail). Keep DroidAlly open, then choose Retry Mac Launch Registration."; self.onChange?(); return
+                        self.hostRegistrationMessage = "Phone launch registration failed. \(detail). Keep DroidAlly open, then choose Retry Mac Launch Registration."
+                        return
                     }
                     do { try await Task.sleep(nanoseconds: UInt64(min(2.0, 0.25 * pow(2.0, Double(attempt))) * 1_000_000_000)) }
                     catch { return }
                 }
             }
         }
+        onChange?()
+    }
+
+    private func canRegisterHost(bundleURL: URL) -> Bool {
+        !stopped && brokerSetup.canReadStatus && !hostRegistrationInProgress && launcher?.isWrapper == false &&
+            launcher?.quitting == false && bundleURL.pathExtension == "app" && rejectedHostBundle != bundleURL.standardizedFileURL
     }
 
     func refreshStatus() async throws {

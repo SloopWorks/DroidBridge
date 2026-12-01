@@ -410,7 +410,7 @@ import DroidAllyCore
     }
 
     private func play(serial:String,key:String,route:DeviceAudioRoute,revision:Int) async -> Outcome {
-        var child:Process?, lease:ScrcpyPortLease?, output:FileHandle?
+        var child:Process?, lease:ScrcpyPortLease?, transcript:DeviceAudioTranscript?
         var aliasLease:CanonicalAliasLease?
         let token=UUID().uuidString
         let scid=String(format:"%08x",UInt32.random(in:1...0x7fffffff))
@@ -450,39 +450,48 @@ import DroidAllyCore
             lease=try ScrcpyPortLease.acquire()
             guard let lease else {throw BridgeError.message("No audio transport port available")}
             try Self.writeReceipt(Receipt(token:token,ownerPID:getpid(),supervisorPID:0,route:route,phase:.starting),receiptURL)
-            FileManager.default.createFile(atPath:log.path,contents:nil,attributes:[.posixPermissions:0o600])
-            output=try FileHandle(forWritingTo:log)
-            let process=Process(); child=process
+            let output = try DeviceAudioTranscript(log: log)
+            transcript = output
+            let process=Process()
             process.executableURL=URL(fileURLWithPath:supervisor)
             process.arguments=["--parent",String(getpid())] + (aliasLease?.supervisorArguments ?? []) + ["--owner-lock",lock.path,"--owner-token",token,"--failure-file",failureURL.path,"--failure-tag",failureTag,"--terminal-output","1","--adb",toolchain.adb,"--serial",serial,"--forward","tcp:\(lease.port)","--forward-remote","localabstract:scrcpy_\(scid)","--remote","/data/local/tmp/droidally-audio-\(scid).jar","--",toolchain.audioClient]+Self.arguments(serial:serial,route:route,port:lease.port)
             var environment=ProcessInfo.processInfo.environment.merging(toolchain.environment) {$1}
             environment["DROIDALLY_AUDIO_SCID"]=scid
             process.environment=environment
-            process.standardInput=lease.inheritedInput; process.standardOutput=output; process.standardError=output
-            try process.run()
+            process.standardInput=lease.inheritedInput
+            process.standardOutput = output.pipe
+            process.standardError = output.pipe
+            do {
+                defer { output.finishLaunching() }
+                try process.run()
+            }
+            child = process
             try Self.writeReceipt(Receipt(token:token,ownerPID:getpid(),supervisorPID:process.processIdentifier,route:route,phase:.starting),receiptURL)
             let deadline=ProcessInfo.processInfo.systemUptime+startupTimeout
             var ready=false
             while !Task.isCancelled && !closing && active.contains(serial) && connected.contains(serial) && revisions[serial,default:0]==revision {
-                let text=try await Self.readLog(log)
+                let observation = await output.poll(starting: !ready)
                 try Task.checkCancellation()
                 guard !closing,active.contains(serial),connected.contains(serial),revisions[serial,default:0]==revision else {break}
-                if text.contains("\"event\":\"supervisor_failure_latched\"") {throw BridgeError.message("A previous device audio attempt failed. Retry or choose Phone.")}
-                if text.contains("\"event\":\"supervisor_owner_busy\"") {
+                if observation.latched {throw BridgeError.message("A previous device audio attempt failed. Retry or choose Phone.")}
+                if observation.busy {
                     let other=(try? Self.ownerReceipt(directory: directory, key: key))?.receipt
                     showSharedOwner(other, serial: serial, requested: route)
                     outcome = .shared; break
                 }
-                if !ownReceipt && text.contains("\"event\":\"supervisor_owner_acquired\"") {
+                guard process.isRunning else {
+                    throw BridgeError.message(Self.failureMessage(await output.diagnostics(), route: route))
+                }
+                if !ownReceipt && observation.acquired {
                     try Self.writeReceipt(Receipt(token:token,ownerPID:getpid(),supervisorPID:process.processIdentifier,route:route,phase:.starting),receiptURL)
                     ownReceipt=true
                 }
-                if !ready && ownReceipt && Self.hasInitializedOutput(text) {
+                if !ready && ownReceipt && observation.ready {
                     ready=true
                     try Self.writeReceipt(Receipt(token:token,ownerPID:getpid(),supervisorPID:process.processIdentifier,route:route,phase:.ready),receiptURL)
                     set(serial,route,.ready,route == .mac ? "Mac audio output initialized. Applies to all device audio; audibility depends on Android audio and Mac volume." : "Mac + Phone output initialized. Android apps may refuse playback capture.")
                 }
-                guard process.isRunning else {throw BridgeError.message(Self.failureMessage(text,route:route))}
+                if !ready && observation.exceeded {throw BridgeError.message("Audio diagnostics exceeded the bounded startup log size. Retry or choose Phone.")}
                 if ready && !outputAvailable() {throw BridgeError.message("Mac audio output disappeared. Select a Sound output and Retry, or choose Phone.")}
                 if !ready && ProcessInfo.processInfo.systemUptime>=deadline {throw BridgeError.message("Audio output did not initialize within \(Int(startupTimeout)) seconds. Check Android audio permission/device state and Mac Sound output, then Retry, or choose Phone.")}
                 try await Task.sleep(nanoseconds:ready ? 500_000_000 : 100_000_000)
@@ -497,15 +506,14 @@ import DroidAllyCore
         // The supervisor forwards a single stop reason to its cleanup guard.
         // A normal termination after SIGUSR1 can suppress the shared failure latch.
         if let child { await Self.drain(child, signal: failureMessage == nil ? SIGTERM : SIGUSR1) }
+        let diagnostics = await transcript?.finish() ?? ""
         if let failureMessage {
-            let diagnostics=(try? await Self.readLog(log)) ?? ""
             let artifactsDirectory=directory
             var reported=failureMessage
             do {try await Task.detached {try DeviceAudioArtifacts.saveFailure(artifactsDirectory,token:token,text:failureMessage+"\n"+diagnostics)}.value}
             catch {reported += " The diagnostic log could not be retained: \(error.localizedDescription)"}
             if !closing,!Task.isCancelled,revisions[serial,default:0]==revision {set(serial,route,.failed,reported)}
         }
-        try? output?.close()
         // Keep the inherited port pinned until the supervisor finishes cleanup.
         withExtendedLifetime(lease) {}
         withExtendedLifetime(aliasLease) {}
@@ -519,10 +527,22 @@ import DroidAllyCore
     nonisolated static func hasInitializedOutput(_ text:String)->Bool {
         let input=Array(text.utf8)
         guard input.count<=262_144 else {return false}
-        var output=[UInt8]();output.reserveCapacity(input.count)
+        var line=[UInt8]()
+        let marker = "INFO: DROIDALLY_AUDIO_OUTPUT_READY"
         var index=0
         while index<input.count {
-            guard input[index]==0x1b else {output.append(input[index]);index+=1;continue}
+            guard input[index]==0x1b else {
+                if input[index] == 0x0a {
+                    if String(decoding: line, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines) == marker {
+                        return true
+                    }
+                    line.removeAll(keepingCapacity: true)
+                } else {
+                    line.append(input[index])
+                }
+                index += 1
+                continue
+            }
             guard index+1<input.count else {return false}
             if input[index+1]==0x5d { // OSC: BEL or ESC backslash terminator
                 index+=2
@@ -541,24 +561,13 @@ import DroidAllyCore
                 index+=1
             } else {return false}
         }
-        let normalized=String(decoding:output,as:UTF8.self)
-        return normalized.components(separatedBy:"\n").dropLast().contains {
-            $0.trimmingCharacters(in:.whitespacesAndNewlines)=="INFO: DROIDALLY_AUDIO_OUTPUT_READY"
-        }
+        return false
     }
     nonisolated public static func arguments(serial:String,route:DeviceAudioRoute,port:UInt16)->[String] {
         guard route != .phone else {return []}
         var args=["--serial",serial,"--port",String(port),"--force-adb-forward","--no-video","--no-control","--no-window","--no-power-on","--require-audio","--audio-codec=raw"]
         args += route == .macAndPhone ? ["--audio-source=playback","--audio-dup"] : ["--audio-source=output"]
         return args
-    }
-    private static func readLog(_ url:URL) async throws ->String {
-        try await Task.detached {
-            let handle=try FileHandle(forReadingFrom:url);defer {try? handle.close()}
-            let bytes=try handle.read(upToCount:262_145) ?? Data()
-            guard bytes.count<=262_144 else {throw BridgeError.message("Audio diagnostics exceeded the bounded log size. Retry or choose Phone.")}
-            return String(decoding:bytes,as:UTF8.self)
-        }.value
     }
     nonisolated private static func ownerReceipt(directory: URL, key: String) throws ->(busy:Bool,receipt:Receipt?) {
         let path=directory.appendingPathComponent(key+".lock")

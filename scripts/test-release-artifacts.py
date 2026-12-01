@@ -138,6 +138,11 @@ class ReleaseArtifactTests(unittest.TestCase):
         original_dmg, original_zip = self.make_archives(candidate, version)
         different_dmg, different_zip = self.make_archives(other, version)
         shortcut_free_dmg, _ = self.make_archives(missing_shortcut, version, applications_target=None)
+        wrong_shortcut_dmg, _ = self.make_archives(self.make_app('wrong-shortcut', 'cohort one', version), version,
+                                                   applications_target='/Users/Shared')
+        extra_images = [self.make_archives(self.make_app(case, 'cohort one', version), version, extra_file=filename)[0]
+                        for case, filename in [('extra-visible', 'Extra Install Instructions.txt'),
+                                               ('extra-hidden', '.extra-install-instructions')]]
         manifest, evidence = self.root / 'release-manifest.json', self.root / 'evidence.json'
 
         def create(dmg, archive):
@@ -150,9 +155,11 @@ class ReleaseArtifactTests(unittest.TestCase):
             (different_dmg, original_zip, 'DMG app differs from the signed candidate'),
             (original_dmg, different_zip, 'ZIP app differs from the signed candidate'),
             (shortcut_free_dmg, original_zip, 'DMG is missing its Applications installation shortcut'),
+            (wrong_shortcut_dmg, original_zip, 'DMG is missing its Applications installation shortcut'),
+            *((dmg, original_zip, 'DMG must contain only DroidAlly.app') for dmg in extra_images),
         )
         for dmg, archive, problem in invalid:
-            with self.subTest(problem=problem):
+            with self.subTest(dmg=dmg, archive=archive, problem=problem):
                 result = create(dmg, archive)
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn(problem, result.stderr)
@@ -315,7 +322,7 @@ class ReleaseArtifactTests(unittest.TestCase):
             os.umask(mask)
         return app, executable, info
 
-    def make_archives(self, app, version, applications_target='/Applications'):
+    def make_archives(self, app, version, *, applications_target='/Applications', extra_file=None):
         output = app.parent / 'archives'
         output.mkdir()
         staging = app.parent / 'volume'
@@ -323,6 +330,8 @@ class ReleaseArtifactTests(unittest.TestCase):
         run(['/usr/bin/ditto', app, staging / APP_NAME])
         if applications_target is not None:
             (staging / 'Applications').symlink_to(applications_target)
+        if extra_file is not None:
+            (staging / extra_file).write_text('Unexpected disk-image root fixture.\n')
         dmg, archive = (output / f'DroidAlly-{version}-arm64.{kind}' for kind in ('dmg', 'zip'))
         run(['/usr/bin/hdiutil', 'create', '-srcfolder', staging, '-format', 'UDZO', dmg])
         run(['/usr/bin/ditto', '-c', '-k', '--sequesterRsrc', '--keepParent', app, archive])

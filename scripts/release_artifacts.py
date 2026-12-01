@@ -192,6 +192,8 @@ def mounted_app(dmg):
             applications = mount / 'Applications'
             if not applications.is_symlink() or os.readlink(applications) != '/Applications':
                 raise ValueError('DMG is missing its Applications installation shortcut')
+            if {entry.name for entry in mount.iterdir()} != {APP_NAME, 'Applications'}:
+                raise ValueError('DMG must contain only DroidAlly.app and the Applications installation shortcut')
             yield mount / APP_NAME
         finally:
             run(['/usr/bin/hdiutil', 'detach', mount])
