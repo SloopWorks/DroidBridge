@@ -4,9 +4,20 @@ import Darwin
 public final class CompanionBrokerService: NSObject, NSXPCListenerDelegate {
     private let engine: CompanionBrokerEngine
     private let testNonce: String?
-    public override convenience init() { self.init(directory: CompanionBrokerIPC.directory) }
-    public init(directory: URL, nonce: String? = nil, automaticReconnect: Bool = true, managedPaths: ManagedAppsPaths = .userDefault) {
-        engine = CompanionBrokerEngine(directory: directory, automaticReconnect: automaticReconnect, managedPaths: managedPaths); testNonce = nonce
+    public override convenience init() {
+        self.init(
+            directory: CompanionBrokerIPC.directory, nonce: nil, automaticReconnect: true,
+            managedPaths: .userDefault, betaAccess: BetaAccessPackagedPolicy.makeBroker()
+        )
+    }
+    public convenience init(directory: URL, nonce: String? = nil, automaticReconnect: Bool = true, managedPaths: ManagedAppsPaths = .userDefault) {
+        self.init(directory: directory, nonce: nonce, automaticReconnect: automaticReconnect, managedPaths: managedPaths, betaAccess: .unrestricted())
+    }
+    init(directory: URL, nonce: String?, automaticReconnect: Bool, managedPaths: ManagedAppsPaths, betaAccess: BetaBrokerAccess) {
+        engine = CompanionBrokerEngine(
+            directory: directory, automaticReconnect: automaticReconnect, managedPaths: managedPaths, betaAccess: betaAccess
+        )
+        testNonce = nonce
         super.init()
         Task { await engine.start() }
     }
@@ -203,13 +214,21 @@ public actor CompanionBrokerEngine {
     private let catalog: ManagedAppCatalog
     private let directory: URL
     private let automaticReconnect: Bool
+    private let betaAccess: BetaBrokerAccess
     private var initialized = false
     private var ownerLease: Int32 = -1
     #if DEBUG
     private var testingHooks:CompanionBrokerTestingHooks?
-    init(directory:URL,automaticReconnect:Bool=false,managedPaths:ManagedAppsPaths,testingHooks:CompanionBrokerTestingHooks) {self.directory=directory;self.automaticReconnect=automaticReconnect;catalog=ManagedAppCatalog(paths:managedPaths);self.testingHooks=testingHooks}
+    init(directory:URL,automaticReconnect:Bool=false,managedPaths:ManagedAppsPaths,testingHooks:CompanionBrokerTestingHooks) {self.directory=directory;self.automaticReconnect=automaticReconnect;catalog=ManagedAppCatalog(paths:managedPaths);self.testingHooks=testingHooks;betaAccess = .unrestricted()}
     #endif
-    public init(directory: URL = CompanionBrokerIPC.directory, automaticReconnect: Bool = true, managedPaths: ManagedAppsPaths = .userDefault) { self.directory = directory; self.automaticReconnect = automaticReconnect; catalog = ManagedAppCatalog(paths: managedPaths) }
+    public init(directory: URL = CompanionBrokerIPC.directory, automaticReconnect: Bool = true, managedPaths: ManagedAppsPaths = .userDefault) {
+        self.directory = directory; self.automaticReconnect = automaticReconnect; catalog = ManagedAppCatalog(paths: managedPaths)
+        betaAccess = .unrestricted()
+    }
+    init(directory: URL, automaticReconnect: Bool, managedPaths: ManagedAppsPaths, betaAccess: BetaBrokerAccess) {
+        self.directory = directory; self.automaticReconnect = automaticReconnect; catalog = ManagedAppCatalog(paths: managedPaths)
+        self.betaAccess = betaAccess
+    }
     private var storageURL: URL { directory.appendingPathComponent("state.json") }
     public func start() async {
         do {
@@ -247,6 +266,7 @@ public actor CompanionBrokerEngine {
     }
     public func shutdown() async {
         stopping = true
+        await betaAccess.shutdown()
         let background = Array(phoneMaintenance.values) + Array(reconnecting.values)
         maintenance?.cancel(); discovery?.cancel()
         for task in background { task.cancel() }
@@ -308,6 +328,9 @@ public actor CompanionBrokerEngine {
         return result
     }
     private static func remembersRequest(_ input: CompanionBrokerRequest) -> Bool {
+        // Admission is current authority, and browser callbacks contain a
+        // single-use code. Neither belongs in the general IPC receipt cache.
+        if BetaBrokerOperation(rawValue: input.operation) != nil { return false }
         if let action = BrokerTransferAction.resolve(input.operation, payload: input.payload) {
             return action != .chunk && action != .download && (input.operation != "transfer_scoped" || !action.isRead)
         }
@@ -326,6 +349,9 @@ public actor CompanionBrokerEngine {
         }
     }
     private func perform(_ operation: String, _ p: [String: CompanionJSON], requestID: UUID, owner: CompanionBrokerOwner) async throws -> [String: CompanionJSON] {
+        if let operation = BetaBrokerOperation(rawValue: operation) {
+            return try await betaAccess.exchange(operation, p, requestID: requestID, process: owner)
+        }
         if operation == "status" { return status() }
         if operation == "host_register" {
             let path = try string(p, "app_path")
@@ -335,7 +361,13 @@ public actor CompanionBrokerEngine {
             storage.hostApplication = host
             try persist(); return ["status": .string("registered")]
         }
-        if operation == "cancel" { let id = try uuid(p, "request_id"); cancelled.insert(UUID(uuidString: id)!); if cancelled.count > 512, let oldest = cancelled.first { cancelled.remove(oldest) }; return ["status": .string("cancellation_requested")] }
+        if operation == "cancel" {
+            let id = UUID(uuidString: try uuid(p, "request_id"))!
+            cancelled.insert(id)
+            if cancelled.count > 512, let oldest = cancelled.first { cancelled.remove(oldest) }
+            await betaAccess.cancelStartRequest(id, process: owner)
+            return ["status": .string("cancellation_requested")]
+        }
         if operation == "connect" || operation == "retry" { return try await connect(serial: string(p, "serial")) }
         if operation == "begin_pair" { return try await beginPair(p) }
         if operation == "poll_pair" { return try await pollPair(p) }

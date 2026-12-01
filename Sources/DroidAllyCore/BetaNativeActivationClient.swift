@@ -122,7 +122,7 @@ public struct BetaNativeFlow: Sendable, CustomStringConvertible {
     fileprivate let state: String
     fileprivate let installation: String
     fileprivate let build: UInt64
-    fileprivate let deadline: ContinuousClock.Instant
+    let deadline: ContinuousClock.Instant
 
     public var description: String { "DroidAlly beta browser flow" }
 }
@@ -294,7 +294,7 @@ public struct BetaNativeActivationClient: Sendable {
                 status, activationID: attempt.activationID, installation: identity, requestID: attempt.context.requestID,
                 minimumRevision: minimumRevision, clock: clock
             )
-            return .denied(BetaNativeDenial(status: decision, serverTime: max(reply.serverTime, persistedServerTime ?? 0)))
+            return .denied(BetaNativeDenial(status: decision, serverTime: try clock.effectiveTime()))
         }
         return .grant(try await verifiedGrant(
             reply, expectedActivationID: attempt.activationID, persistedServerTime: persistedServerTime,
@@ -370,7 +370,7 @@ public struct BetaNativeActivationClient: Sendable {
         }
         return BetaNativeGrant(
             lease: lease, compactLease: compact, refreshAfter: refreshAfter,
-            serverTime: max(reply.serverTime, persistedServerTime ?? 0)
+            serverTime: try clock.effectiveTime()
         )
     }
 
@@ -440,11 +440,11 @@ public struct BetaNativeActivationClient: Sendable {
         }
     }
 
-    private static func isBinary(_ value: String, length: Int) -> Bool {
+    static func isBinary(_ value: String, length: Int) -> Bool {
         value.utf8.count == (length * 4 + 2) / 3 && decodeBase64URL(value)?.count == length
     }
 
-    private static func isLoopbackCallback(_ url: URL) -> Bool {
+    static func isLoopbackCallback(_ url: URL) -> Bool {
         guard let port = url.port, (1_024...65_535).contains(port) else { return false }
         return url.absoluteString == "http://127.0.0.1:\(port)" + Self.callbackPath
     }

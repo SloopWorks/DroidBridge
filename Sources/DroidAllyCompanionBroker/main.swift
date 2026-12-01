@@ -2,6 +2,12 @@ import Foundation
 import Darwin
 import DroidAllyCore
 
+let arguments = Array(CommandLine.arguments.dropFirst())
+if arguments.contains("--check-beta-package") {
+    let valid = arguments.count == 2 && arguments[0] == "--check-beta-package"
+        && BetaAccessPackagedPolicy.validatesPackage(build: arguments[1])
+    exit(valid ? 0 : 78)
+}
 if CommandLine.arguments.contains("--version") {
     print("DroidAllyCompanionBroker protocol 1")
     exit(0)

@@ -105,6 +105,9 @@ public actor CompanionBrokerIPCClient {
         guard bytes.count <= CompanionBrokerIPC.maximumBytes else { throw CompanionBoundaryError("payload_too_large", "Companion operation exceeds its byte limit.") }
         if connection == nil {
             let c = NSXPCConnection(machServiceName: serviceName)
+            if BetaAccessPackagedPolicy.requiresActivation {
+                c.setCodeSigningRequirement(BetaAccessPackagedPolicy.brokerSigningRequirement)
+            }
             c.remoteObjectInterface = NSXPCInterface(with: CompanionBrokerXPCProtocol.self)
             let generation = UUID(); connectionGeneration = generation
             c.interruptionHandler = { [weak self] in Task { await self?.clearConnection(generation) } }
@@ -147,6 +150,73 @@ public actor CompanionBrokerIPCClient {
     private func clearConnection(_ generation: UUID) { if connectionGeneration == generation { connection?.invalidate(); connection = nil; connectionGeneration = UUID() } }
     public func invalidate() { connection?.invalidate(); connection = nil; connectionGeneration = UUID() }
 }
+
+extension CompanionBrokerIPCClient {
+    public func betaAccessStatus() async throws -> BetaAccessSnapshot {
+        try await betaSnapshot(.status)
+    }
+
+    public func betaAdmitSession() async throws -> BetaAccessSnapshot {
+        try await betaSnapshot(.admit)
+    }
+
+    public func betaStartActivation(callbackURL: URL) async throws -> BetaActivationStart {
+        let reply = try await request(
+            operation: BetaBrokerOperation.start.rawValue, payload: ["callback_url": .string(callbackURL.absoluteString)]
+        )
+        guard Set(reply.data.keys) == ["flow_id", "authorization_url", "expires_at"],
+              let rawID = reply.data["flow_id"]?.string, let id = UUID(uuidString: rawID),
+              let rawURL = reply.data["authorization_url"]?.string, rawURL.utf8.count <= 128,
+              let url = URL(string: rawURL), url.absoluteString == rawURL,
+              let components = URLComponents(url: url, resolvingAgainstBaseURL: false),
+              let flow = components.queryItems?.first?.value,
+              BetaNativeActivationClient.isBinary(flow, length: 16),
+              rawURL == BetaNativeActivationClient.origin + "/droidally/beta/activate?flow=" + flow,
+              let expiresAt = betaUnixTime(reply.data["expires_at"])
+        else { throw invalidBetaReply }
+        return .init(flowID: id, authorizationURL: url, expiresAt: expiresAt)
+    }
+
+    public func betaFinishActivation(flowID: UUID, callbackURL: URL) async throws -> BetaAccessSnapshot {
+        try await betaSnapshot(.finish, fields: [
+            "flow_id": .string(flowID.uuidString), "callback_url": .string(callbackURL.absoluteString),
+        ])
+    }
+
+    public func betaCancelActivation(flowID: UUID) async throws {
+        let reply = try await request(
+            operation: BetaBrokerOperation.cancel.rawValue, payload: ["flow_id": .string(flowID.uuidString)]
+        )
+        guard reply.data.isEmpty else { throw invalidBetaReply }
+    }
+
+    private func betaSnapshot(
+        _ operation: BetaBrokerOperation, fields: [String: CompanionJSON] = [:]
+    ) async throws -> BetaAccessSnapshot {
+        let reply = try await request(operation: operation.rawValue, payload: fields)
+        guard let raw = reply.data["state"]?.string, let state = BetaAccessState(rawValue: raw) else {
+            throw invalidBetaReply
+        }
+        if state == .active {
+            guard reply.data.count == 2, let expiresAt = betaUnixTime(reply.data["expires_at"]) else {
+                throw invalidBetaReply
+            }
+            return .init(state, expiresAt: expiresAt)
+        }
+        guard reply.data.count == 1 else { throw invalidBetaReply }
+        return .init(state)
+    }
+
+    private func betaUnixTime(_ value: CompanionJSON?) -> UInt64? {
+        guard let number = value?.number, (1...9_007_199_254_740_991).contains(number) else { return nil }
+        return UInt64(exactly: number)
+    }
+
+    private var invalidBetaReply: CompanionBoundaryError {
+        .init("invalid_beta_reply", "The Mac could not verify the DroidAlly activation status.", retryable: true)
+    }
+}
+
 private final class CompanionBrokerReplyGate: @unchecked Sendable {
     private let lock = NSLock()
     private var continuation: CheckedContinuation<Data, Error>?

@@ -84,7 +84,7 @@ public struct BetaLeaseClock: Sendable {
         self.currentBootAnchor = currentBootAnchor
     }
 
-    fileprivate func effectiveTime() throws -> UInt64 {
+    func effectiveTime() throws -> UInt64 {
         let highWater = persistedServerTime ?? 0
         guard highWater <= maximumJSONInteger else { throw BetaLeaseError.clockRequiresOnlineValidation }
 
