@@ -10,6 +10,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     }
 
     var launcher: LauncherController!
+    private var desktopUpdates: DesktopUpdateController?
     let audioMenu = NSMenu(title:"Audio")
     private let screenMenuStatus = NSMenuItem(title: "Connect and select an Android device.", action: nil, keyEquivalent: "")
     lazy var devicesMenu: NSMenu = {
@@ -104,6 +105,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         menu.addItem(helpItem);NSApp.helpMenu=help
         NSApp.mainMenu = menu
         if launcher == nil { launcher = LauncherController() }
+        if !launcher.isWrapper {
+            desktopUpdates = DesktopUpdateController()
+            appMenu.insertItem(withTitle: "Check for Updates…", action: #selector(checkForUpdates(_:)), keyEquivalent: "", at: 1).target = self
+        }
         if !launcher.prepareWrapperLaunch() { launcher.showWindow(nil) }
         DesktopUsage.shared.start(isWrapper: launcher.isWrapper)
         NSApp.activate(ignoringOtherApps: true)
@@ -129,6 +134,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         }
     }
     func validateMenuItem(_ item:NSMenuItem)->Bool {
+        if item.action == #selector(checkForUpdates(_:)) {
+            let checking = desktopUpdates?.isChecking == true
+            item.title = checking ? "Checking for Updates…" : "Check for Updates…"
+            return desktopUpdates != nil && !checking && !terminating
+        }
         if item.action == #selector(openQuickAccess) {
             guard let launcher else { return false }
             let opening = launcher.quickAccess.isOpening
@@ -162,6 +172,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     @objc func showDiagnostics() {launcher?.showWorkspace(.diagnostics)}
     @objc func openLogs() {launcher?.openDiagnostics()}
     @objc func showReleaseInformation() {launcher?.showWorkspace(.delivery)}
+    @objc func checkForUpdates(_ sender: Any?) {
+        guard !terminating else { return }
+        desktopUpdates?.check(presentingOn: launcher?.window)
+    }
     @objc func performTaskCommand(_ item:NSMenuItem) {guard launcher?.window?.isKeyWindow == true,let raw=item.representedObject as? String,let command=CompanionTaskCommand(rawValue:raw) else {return};launcher?.companion.windowController?.perform(command)}
     @objc func showHelp() {DesktopSettingsWindowController.openResource("README",extension:"md")}
     @objc func showPrivacy() {DesktopSettingsWindowController.openResource("PRIVACY",extension:"md")}
@@ -239,6 +253,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         guard !terminating else { return .terminateLater }
         terminating = true
+        desktopUpdates?.cancel()
         DesktopUsage.shared.stop()
         Task { @MainActor in
             await launcher?.shutdownAndWait()

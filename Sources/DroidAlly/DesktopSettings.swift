@@ -117,7 +117,9 @@ import DroidAllyCore
             ClosureButton(title: "Third-Party Notices…") { Self.openNotices() },
             ClosureButton(title: "Support…") { Self.openSupport() },
             ClosureButton(title: "Release Information…") { [weak launcher] in launcher?.showWorkspace(.delivery) },
-            note("Updates use a manual download from the official release page. Review the version and installation instructions before updating.")
+            note(launcher.isWrapper
+                 ? "Open the main DroidAlly app to check for updates."
+                 : "Choose Check for Updates from the DroidAlly menu to find a newer installer. Installation is manual.")
         ]))
         window.contentViewController = tabs; window.center()
         tabs.selectionChanged = { [weak self] index in
