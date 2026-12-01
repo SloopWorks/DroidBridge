@@ -118,14 +118,14 @@ public actor CompanionBrokerIPCClient {
         let gate = CompanionBrokerReplyGate()
         let output: Data = try await withTaskCancellationHandler(operation: {
             try await withCheckedThrowingContinuation { continuation in
-                gate.install(continuation)
+                guard gate.install(continuation) else { return }
                 let proxy = connection.remoteObjectProxyWithErrorHandler { _ in gate.fail() } as? CompanionBrokerXPCProtocol
                 guard let proxy else { gate.fail(); return }
                 proxy.exchange(bytes) { gate.finish($0) }
                 DispatchQueue.global().asyncAfter(deadline: .now() + 35) { gate.fail() }
             }
         }, onCancel: {
-            gate.cancel()
+            guard gate.cancel() else { return }
             Task.detached { [weak self] in _ = try? await self?.request(operation: "cancel", payload: ["request_id": .string(requestID.uuidString)]) }
         })
         guard output.count <= CompanionBrokerIPC.maximumBytes else { throw CompanionBoundaryError("response_too_large", "Companion service response exceeds its byte limit.") }
@@ -217,17 +217,31 @@ extension CompanionBrokerIPCClient {
     }
 }
 
-private final class CompanionBrokerReplyGate: @unchecked Sendable {
+final class CompanionBrokerReplyGate: @unchecked Sendable {
     private let lock = NSLock()
     private var continuation: CheckedContinuation<Data, Error>?
     private var completed = false
-    private var cancellation = false
-    func install(_ value: CheckedContinuation<Data, Error>) {
+    func install(_ value: CheckedContinuation<Data, Error>) -> Bool {
         lock.lock()
-        if completed { lock.unlock(); value.resume(throwing: CancellationError()); return }
-        continuation = value; lock.unlock()
+        guard !completed else {
+            lock.unlock()
+            value.resume(throwing: CancellationError())
+            return false
+        }
+        continuation = value
+        lock.unlock()
+        return true
     }
     func finish(_ data: Data) { lock.lock(); guard !completed else { lock.unlock(); return }; completed = true; let c = continuation; continuation = nil; lock.unlock(); c?.resume(returning: data) }
     func fail() { lock.lock(); guard !completed else { lock.unlock(); return }; completed = true; let c = continuation; continuation = nil; lock.unlock(); c?.resume(throwing: CompanionBoundaryError("broker_unavailable", "Companion service did not respond. Retry the connection.", retryable: true)) }
-    func cancel() { lock.lock(); guard !completed else { lock.unlock(); return }; completed = true; cancellation = true; let c = continuation; continuation = nil; lock.unlock(); c?.resume(throwing: CancellationError()) }
+    func cancel() -> Bool {
+        lock.lock()
+        guard !completed else { lock.unlock(); return false }
+        completed = true
+        let value = continuation
+        continuation = nil
+        lock.unlock()
+        value?.resume(throwing: CancellationError())
+        return value != nil
+    }
 }

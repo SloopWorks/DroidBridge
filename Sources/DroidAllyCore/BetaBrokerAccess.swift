@@ -83,6 +83,12 @@ enum BetaBrokerOperation: String {
 }
 
 actor BetaBrokerAccess {
+    private struct CancelledStart {
+        let requestID: UUID
+        let process: CompanionBrokerOwner
+        let expires: ContinuousClock.Instant
+    }
+
     private struct PendingFlow {
         let id: UUID
         let requestID: UUID
@@ -101,6 +107,7 @@ actor BetaBrokerAccess {
     private let transport: (any BetaNativeActivationTransport)?
     private let idleState: BetaAccessState
     private var pending: PendingFlow?
+    private var cancelledStarts: [CancelledStart] = []
     private var flowExpiry: Task<Void, Never>?
     private var renewal: Task<Void, Never>?
     private var retryRenewalAfter: ContinuousClock.Instant?
@@ -124,6 +131,7 @@ actor BetaBrokerAccess {
     func shutdown() async {
         stopped = true
         clearFlow()
+        cancelledStarts.removeAll()
         renewal?.cancel()
         await renewal?.value
     }
@@ -152,6 +160,15 @@ actor BetaBrokerAccess {
     }
 
     func cancelStartRequest(_ requestID: UUID, process: CompanionBrokerOwner) {
+        guard !stopped, owner != nil else { return }
+        let now = ContinuousClock.now
+        cancelledStarts.removeAll { $0.expires <= now }
+        if !cancelledStarts.contains(where: { $0.requestID == requestID && $0.process == process }) {
+            // XPC dispatch can deliver cancellation ahead of an already sent
+            // start. Keep a short, process-bound fence through the IPC timeout.
+            if cancelledStarts.count == 128 { cancelledStarts.removeFirst() }
+            cancelledStarts.append(.init(requestID: requestID, process: process, expires: now.advanced(by: .seconds(35))))
+        }
         if let flow = pending, flow.requestID == requestID, flow.process == process, !flow.committing {
             clearFlow()
         }
@@ -243,6 +260,11 @@ actor BetaBrokerAccess {
         callbackURL: URL, requestID: UUID, process: CompanionBrokerOwner
     ) async throws -> BetaActivationStart {
         guard !stopped, let owner, let transport else { throw accessUnavailable }
+        let now = ContinuousClock.now
+        cancelledStarts.removeAll { $0.expires <= now }
+        guard !cancelledStarts.contains(where: { $0.requestID == requestID && $0.process == process }) else {
+            throw CompanionBoundaryError("beta_activation_cancelled", "The DroidAlly activation was cancelled.")
+        }
         guard BetaNativeActivationClient.isLoopbackCallback(callbackURL) else { throw callbackInvalid }
         discardStaleFlow()
         if let current = pending {

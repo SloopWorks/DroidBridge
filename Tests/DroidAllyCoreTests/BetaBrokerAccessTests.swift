@@ -32,13 +32,33 @@ final class BetaBrokerAccessTests: XCTestCase {
         let statusID = UUID()
         let first = try await awaitBrokerStart(client, requestID: statusID)
         XCTAssertEqual(first.data, ["state": .string("activation_required")])
+        let cancelledStart = UUID()
+        _ = try await client.request(operation: "cancel", payload: ["request_id": .string(cancelledStart.uuidString)])
+        let cancelledCallback = "http://127.0.0.1:49152/droidally/callback"
+        await expectFailure("beta_activation_cancelled") {
+            try await client.request(
+                operation: BetaBrokerOperation.start.rawValue,
+                payload: ["callback_url": .string(cancelledCallback)], requestID: cancelledStart
+            )
+        }
+        let dispatchedFlows = await wire.flowRequests()
+        XCTAssertEqual(dispatchedFlows, 0)
         await expectFailure("beta_callback_invalid") {
             try await client.betaStartActivation(callbackURL: URL(string: "http://localhost:49151/droidally/callback")!)
         }
+        let unknownProcess = CompanionBrokerOwner(pid: getpid(), start: 0)
+        let unrelatedCancellation = UUID()
+        await broker.cancelStartRequest(unrelatedCancellation, process: unknownProcess)
+        let start = try await client.request(
+            operation: BetaBrokerOperation.start.rawValue,
+            payload: ["callback_url": .string(BetaBrokerWireFixture.redirect.absoluteString)],
+            requestID: unrelatedCancellation
+        )
+        let actualFlowID = try XCTUnwrap(start.data["flow_id"]?.string)
         let flow = try await client.betaStartActivation(callbackURL: BetaBrokerWireFixture.redirect)
+        XCTAssertEqual(flow.flowID.uuidString, actualFlowID)
         XCTAssertTrue(flow.authorizationURL.absoluteString.hasPrefix("https://sloopworks.com/droidally/beta/activate?flow="))
         let callback = try await wire.callback()
-        let unknownProcess = CompanionBrokerOwner(pid: getpid(), start: 0)
         let pendingFields: [String: CompanionJSON] = [
             "flow_id": .string(flow.flowID.uuidString), "callback_url": .string(callback.absoluteString),
         ]
@@ -71,6 +91,22 @@ final class BetaBrokerAccessTests: XCTestCase {
         let refused = try await client.betaAdmitSession()
         XCTAssertEqual(refused.state, .revoked)
         await service.shutdown()
+    }
+
+    func testClientReplyGateRefusesDispatchAfterCancellationBeforeInstall() async throws {
+        let gate = CompanionBrokerReplyGate()
+        XCTAssertFalse(gate.cancel(), "An unsent request does not need an XPC cancellation")
+        do {
+            let _: Data = try await withCheckedThrowingContinuation { continuation in
+                if gate.install(continuation) {
+                    XCTFail("A canceled request would dispatch to the XPC endpoint")
+                    gate.finish(Data())
+                }
+            }
+            XCTFail("Cancellation returned an IPC reply")
+        } catch {
+            XCTAssertTrue(error is CancellationError)
+        }
     }
 
     func testDefaultPackagedPolicyUsesNoCredentialsOrNetworkAndRequirementParses() async throws {
@@ -140,6 +176,7 @@ private actor BetaBrokerWireFixture: BetaNativeActivationTransport {
     private let code = encodeBase64URL(Data(repeating: 5, count: 32))
     private var install: String?
     private var state: String?
+    private var flows = 0
     private var activationBodies: [Data] = []
     private var renewalRoutes: [String] = []
 
@@ -150,6 +187,7 @@ private actor BetaBrokerWireFixture: BetaNativeActivationTransport {
         return URL(string: Self.redirect.absoluteString + "?code=" + code + "&state=" + (badState ? nonce : actual))!
     }
     func activationRequests() -> [Data] { activationBodies }
+    func flowRequests() -> Int { flows }
     func renewalRequests() -> [String] { renewalRoutes }
 
     func send(_ request: URLRequest) async throws -> BetaNativeHTTPResponse {
@@ -161,6 +199,7 @@ private actor BetaBrokerWireFixture: BetaNativeActivationTransport {
         var status = 200
         switch url.lastPathComponent {
         case "flows":
+            flows += 1
             state = try XCTUnwrap(input["state"] as? String)
             let raw = try XCTUnwrap(input["installation_public_key"] as? String)
             let publicKey = try XCTUnwrap(decodeBase64URL(raw))
