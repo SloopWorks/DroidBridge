@@ -11,6 +11,7 @@ from pathlib import Path
 import plistlib
 import re
 import secrets
+import socket
 import stat
 import subprocess
 import tempfile
@@ -26,6 +27,8 @@ OBSERVER_MODES = ('injected', 'native', 'paired')
 NATIVE_OBSERVER = 'native_appkit_v1'
 NATIVE_TOKEN = re.compile(r'[0-9a-f]{32}')
 ADB_ENDPOINT_OVERRIDES = ('ADB_SERVER_SOCKET', 'ANDROID_ADB_SERVER_ADDRESS', 'ANDROID_ADB_SERVER_PORT', 'ADB_SERVER_PORT')
+# The packaged android-tools 37.0.0 source pins ADB_SERVER_VERSION to 41.
+ADB_PROTOCOL_VERSION = 41
 
 
 def require(condition, message):
@@ -135,6 +138,54 @@ def adb_listener():
     return pid, identity
 
 
+def adb_server_protocol():
+    def read_exact(connection, count):
+        data = bytearray()
+        while len(data) < count:
+            chunk = connection.recv(count - len(data))
+            require(chunk, 'The existing shared ADB listener closed its version response early.')
+            data.extend(chunk)
+        return bytes(data)
+
+    try:
+        with socket.create_connection(('127.0.0.1', 5037), timeout=2) as connection:
+            # A host-only request on the existing socket cannot start ADB, kill
+            # the server, or select an Android transport.
+            connection.sendall(b'000chost:version')
+            require(read_exact(connection, 4) == b'OKAY' and read_exact(connection, 4) == b'0004',
+                    'The existing shared ADB listener did not supply a protocol version.')
+            version = read_exact(connection, 4)
+            require(re.fullmatch(rb'[0-9a-fA-F]{4}', version), 'The shared ADB protocol response is invalid.')
+            return int(version, 16)
+    except OSError as error:
+        raise RuntimeError('Cannot query the existing shared ADB protocol on localhost:5037.') from error
+
+
+def verify_adb_server(adb, environment):
+    listener = adb_listener()
+    version = adb_server_protocol()
+    require(adb_listener() == listener, 'The shared ADB listener changed during the protocol check.')
+    require(version == ADB_PROTOCOL_VERSION,
+            f'Shared ADB protocol {version} differs from the packaged protocol {ADB_PROTOCOL_VERSION}. '
+            'Use an already-running compatible ADB server before benchmarking.')
+    # `adb version` is a local command. Corroborate the pinned protocol in
+    # this particular bundle before permitting any server or device command.
+    local = subprocess.run([adb, 'version'], env=environment, text=True, check=True,
+                           capture_output=True, timeout=5).stdout
+    versions = re.findall(r'(?m)^Android Debug Bridge version 1\.0\.(\d+)\r?$', local)
+    require(len(versions) == 1 and int(versions[0]) == version,
+            'The selected ADB client does not match the existing server protocol. Use the verified packaged runtime.')
+    require(adb_listener() == listener, 'The shared ADB listener changed during client preflight.')
+    return listener
+
+
+def adb_on_existing_server(command, environment, listener, *, timeout=5, check=True, text=True):
+    require(adb_listener() == listener, 'The shared ADB listener changed before the Android command.')
+    result = subprocess.run(command, env=environment, text=text, check=check, capture_output=True, timeout=timeout)
+    require(adb_listener() == listener, 'The shared ADB listener changed during the Android command.')
+    return result
+
+
 def display_activities(output):
     displays = {}
     current = None
@@ -154,7 +205,7 @@ def display_activities(output):
 class AndroidGuard:
     def __init__(self, adb, serial, receipt, environment):
         self.adb, self.serial, self.receipt, self.environment = adb, serial, receipt, environment
-        self.listener = adb_listener()
+        self.listener = verify_adb_server(self.adb, self.environment)
         require(self.read('emu', 'avd', 'name').splitlines()[:1] == ['DroidBridge_API35'], 'Expected the dedicated DroidBridge_API35 AVD')
         require(self.read('shell', 'am', 'get-current-user').strip() == '0', 'Expected Android user 0')
         self.baseline = self.displays()
@@ -162,9 +213,7 @@ class AndroidGuard:
 
     def read(self, *command, global_command=False, timeout=5):
         prefix = [self.adb] if global_command else [self.adb, '-s', self.serial]
-        result = subprocess.run(prefix + list(command), env=self.environment, text=True,
-                                check=True, capture_output=True, timeout=timeout)
-        return result.stdout
+        return adb_on_existing_server(prefix + list(command), self.environment, self.listener, timeout=timeout).stdout
 
     def displays(self):
         activities = display_activities(self.read('shell', 'dumpsys', '-t', '3', 'activity', 'activities'))

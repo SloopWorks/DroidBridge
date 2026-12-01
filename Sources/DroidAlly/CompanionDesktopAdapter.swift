@@ -497,7 +497,9 @@ struct CompanionDesktopPendingPairing: Equatable {
             _ = try DroidAllyPreferences.update { preferences in if off { preferences.screenOffDeviceSerials.insert(device.serial) } else { preferences.screenOffDeviceSerials.remove(device.serial) } }
             let actual = try await (off ? power.setScreenOffIfRequested(device: device) : power.turnScreenOn(device: device))
             guard (off && actual == .offVerified) || (!off && actual == .onVerified) else { throw CompanionBoundaryError("screen_superseded", "A newer phone-screen request superseded this action.") }
-            launcher.pollPhoneDisplayControls(); return ["state": .string(off ? "off" : "on"), "verified": .bool(true)]
+            launcher.refreshSharedPreferences()
+            launcher.pollPhoneDisplayControls()
+            return ["state": .string(off ? "off" : "on"), "verified": .bool(true)]
         case "set_profile":
             guard let raw = payload["profile"]?.string, CompanionPerformanceProfile(rawValue: raw) != nil else { throw CompanionBoundaryError("invalid_profile", "Unsupported performance profile.") }
             guard let id = command["id"]?.string else { throw CompanionBoundaryError("invalid_command", "Missing admitted profile command.") }

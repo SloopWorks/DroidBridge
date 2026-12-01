@@ -25,6 +25,8 @@ import DroidAllyCore
     private let usageStatus = NSTextField(wrappingLabelWithString: "")
     private var retryUsageWithdrawal: NSButton?
     private let deviceNote = NSTextField(wrappingLabelWithString: "")
+    private let generalPreferenceFeedback = LauncherUI.label("", size: 12, secondary: true)
+    private let integrationPreferenceFeedback = LauncherUI.label("", size: 12, secondary: true)
     static var defaults: UserDefaults {
         if let scope = CompanionQAScope.current,
            let scoped = UserDefaults(suiteName: "com.sloopworks.droidally.desktop.qa.\(scope.serviceSuffix)") { return scoped }
@@ -55,14 +57,14 @@ import DroidAllyCore
             label("Bring to front"), quickTarget, quickSummary, quickChoose, quickStatus, quickRetry, quickShortcutIssue,
             quickNow,
             heading("New app windows"), note("These defaults apply to newly opened Android app windows. Running windows keep their current configuration."),
-            label("Rendering backend"), launcher.backendPicker, launcher.decorationsPreference,
+            label("Rendering backend"), launcher.backendPicker, launcher.decorationsPreference, generalPreferenceFeedback,
             heading("Recovery"), launcher.reconnect,
             note("Reconnect restores interrupted sessions when their device is ready. It does not replay an uncertain phone action."),
             heading("Device settings"), deviceNote,
             ClosureButton(title: "Open Device Settings…") { [weak launcher] in launcher?.showWorkspace(.deviceSettings) }
         ]))
         var integrations: [NSView] = [
-            heading("Android apps in Spotlight"), launcher.bulkPreference,
+            heading("Android apps in Spotlight"), launcher.bulkPreference, integrationPreferenceFeedback,
             note("This enables managed Android app launchers on this Mac. Per-app availability is chosen in Apps; device-wide creation and results are in Device Settings. Existing running apps remain protected."),
             ClosureButton(title: "Manage Device Apps…") { [weak launcher] in launcher?.showWorkspace(.deviceSettings) },
             heading("Pairing and permissions"),
@@ -201,6 +203,11 @@ import DroidAllyCore
         quick.configure(); quick.persist(); refresh()
     }
     func refresh() {
+        let preferenceFeedback = launcher?.sharedPreferenceFeedback
+        for field in [generalPreferenceFeedback, integrationPreferenceFeedback] {
+            field.stringValue = preferenceFeedback ?? ""
+            field.isHidden = preferenceFeedback == nil
+        }
         if let quick = launcher?.quickAccess {
             let supported = launcher?.isWrapper == false
             let controlAppGuidance = "Configure automatic opening in the DroidAlly control app’s Settings."

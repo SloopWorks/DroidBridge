@@ -4,7 +4,7 @@ import Darwin
 /// Shared across the launcher, independent wrappers and availability agent.
 /// Atomic replacement allows readers to observe a complete version without
 /// holding a lock; writers merge under a short, per-user file lock.
-public struct DroidAllyPreferences: Codable, Equatable {
+public struct DroidAllyPreferences: Codable, Equatable, Sendable {
     public var bulkWrapperOnboardingEnabled: Bool
     public var showAndroidSystemDecorations: Bool
     public var screenOffDeviceSerials: Set<String>
@@ -41,6 +41,15 @@ public struct DroidAllyPreferences: Codable, Equatable {
         let data = try file.read(upToCount:16_385) ?? Data()
         guard data.count <= 16_384 else { throw BridgeError.message("DroidAlly preferences exceed the supported size") }
         return try JSONDecoder().decode(Self.self, from: data)
+    }
+    public static func loadOffMain(url: URL = defaultURL) async throws -> Self {
+        try await Task.detached(priority: .utility) { try Self.load(url: url) }.value
+    }
+
+    /// The lock and atomic write run away from the caller's actor. Callers
+    /// still own admission order and publish the persisted result after await.
+    public static func updateOffMain(url: URL = defaultURL, _ change: @escaping @Sendable (inout Self) -> Void) async throws -> Self {
+        try await Task.detached(priority: .userInitiated) { try Self.update(url: url, change) }.value
     }
     @discardableResult public static func update(url: URL = defaultURL, _ change: (inout Self) -> Void) throws -> Self {
         let directory = url.deletingLastPathComponent()

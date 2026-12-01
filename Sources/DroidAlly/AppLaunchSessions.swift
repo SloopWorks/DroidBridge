@@ -145,33 +145,54 @@ extension LauncherController {
         return false
     }
 
-    func focusLaunchedApp(_ pid: Int32) {
-        guard let tracked = launchedApps[pid], tracked.process.owner.isAlive, !tracked.application.isTerminated,
-              tracked.application.bundleURL?.standardizedFileURL.path == tracked.process.bundleURL.path,
-              tracked.application.bundleIdentifier == tracked.process.bundleIdentifier else { return }
-        guard !runningAppLaunches().contains(where: { $0.identifier == tracked.process.bundleIdentifier && $0.url.standardizedFileURL.path != tracked.process.bundleURL.path }) else {
-            status.stringValue = "Another copy of \(tracked.app.name) is running. Quit that copy before reopening this app."
-            return
+    private func launchedAppForAction(_ target: DesktopAppProcess) -> LaunchedDesktopApp? {
+        guard !quitting else { return nil }
+        guard let tracked = launchedApps[target.owner.pid], tracked.process == target,
+              target.owner.isAlive, !tracked.application.isTerminated,
+              tracked.application.processIdentifier == target.owner.pid,
+              tracked.application.bundleURL?.standardizedFileURL.path == target.bundleURL.standardizedFileURL.path,
+              tracked.application.bundleIdentifier == target.bundleIdentifier else {
+            status.stringValue = "This Mac app session changed. Use its current card in Sessions or reopen it from Apps."
+            return nil
         }
-        let configuration = NSWorkspace.OpenConfiguration()
-        configuration.createsNewApplicationInstance = false
-        if let scope = CompanionQAScope.current { configuration.arguments = ["--companion-qa-root", scope.root.path, "--serial", tracked.device.serial] + DesktopUsage.shared.wrapperArguments }
-        Task {
+        return tracked
+    }
+
+    func focusLaunchedApp(_ target: DesktopAppProcess) {
+        Task { [weak self] in
+            // Sessions can replace a row at the same PID before this task runs.
+            guard let self, let tracked = self.launchedAppForAction(target) else { return }
+            guard !self.runningAppLaunches().contains(where: { $0.identifier == target.bundleIdentifier && $0.url.standardizedFileURL.path != target.bundleURL.standardizedFileURL.path }) else {
+                self.status.stringValue = "Another copy of \(tracked.app.name) is running. Quit that copy before reopening this app."
+                return
+            }
+            let configuration = NSWorkspace.OpenConfiguration()
+            configuration.createsNewApplicationInstance = false
+            if let scope = CompanionQAScope.current {
+                configuration.arguments = ["--companion-qa-root", scope.root.path, "--serial", tracked.device.serial] + DesktopUsage.shared.wrapperArguments
+            }
             do {
-                let opened = try await NSWorkspace.shared.openApplication(at: tracked.process.bundleURL, configuration: configuration)
-                guard opened.bundleURL?.standardizedFileURL.path == tracked.process.bundleURL.path, opened.bundleIdentifier == tracked.process.bundleIdentifier else {
-                    status.stringValue = "macOS opened a different copy of \(tracked.app.name)."
+                let opened = try await NSWorkspace.shared.openApplication(at: target.bundleURL, configuration: configuration)
+                guard !self.quitting else { return }
+                guard opened.bundleURL?.standardizedFileURL.path == target.bundleURL.standardizedFileURL.path,
+                      opened.bundleIdentifier == target.bundleIdentifier else {
+                    self.status.stringValue = "macOS opened a different copy of \(tracked.app.name). Quit that copy and try Open App again."
                     return
                 }
+            } catch {
+                guard !self.quitting else { return }
+                self.status.stringValue = "Couldn’t open \(tracked.app.name). \(error.localizedDescription) Use Apps to try reopening it."
             }
-            catch { status.stringValue = "Couldn’t focus \(tracked.app.name): \(error.localizedDescription)" }
         }
     }
-    func closeLaunchedApp(_ pid: Int32) {
-        guard let tracked = launchedApps[pid], tracked.process.owner.isAlive, !tracked.application.isTerminated,
-              tracked.application.bundleURL?.standardizedFileURL.path == tracked.process.bundleURL.path,
-              tracked.application.bundleIdentifier == tracked.process.bundleIdentifier else { return }
-        _ = tracked.application.terminate()
+
+    func closeLaunchedApp(_ target: DesktopAppProcess) {
+        guard let tracked = launchedAppForAction(target) else { return }
+        if tracked.application.terminate() {
+            status.stringValue = "Asked \(tracked.app.name) to close."
+        } else {
+            status.stringValue = "Couldn’t close \(tracked.app.name). Switch to that Mac app and choose Quit."
+        }
     }
 
     /// The local snapshot is presentation only, independent of companion pairing.

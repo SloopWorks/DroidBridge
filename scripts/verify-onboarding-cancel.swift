@@ -17,7 +17,9 @@ import DroidAllyCore
         guard application.activationPolicy() == .prohibited else {
             throw BridgeError.message("Fixture requires prohibited foreground activation.")
         }
+        try await DroidAllyPreferences.updateOffMain { $0.bulkWrapperOnboardingEnabled = true }
         let launcher = LauncherController()
+        await launcher.preferenceReadTask?.value
         let device = AndroidDevice(serial: scope.serial, model: "Synthetic readiness")
         launcher.devices = [device]
         launcher.devicePicker.removeAllItems()
@@ -26,7 +28,6 @@ import DroidAllyCore
         launcher.applications = [AndroidApplication(packageName: "dev.example.test", name: "Never admitted")]
         launcher.appsDeviceSerial = device.serial
         launcher.readySerials.insert(device.serial)
-        launcher.sharedPreferences.bulkWrapperOnboardingEnabled = true
         launcher.onboarding.recordMaintenanceMessage("Earlier onboarding detail")
 
         launcher.onboardDeviceApps()

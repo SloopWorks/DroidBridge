@@ -95,7 +95,14 @@ final class LauncherController: NSWindowController, NSWindowDelegate, NSTableVie
     var iconRecency: [String] = []
     var iconRecoveryMessages: [String] = []
     lazy var iconProvider = AndroidIconProvider(toolchain: toolchain)
-    lazy var sharedPreferences = (try? DroidAllyPreferences.load()) ?? DroidAllyPreferences(bulkWrapperOnboardingEnabled:false)
+    var savedSharedPreferences: DroidAllyPreferences?
+    var sharedPreferences: DroidAllyPreferences { savedSharedPreferences ?? DroidAllyPreferences(bulkWrapperOnboardingEnabled: false) }
+    var preferenceReadTask: Task<Void, Never>?
+    var preferenceSaveTask: Task<Void, Never>?
+    var preferenceRevision = UUID()
+    var preferenceReadIssue: String?
+    var preferenceSaveIssue: String?
+    var preferenceSaveMessage: String?
     lazy var bulkPreference = NSButton(checkboxWithTitle:"Enable device apps in Spotlight",target:nil,action:nil)
     lazy var phoneScreenPreference = NSButton(checkboxWithTitle:"Keep phone screen off during Mac sessions",target:nil,action:nil)
     lazy var audioRoutePicker = NSPopUpButton()
@@ -226,6 +233,7 @@ final class LauncherController: NSWindowController, NSWindowDelegate, NSTableVie
         window?.center()
         queueSessionJournal()
         updateLauncherPresentation()
+        refreshSharedPreferences()
         CompanionLaunchTrace.record("launcher_ui_ready")
     }
     override func showWindow(_ sender: Any?) {
@@ -244,6 +252,7 @@ final class LauncherController: NSWindowController, NSWindowDelegate, NSTableVie
     }
     func updateLauncherPresentation() {
         guard let launcherUI else { return }
+        updateSharedPreferenceControls()
         if presentedSessionSerial != selectedDevice?.serial {presentedSessionSerial=selectedDevice?.serial;sessionPresentation=nil;updateSessions();return}
         launcherUI.refresh();updateAudioPresentation();settingsWindowController?.refresh()
     }
@@ -278,7 +287,7 @@ final class LauncherController: NSWindowController, NSWindowDelegate, NSTableVie
     }
     var canOnboardSelectedDevice:Bool {
         guard let device=selectedDevice else {return false}
-        return !quitting && deviceDiscoveryIssue == nil && device.state == "device" && readySerials.contains(device.serial) && unsupportedAppAPI == nil && appsDeviceSerial == device.serial && !applications.isEmpty && sharedPreferences.bulkWrapperOnboardingEnabled && !onboardingPending && !onboarding.isRunning && managedNameRepair?.isRunning != true
+        return !quitting && deviceDiscoveryIssue == nil && sharedPreferenceBlocker == nil && device.state == "device" && readySerials.contains(device.serial) && unsupportedAppAPI == nil && appsDeviceSerial == device.serial && !applications.isEmpty && sharedPreferences.bulkWrapperOnboardingEnabled && !onboardingPending && !onboarding.isRunning && managedNameRepair?.isRunning != true
     }
     func control(_ control:NSControl,textView:NSTextView,doCommandBy selector:Selector)->Bool {
         guard control === search,selector == #selector(NSResponder.insertNewline(_:)) else {return false}
@@ -393,13 +402,7 @@ final class LauncherController: NSWindowController, NSWindowDelegate, NSTableVie
         guard !refreshing, !quitting else { return }; refreshing = true
         let wirelessRequest = wirelessSelection
         if CompanionQAScope.current == nil { scheduleManagedNameRepair() }
-        sharedPreferences=(try? DroidAllyPreferences.load()) ?? DroidAllyPreferences(bulkWrapperOnboardingEnabled:false)
-        if launcherUIReady {
-            bulkPreference.state=sharedPreferences.bulkWrapperOnboardingEnabled ? .on : .off
-            decorationsPreference.state=sharedPreferences.showAndroidSystemDecorations ? .on : .off
-            onboardingButton.isEnabled=sharedPreferences.bulkWrapperOnboardingEnabled && !onboardingPending && !onboarding.isRunning && managedNameRepair?.isRunning != true
-            if !sharedPreferences.bulkWrapperOnboardingEnabled && onboarding.isRunning { onboarding.cancel() }
-        }
+        refreshSharedPreferences()
         refreshTask = Task {
             defer {
                 refreshing = false
@@ -1157,14 +1160,19 @@ final class LauncherController: NSWindowController, NSWindowDelegate, NSTableVie
             showLaunchProblem("Waiting for the authorized Android device to finish starting…")
             return
         }
-        guard !wrapperLaunchCancelled else {return}
+        let decorations = (try? await DroidAllyPreferences.loadOffMain().showAndroidSystemDecorations) ?? true
+        guard !quitting, !Task.isCancelled, !wrapperLaunchCancelled,
+              devices.contains(device), readySerials.contains(device.serial) else { return }
         processedArguments = true
         let app = applications.first(where: { $0.packageName == package }) ?? AndroidApplication(packageName: package, name: options["name"] ?? package)
-        let launched = await launch(device: device, app: app, configuration: SessionConfiguration(backend: BackendKind(rawValue: options["backend"] ?? "native") ?? .native,showSystemDecorations:(try? DroidAllyPreferences.load().showAndroidSystemDecorations) ?? true), readinessChecked: true)
+        let launched = await launch(device: device, app: app, configuration: SessionConfiguration(backend: BackendKind(rawValue: options["backend"] ?? "native") ?? .native,showSystemDecorations:decorations), readinessChecked: true)
         hideLauncherIfUsable(launched)
     }
     func shutdownAndWait() async {
         quitting = true
+        preferenceReadTask?.cancel()
+        let acceptedPreferenceSave = preferenceSaveTask
+        phoneDisplayControls.cancel()
         let retries = Array(sessionRetryTasks.values)
         for task in retries { task.cancel() }
         quickAccess.stop()
@@ -1175,7 +1183,7 @@ final class LauncherController: NSWindowController, NSWindowDelegate, NSTableVie
         await companion.shutdown()
         for task in deviceSelectionTasks.values {task.cancel()}
         if let preview=launchPreview {preview.onClose=nil;preview.close();launchPreview=nil}
-        phoneDisplayControls.cancel(); managedNameRepair?.cancel(); restoreTask?.cancel(); onboardingAdmissionTask?.cancel(); onboarding.cancel()
+        managedNameRepair?.cancel(); restoreTask?.cancel(); onboardingAdmissionTask?.cancel(); onboarding.cancel()
         for session in Array(sessions.values)+Array(retiring.values) {session.stop(reason:"application_quit")}
         await audioControls.shutdown()
         if let task=onboardingAdmissionTask { await task.value }
@@ -1204,6 +1212,7 @@ final class LauncherController: NSWindowController, NSWindowDelegate, NSTableVie
         deviceSelectionTasks.removeAll();deviceSelectionTask=nil
         if let task = restoreTask {await task.value}
         for task in retries { await task.value }
+        if let acceptedPreferenceSave { await acceptedPreferenceSave.value }
         let owned = Array(sessions.values) + Array(retiring.values)
         for session in owned { session.stop(reason: "application_quit") }
         for session in owned { await session.stopAndWait() }

@@ -3,16 +3,18 @@ import DroidAllyCore
 
 extension LauncherController {
     @objc func sharedPreferenceChanged(_ sender: NSButton) {
-        defer {updateLauncherPresentation()}
-        do {
-            sharedPreferences=try DroidAllyPreferences.update { preferences in
-                if sender === bulkPreference { preferences.bulkWrapperOnboardingEnabled=bulkPreference.state == .on }
-                if sender === decorationsPreference { preferences.showAndroidSystemDecorations=decorationsPreference.state == .on }
+        let updatesSpotlight = sender === bulkPreference
+        guard updatesSpotlight || sender === decorationsPreference else { return }
+        let enabled = sender.state == .on
+        saveSharedPreference(message: "Saving DroidAlly settings…", failure: "Couldn’t save DroidAlly settings.") {
+            try await DroidAllyPreferences.updateOffMain { preferences in
+                if updatesSpotlight { preferences.bulkWrapperOnboardingEnabled = enabled }
+                else { preferences.showAndroidSystemDecorations = enabled }
             }
-            onboardingButton.isEnabled=sharedPreferences.bulkWrapperOnboardingEnabled && !onboarding.isRunning && !onboardingPending
-            if !sharedPreferences.bulkWrapperOnboardingEnabled { cancelOnboarding() }
-            Task { _ = await availabilityMonitor.cycle() }
-        } catch { status.stringValue="Could not save shared preferences: "+error.localizedDescription }
+        } committed: { [weak self] in
+            guard updatesSpotlight, let self else { return }
+            Task { _ = await self.availabilityMonitor.cycle() }
+        }
     }
     @objc func onboardDeviceApps() {
         guard canOnboardSelectedDevice,let device=selectedDevice else { status.stringValue="Wait for the selected device's complete application list before onboarding."; return }

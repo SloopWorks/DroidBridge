@@ -35,6 +35,7 @@ import DroidAllyStreaming
     @MainActor static func run() async throws {
         let output=URL(fileURLWithPath:FileManager.default.currentDirectoryPath).appendingPathComponent("verification/launcher-redesign/qa")
         let launcher=LauncherController(),window=launcher.window!,content=launcher.window!.contentView!
+        await launcher.preferenceReadTask?.value
         launcher.onboardingPending=true // Never launch icon fixture work while rendering 1000 rows.
         launcher.timer?.invalidate();launcher.pending=[]
         window.orderFrontRegardless()
@@ -109,12 +110,14 @@ import DroidAllyStreaming
         launcher.devices=[d,AndroidDevice(serial:"qa-unauthorized",model:"Unauthorized fixture",state:"unauthorized")]
         launcher.devicePicker.addItems(withTitles:[d.model,"Unauthorized fixture"]);launcher.devicePicker.selectItem(at:0)
         launcher.applications=catalog;launcher.appsDeviceSerial=d.serial;launcher.filterApps();launcher.table.selectRowIndexes(IndexSet(integer:17),byExtendingSelection:false)
-        let oldBulk=launcher.sharedPreferences.bulkWrapperOnboardingEnabled
-        launcher.onboardingPending=false;launcher.sharedPreferences.bulkWrapperOnboardingEnabled=true;launcher.updateLauncherPresentation()
+        let oldPreferences=launcher.savedSharedPreferences
+        var simulatedPreferences=launcher.sharedPreferences
+        simulatedPreferences.bulkWrapperOnboardingEnabled=true;launcher.savedSharedPreferences=simulatedPreferences
+        launcher.onboardingPending=false;launcher.updateLauncherPresentation()
         try require(launcher.canOnboardSelectedDevice && launcher.onboardingButton.isEnabled,"Ready full catalog cannot onboard")
-        launcher.sharedPreferences.bulkWrapperOnboardingEnabled=false;launcher.updateLauncherPresentation()
+        simulatedPreferences.bulkWrapperOnboardingEnabled=false;launcher.savedSharedPreferences=simulatedPreferences;launcher.updateLauncherPresentation()
         try require(!launcher.canOnboardSelectedDevice && !launcher.onboardingButton.isEnabled,"Feature-off still permits onboarding")
-        launcher.sharedPreferences.bulkWrapperOnboardingEnabled=oldBulk;launcher.onboardingPending=true;launcher.updateLauncherPresentation()
+        launcher.savedSharedPreferences=oldPreferences;launcher.onboardingPending=true;launcher.updateLauncherPresentation()
         launcher.focusAppSearch()
         try require(window.firstResponder === launcher.search || (window.firstResponder as? NSTextView)?.delegate === launcher.search,"Search-focus action does not focus search")
         let details=buttons.first {$0.action==#selector(LauncherController.showOnboardingDetails)}!

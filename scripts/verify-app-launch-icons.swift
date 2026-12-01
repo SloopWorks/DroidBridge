@@ -203,7 +203,7 @@ import DroidAllyCore
         try saved.write(to: file, options: .atomic); try FileManager.default.setAttributes([.posixPermissions:0o600], ofItemAtPath:file.path)
         try await wait("snapshot recovery") { reopened.pollLaunchedApps(); return reopened.launchedApps[first.process.owner.pid]?.phase == "Running" }
         reports.append(["case": "missing_snapshot_never_claims_running", "passed": true]); try save()
-        reopened.closeLaunchedApp(first.process.owner.pid); reopened.closeLaunchedApp(second.process.owner.pid)
+        reopened.closeLaunchedApp(first.process); reopened.closeLaunchedApp(second.process)
         try await wait("exact app close and cleanup") { first.application.isTerminated && second.application.isTerminated }
         reports.append(["case": "close_exact_independent_apps", "passed": true])
         let resolved = try await Task.detached {

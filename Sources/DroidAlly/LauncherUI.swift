@@ -510,8 +510,9 @@ import DroidAllyStreaming
         let backend = app.actualBackend == .native ? "Native AppKit" : "scrcpy"
         let identity = sessionIdentity(app.app, device: app.device, backend: backend, showIdentity: showIdentity)
         let detail=label("\(app.device.model.replacingOccurrences(of:"_",with:" ")) · \(backend)",size:11,secondary:true)
-        let focus=ClosureButton(title:"Open App") { [weak c] in c?.focusLaunchedApp(app.process.owner.pid) }
-        let close=ClosureButton(title:"Close App") { [weak c] in c?.closeLaunchedApp(app.process.owner.pid) }
+        let process = app.process
+        let focus=ClosureButton(title:"Open App") { [weak c] in c?.focusLaunchedApp(process) }
+        let close=ClosureButton(title:"Close App") { [weak c] in c?.closeLaunchedApp(process) }
         focus.setAccessibilityLabel("\(focus.title), \(identity.target)")
         close.setAccessibilityLabel("\(close.title), \(identity.target)")
         let actions=NSStackView(views:[focus,close]);actions.spacing=8
