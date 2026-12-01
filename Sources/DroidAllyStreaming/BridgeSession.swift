@@ -278,20 +278,15 @@ public final class BridgeSession {
         }
         reportStartupProgress(config.mirrorDeviceScreen ? "Waiting for Android video…" : "Waiting for \(descriptor.application.name) to appear…")
         try spawn(toolchain.scrcpy,arguments:args,token:token)
-        let url=logURL,package=descriptor.application.packageName
+        let launchLog = AppDisplayWatch.LaunchLog(url: logURL, package: descriptor.application.packageName)
         let deadline=ProcessInfo.processInfo.systemUptime+15
         while ProcessInfo.processInfo.systemUptime<deadline {
             try Task.checkCancellation();try check(token)
-            let readiness=try await Task.detached(priority:.utility) {
-                let lines = try AppDisplayWatch.launchOutput(url)
-                let display = AppDisplayWatch.launchedDisplay(lines, package: package)
-                let rendered=lines.contains {$0.range(of:#"^INFO: Texture(?: \(VideoToolbox\))?: [0-9]+x[0-9]+$"#,options:.regularExpression) != nil}
-                return (display,rendered)
-            }.value
+            let readiness = try await launchLog.poll()
             try Task.checkCancellation();try check(token)
-            if readiness.1 && (config.mirrorDeviceScreen || readiness.0 != nil) {
+            if readiness.rendered && (config.mirrorDeviceScreen || readiness.display != nil) {
                 transition(.running); trackExternalWindow(token:token)
-                if let display = readiness.0 { watchAppDisplay(token: token, display: display) }
+                if let display = readiness.display { watchAppDisplay(token: token, display: display) }
                 return
             }
             try await Task.sleep(for:.milliseconds(50))
@@ -310,15 +305,12 @@ public final class BridgeSession {
     /// A decoded frame may show Android's starting window. Keep launch
     /// admission through a brief best-effort check of the owned activity.
     /// Dumpsys is optional; its absence cannot fail an otherwise live stream.
-    private func nativeDisplayAdmission(token: UUID) async throws -> NativeDisplayAdmission? {
-        let url = logURL, package = descriptor.application.packageName
+    private func nativeDisplayAdmission(token: UUID, launchLog: AppDisplayWatch.LaunchLog) async throws -> NativeDisplayAdmission? {
+        let package = descriptor.application.packageName
         var display: Int32?
         for attempt in 0..<4 {
             try Task.checkCancellation(); try check(token)
-            display = await Task.detached(priority: .utility) {
-                guard let lines = try? AppDisplayWatch.launchOutput(url) else { return nil as Int32? }
-                return AppDisplayWatch.launchedDisplay(lines, package: package)
-            }.value
+            display = (try? await launchLog.poll())?.display
             if display != nil { break }
             if attempt < 3 { try await Task.sleep(for: .milliseconds(150)) }
         }
@@ -341,20 +333,20 @@ public final class BridgeSession {
         return NativeDisplayAdmission(display: display, snapshot: snapshot)
     }
 
-    private func watchAppDisplay(token: UUID, display: Int32? = nil, admission: NativeDisplayAdmission? = nil) {
+    private func watchAppDisplay(token: UUID, display: Int32? = nil, admission: NativeDisplayAdmission? = nil,
+                                 launchLog: AppDisplayWatch.LaunchLog? = nil) {
         guard !descriptor.configuration.mirrorDeviceScreen else { return }
-        let url = logURL, package = descriptor.application.packageName
+        let package = descriptor.application.packageName
         let serial = descriptor.device.serial, tools = toolchain
         appDisplayTask = Task { [weak self] in
             var owned = admission?.display ?? display
             // Native video can arrive before the server's app launch receipt.
-            for _ in 0..<25 where owned == nil {
-                guard !Task.isCancelled, self?.generation == token else { return }
-                owned = await Task.detached(priority: .utility) {
-                    guard let lines = try? AppDisplayWatch.launchOutput(url) else { return nil as Int32? }
-                    return AppDisplayWatch.launchedDisplay(lines, package: package)
-                }.value
-                if owned == nil { try? await Task.sleep(for: .milliseconds(200)) }
+            if let launchLog {
+                for _ in 0..<25 where owned == nil {
+                    guard !Task.isCancelled, self?.generation == token else { return }
+                    owned = (try? await launchLog.poll())?.display
+                    if owned == nil { try? await Task.sleep(for: .milliseconds(200)) }
+                }
             }
             guard let owned, self?.generation == token, self?.state == .running, !Task.isCancelled else { return }
             self?.appendEvent(["event": "app_display_bound", "display": owned])
@@ -507,11 +499,12 @@ public final class BridgeSession {
             try check(token)
             if state == .running {
                 if !c.mirrorDeviceScreen {
-                    let admission = try await nativeDisplayAdmission(token: token)
+                    let launchLog = AppDisplayWatch.LaunchLog(url: logURL, package: descriptor.application.packageName)
+                    let admission = try await nativeDisplayAdmission(token: token, launchLog: launchLog)
                     try check(token)
                     let drawn = admission.map { $0.snapshot?.drawnDisplays.contains($0.display) == true } ?? false
                     appendEvent(["event": "native_startup_admission", "reported_drawn": drawn])
-                    watchAppDisplay(token: token, admission: admission)
+                    watchAppDisplay(token: token, admission: admission, launchLog: launchLog)
                 }
                 return
             }

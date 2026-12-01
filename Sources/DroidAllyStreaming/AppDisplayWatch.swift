@@ -89,24 +89,110 @@ struct AppDisplayWatch {
         return await Task.detached(priority: .utility) { Snapshot(result.output, package: package) }.value
     }
 
-    static func launchOutput(_ url: URL) throws -> [String] {
-        let handle = try FileHandle(forReadingFrom: url)
-        defer { try? handle.close() }
-        let data = try handle.read(upToCount: 64 * 1024) ?? Data()
-        // The client's PTY title sequence can interleave with server output.
-        return String(decoding: data, as: UTF8.self)
-            .replacingOccurrences(of: #"\x1B\][^\x07]*(?:\x07|\x1B\\)"#, with: "", options: .regularExpression)
-            .components(separatedBy: .newlines)
+    struct LaunchReadiness: Sendable, Equatable {
+        var display: Int32?
+        var rendered = false
     }
 
-    static func launchedDisplay(_ lines: [String], package: String) -> Int32? {
-        let displays = Set(lines.compactMap { line -> Int32? in
-            guard line.hasPrefix("[server] INFO: Starting app "),
-                  let range = line.range(of: "[\(package)] on display ", options: .backwards),
-                  line.hasSuffix("..."),
-                  let display = Int32(line[range.upperBound...].dropLast(3)), display > 0 else { return nil }
-            return display
-        })
-        return displays.count == 1 ? displays.first : nil
+    /// One reader per launch. Keep only complete candidate lines and the
+    /// readiness facts as the owned supervisor appends to its log.
+    actor LaunchLog {
+        static let bytesPerPoll = 64 * 1024
+        private static let maximumLineBytes = 64 * 1024
+        private enum Escape {
+            case text, introducer, osc, oscEscape
+        }
+
+        private let url: URL
+        private let package: String
+        private var offset: UInt64 = 0
+        private var line: [UInt8] = []
+        private var oversizedLine = false
+        private var escape = Escape.text
+        private var readiness = LaunchReadiness()
+        private var ambiguousDisplay = false
+
+        init(url: URL, package: String) {
+            self.url = url
+            self.package = package
+        }
+
+        func poll() throws -> LaunchReadiness {
+            try Task.checkCancellation()
+            let handle = try FileHandle(forReadingFrom: url)
+            defer { try? handle.close() }
+            try handle.seek(toOffset: offset)
+            let bytes = try handle.read(upToCount: Self.bytesPerPoll) ?? Data()
+            offset += UInt64(bytes.count)
+            for byte in bytes { consume(byte) }
+
+            // Finish examining the buffered output before reporting a display
+            // that may conflict with another complete receipt in the same log.
+            return bytes.count < Self.bytesPerPoll ? readiness : LaunchReadiness()
+        }
+
+        private func consume(_ byte: UInt8) {
+            // PTY logs use CRLF and other writers use LF. Discard a malformed
+            // OSC at a line break so it cannot hide following diagnostics.
+            if byte == 0x0a || byte == 0x0d {
+                if escape == .introducer { append(0x1b) }
+                escape = .text
+                finishLine()
+                return
+            }
+            // Strip the title sequence even when it falls inside a log line.
+            // OSC ends at either BEL or ST (ESC followed by backslash).
+            switch escape {
+            case .text:
+                if byte == 0x1b { escape = .introducer }
+                else { append(byte) }
+            case .introducer:
+                if byte == 0x5d { escape = .osc }
+                else {
+                    append(0x1b)
+                    escape = .text
+                    consume(byte)
+                }
+            case .osc, .oscEscape:
+                if byte == 0x07 || (escape == .oscEscape && byte == 0x5c) { escape = .text }
+                else { escape = byte == 0x1b ? .oscEscape : .osc }
+            }
+        }
+
+        private func append(_ byte: UInt8) {
+            guard !oversizedLine else { return }
+            if line.count == Self.maximumLineBytes {
+                oversizedLine = true
+                line.removeAll(keepingCapacity: true)
+            } else { line.append(byte) }
+        }
+
+        private func finishLine() {
+            defer {
+                line.removeAll(keepingCapacity: true)
+                oversizedLine = false
+            }
+            guard !oversizedLine, !line.isEmpty else { return }
+            let text = String(decoding: line, as: UTF8.self)
+            if !ambiguousDisplay, let display = AppDisplayWatch.displayReceipt(text, package: package) {
+                if let previous = readiness.display, previous != display {
+                    ambiguousDisplay = true
+                    readiness.display = nil
+                } else { readiness.display = display }
+            }
+            if !readiness.rendered, text.hasPrefix("INFO: Texture"),
+               text.range(of: #"^INFO: Texture(?: \(VideoToolbox\))?: [0-9]+x[0-9]+$"#, options: .regularExpression) != nil {
+                readiness.rendered = true
+            }
+        }
+    }
+
+    private static func displayReceipt(_ line: String, package: String) -> Int32? {
+        guard line.hasPrefix("[server] INFO: Starting app "),
+              let range = line.range(of: "[\(package)] on display ", options: .backwards),
+              line.hasSuffix("...") else { return nil }
+        let text = line[range.upperBound...].dropLast(3)
+        guard text.utf8.allSatisfy({ (0x30...0x39).contains($0) }), let display = Int32(text), display > 0 else { return nil }
+        return display
     }
 }

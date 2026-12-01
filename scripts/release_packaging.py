@@ -11,11 +11,15 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import zipfile
 
-from release_artifacts import APP_NAME, RELEASE_VERSION_PATTERN, publish_cohort
+from release_artifacts import (APP_NAME, MAX_INSTALLER_BYTES, RELEASE_VERSION_PATTERN, app_inventory,
+                               inventory_digest, publish_cohort, validate_zip_layout)
 from release_signing import configuration, digest, notarize, run, sign, source_revision, verify
 
 RECORD = 'resume-release.json'
+UPLOAD_RECOVERY = ('Restore the original signed app and notarization.zip in the retained stage, '
+                   'or prepare a new candidate if the original inputs are unavailable.')
 
 
 def archive_app(app, destination, stage):
@@ -43,9 +47,38 @@ def create_dmg(app, destination, config):
         staged.rename(destination)
 
 
-def save_resume_record(stage, inputs, config):
+def application_upload_hash(archive):
+    try:
+        if archive.is_symlink() or not archive.is_file() or not 0 < archive.stat().st_size <= MAX_INSTALLER_BYTES:
+            raise ValueError('The original notarization ZIP is missing or is not a regular file within the delivery size budget.')
+        return digest(archive)
+    except (OSError, ValueError) as error:
+        raise ValueError(f'{error} {UPLOAD_RECOVERY}') from None
+
+
+def application_payload(inventory, *, allow_ticket):
+    # Apple's Security framework reads the supplemental bundle ticket here.
+    # The signed resource seal at Contents/_CodeSignature/CodeResources stays bound.
+    ticket = 'Contents/CodeResources'
+    if ticket not in inventory:
+        return inventory
+    if not allow_ticket or inventory[ticket][0] != 'file':
+        raise ValueError(f'The app has an unexpected supplemental notarization ticket. {UPLOAD_RECOVERY}')
+    return {name: entry for name, entry in inventory.items() if name != ticket}
+
+
+def verify_application_upload(app, archive, *, resuming):
+    try:
+        payload = application_payload(app_inventory(app), allow_ticket=resuming)
+        validate_zip_layout(archive, payload, verify_payload=True)
+    except (OSError, ValueError, RuntimeError, zipfile.BadZipFile) as error:
+        raise ValueError(f'The staged app does not match the original notarization ZIP. {error} {UPLOAD_RECOVERY}') from None
+    return payload
+
+
+def save_resume_record(stage, inputs, config, upload_hash):
     record = {**inputs, 'schema': 1, 'identity': config['identity'],
-              'team': config['team'], 'app_upload_sha256': digest(stage / 'notarization.zip')}
+              'team': config['team'], 'app_upload_sha256': upload_hash}
     with tempfile.NamedTemporaryFile(mode='w', dir=stage, prefix='.resume-', delete=False) as stream:
         temporary = Path(stream.name)
         try:
@@ -64,11 +97,14 @@ def resume_inputs(stage, config):
         record = json.loads((stage / RECORD).read_text())
     except (OSError, ValueError):
         raise ValueError('This stage did not reach the signed packaging checkpoint. Check the original build output.') from None
-    if (not isinstance(record, dict) or record.get('schema') != 1
-            or record.get('identity') != config['identity'] or record.get('team') != config['team']):
+    required = ('version', 'build', 'output', 'adb', 'source_commit')
+    if (not isinstance(record, dict) or record.get('schema') != 1 or
+            any(not isinstance(record.get(field), str) or not record[field] for field in required)):
+        raise ValueError(f'The signed packaging checkpoint is incomplete. {UPLOAD_RECOVERY}')
+    if record.get('identity') != config['identity'] or record.get('team') != config['team']:
         raise ValueError('The staged candidate belongs to a different signing identity.')
-    if record.get('app_upload_sha256') != digest(stage / 'notarization.zip'):
-        raise ValueError('The staged app archive changed. Restore the original archive before resuming.')
+    if record.get('app_upload_sha256') != application_upload_hash(stage / 'notarization.zip'):
+        raise ValueError(f'The staged app archive changed. {UPLOAD_RECOVERY}')
     return record
 
 
@@ -80,24 +116,42 @@ def finish(root, stage, inputs, config, *, resuming=False):
     cohort = stage / 'cohort'
     evidence = cohort / f'release-evidence-{version}-{build}'
     app = cohort / APP_NAME
-    info = plistlib.loads((app / 'Contents/Info.plist').read_bytes())
+    developer = config['mode'] == 'developer-id'
+    try:
+        info = plistlib.loads((app / 'Contents/Info.plist').read_bytes())
+        if not isinstance(info, dict):
+            raise ValueError('App metadata must be a plist dictionary')
+    except (OSError, ValueError, plistlib.InvalidFileException) as error:
+        if not developer:
+            raise
+        raise ValueError(f'The staged app metadata is missing or invalid. {UPLOAD_RECOVERY}') from error
     if info.get('CFBundleShortVersionString') != version or info.get('CFBundleVersion') != build:
         raise ValueError('The staged app version or build changed.')
-    developer = config['mode'] == 'developer-id'
     if developer:
         if info.get('DroidAllySourceCommit') != inputs['source_commit'] or source_revision(root) != inputs['source_commit']:
             raise ValueError('Resume from the committed source revision that prepared this candidate.')
+        upload = stage / 'notarization.zip'
+        upload_hash = application_upload_hash(upload)
+        if resuming and upload_hash != inputs.get('app_upload_sha256'):
+            raise ValueError(f'The staged app archive changed. {UPLOAD_RECOVERY}')
+        expected_payload = verify_application_upload(app, upload, resuming=resuming)
+        if application_upload_hash(upload) != upload_hash:
+            raise ValueError(f'The staged app archive changed while being verified. {UPLOAD_RECOVERY}')
         if resuming:
             verify(app, config['team'])
         else:
-            save_resume_record(stage, inputs, config)
+            save_resume_record(stage, inputs, config, upload_hash)
         print(f'Continue this candidate with scripts/package.sh --resume "{stage}"', flush=True)
         # The app ticket is carried into both of the final delivery archives.
         mask = os.umask(0o022)
         try:
-            notarize(stage / 'notarization.zip', app, evidence, config)
+            notarize(upload, app, evidence, config)
         finally:
             os.umask(mask)
+        stapled_inventory = app_inventory(app)
+        if (application_payload(stapled_inventory, allow_ticket=True) != expected_payload or
+                application_upload_hash(upload) != upload_hash):
+            raise ValueError(f'The signed app or its original notarization ZIP changed while stapling. {UPLOAD_RECOVERY}')
 
     prefix = f'DroidAlly-{version}-arm64'
     dmg, zipped = cohort / (prefix + '.dmg'), cohort / (prefix + '.zip')
@@ -124,9 +178,14 @@ def finish(root, stage, inputs, config, *, resuming=False):
                       cohort / f'DroidAlly-{version}-corresponding-source.tar.gz', manifest]
     else:
         create_dmg(app, dmg, config)
+    archive_receipt = evidence / 'archive-verification.json'
     print(run([sys.executable, root / 'scripts/create-release-manifest.py', '--app', app, '--dmg', dmg,
-               '--zip', zipped, '--output', manifest, '--evidence', evidence / 'archive-verification.json',
+               '--zip', zipped, '--output', manifest, '--evidence', archive_receipt,
                *manifest_args], timeout=300), end='')
+    if developer:
+        verified = json.loads(archive_receipt.read_text())
+        if verified.get('app_inventory_sha256') != inventory_digest(stapled_inventory):
+            raise ValueError(f'The delivery archives do not contain the exact stapled app. {UPLOAD_RECOVERY}')
     (evidence / 'package-inputs.json').write_text(json.dumps({
         'signing_mode': config['mode'], 'version': version, 'build': build, 'adb': inputs['adb'],
     }, indent=2) + '\n')

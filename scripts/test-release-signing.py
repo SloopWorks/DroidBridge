@@ -13,6 +13,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+from release_artifacts import app_inventory, inventory_digest
 from release_packaging import finish, resume_inputs
 from release_signing import configuration, digest, main, notarize, preflight, run, sign, source_revision, verify
 
@@ -349,8 +350,12 @@ class PackagingResumeTests(unittest.TestCase):
             'CFBundleShortVersionString': self.version, 'CFBundleVersion': self.build,
             'DroidAllySourceCommit': self.source,
         }))
+        self.resource = self.app / 'Contents' / 'Resources' / 'receipt.txt'
+        self.resource.parent.mkdir()
+        self.resource.write_bytes(b'original')
         self.app_upload = self.stage / 'notarization.zip'
-        self.app_upload.write_bytes(b'exact frozen application upload')
+        run(['/usr/bin/ditto', '-c', '-k', '--sequesterRsrc', '--keepParent', self.app, self.app_upload])
+        self.ticket = self.app / 'Contents' / 'CodeResources'
         self.dmg_name = f'DroidAlly-{self.version}-arm64.dmg'
         self.dmg = self.cohort / self.dmg_name
         self.output = self.root / 'release'
@@ -372,7 +377,7 @@ class PackagingResumeTests(unittest.TestCase):
             if program == '/usr/bin/ditto':
                 source, destination = map(Path, arguments[-2:])
                 if '-c' in arguments:
-                    destination.write_bytes((source / 'ticket').read_bytes())
+                    destination.write_bytes(self.ticket.read_bytes())
                 elif source.is_dir():
                     shutil.copytree(source, destination)
                 else:
@@ -386,6 +391,9 @@ class PackagingResumeTests(unittest.TestCase):
             elif Path(arguments[0]).name == 'create-release-manifest.py':
                 self.assertIn('--require-notarized', arguments)
                 Path(arguments[arguments.index('--output') + 1]).write_text('fixture verified manifest')
+                Path(arguments[arguments.index('--evidence') + 1]).write_text(json.dumps({
+                    'app_inventory_sha256': inventory_digest(app_inventory(self.app)),
+                }))
             else:
                 self.fail(f'Unexpected packaging tool: {command}')
             return ''
@@ -414,14 +422,14 @@ class PackagingResumeTests(unittest.TestCase):
             if command[2] == 'staple':
                 staple_attempts.append(target)
                 if target == self.app:
-                    (target / 'ticket').write_bytes(b'fixture app ticket')
+                    self.ticket.write_bytes(b'fixture app ticket')
                 else:
                     target.write_bytes(b'stapled fixture image')
                     if staple_attempts.count(target) == 1:
                         raise subprocess.TimeoutExpired(command, 90)
             else:
                 self.assertEqual(command[2], 'validate')
-                self.assertTrue((target / 'ticket').is_file() if target == self.app else
+                self.assertTrue(self.ticket.is_file() if target == self.app else
                                 target.read_bytes() == b'stapled fixture image')
             return 'fixture ticket validated'
 
@@ -460,6 +468,60 @@ class PackagingResumeTests(unittest.TestCase):
         self.app_upload.write_bytes(b'other app upload')
         with self.assertRaisesRegex(ValueError, 'archive changed'):
             resume_inputs(self.stage, self.config)
+
+    def test_fresh_and_resumed_packaging_refuse_same_size_signed_app_drift(self):
+        with (patch('release_packaging.source_revision', return_value=self.source),
+              patch('release_packaging.notarize', side_effect=ValueError('fixture stopped')) as notary,
+              patch('release_packaging.verify') as verify_app):
+            self.resource.write_bytes(b'altered!')
+            with self.assertRaisesRegex(ValueError, 'different bytes.*Restore the original signed app'):
+                finish(self.root, self.stage, self.inputs, self.config)
+            notary.assert_not_called()
+            self.resource.write_bytes(b'original')
+            with self.assertRaisesRegex(ValueError, 'fixture stopped'):
+                finish(self.root, self.stage, self.inputs, self.config)
+            self.resource.write_bytes(b'altered!')
+            with self.assertRaisesRegex(ValueError, 'different bytes.*Restore the original signed app'):
+                finish(self.root, self.stage, resume_inputs(self.stage, self.config), self.config, resuming=True)
+            notary.assert_called_once()
+            verify_app.assert_not_called()
+
+    def test_change_during_stapling_is_refused_before_building_delivery(self):
+        def mutate(*_):
+            self.resource.write_bytes(b'altered!')
+
+        with (patch('release_packaging.source_revision', return_value=self.source),
+              patch('release_packaging.notarize', side_effect=mutate),
+              patch('release_packaging.archive_app') as archive):
+            with self.assertRaisesRegex(ValueError, 'changed while stapling'):
+                finish(self.root, self.stage, self.inputs, self.config)
+            archive.assert_not_called()
+
+    def test_missing_retained_upload_explains_recovery(self):
+        with (patch('release_packaging.source_revision', return_value=self.source),
+              patch('release_packaging.notarize', side_effect=ValueError('fixture stopped'))):
+            with self.assertRaisesRegex(ValueError, 'fixture stopped'):
+                finish(self.root, self.stage, self.inputs, self.config)
+        self.app_upload.unlink()
+        with self.assertRaisesRegex(ValueError, 'ZIP is missing.*prepare a new candidate'):
+            resume_inputs(self.stage, self.config)
+
+    def test_archive_receipt_must_match_the_post_staple_app_before_publication(self):
+        (self.cohort / self.dmg_name).write_bytes(b'fixture image')
+
+        def tool(argv, **_):
+            if '--evidence' in argv:
+                receipt = Path(argv[argv.index('--evidence') + 1])
+                receipt.write_text(json.dumps({'app_inventory_sha256': '0' * 64}))
+            return ''
+
+        with (patch('release_packaging.source_revision', return_value=self.source),
+              patch('release_packaging.notarize'), patch('release_packaging.archive_app'),
+              patch('release_packaging.create_dmg'), patch('release_packaging.run', side_effect=tool),
+              patch('release_packaging.publish_cohort') as publish):
+            with self.assertRaisesRegex(ValueError, 'delivery archives do not contain the exact stapled app'):
+                finish(self.root, self.stage, self.inputs, self.config)
+            publish.assert_not_called()
 
 
 if __name__ == '__main__':

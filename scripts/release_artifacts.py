@@ -127,7 +127,7 @@ def inventory_digest(inventory):
     return hashlib.sha256(json.dumps(inventory, sort_keys=True).encode()).hexdigest()
 
 
-def validate_zip_layout(archive, inventory):
+def validate_zip_layout(archive, inventory, *, verify_payload=False):
     # ditto restores AppleDouble metadata during extraction. Admit only files
     # corresponding to the expected app, with its exact relative link targets.
     with zipfile.ZipFile(archive) as zipped:
@@ -160,6 +160,13 @@ def validate_zip_layout(archive, inventory):
                     raise ValueError(f'ZIP app entry has a different type or link target: {name}')
                 if value[0] != 'link' and stat.S_IMODE(mode) != value[1]:
                     raise ValueError(f'ZIP app entry has different install permissions: {name}')
+                if verify_payload and value[0] == 'file':
+                    hashed = hashlib.sha256()
+                    with zipped.open(member) as contents:
+                        while chunk := contents.read(1024 * 1024):
+                            hashed.update(chunk)
+                    if hashed.hexdigest() != value[3]:
+                        raise ValueError(f'ZIP app entry has different bytes: {name}')
         if not expected.keys() <= seen:
             raise ValueError('ZIP is missing app bundle entries')
 

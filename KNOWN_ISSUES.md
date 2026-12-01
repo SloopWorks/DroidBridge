@@ -22,9 +22,11 @@ records stay bound to their exact artifacts.
   Clear Inbox does not clear that OS history.
 - **Fallback input automation:** the shipped scrcpy path suppresses buttonless
   hover. Real keyboard/video and earlier no-hover clicks have evidence, while
-  later post-keyboard CUA pointer coordinates were inconclusive/failed. Final
-  correctly targeted two-window click/drag/scroll proof remains pending; do not
-  infer success from command-line flags or native-window input.
+  later post-keyboard CUA pointer coordinates were inconclusive. The packaged
+  Player replay confirmed click and drag routing after text input. It also found
+  that a queued wheel event can use the cursor’s newer position. A pinned-source
+  prototype sends the wheel event’s original position. Shipping integration,
+  foreground delivery, and the live Android response remain pending.
 - **Performance:** previous quiet cold-preview/video cohorts failed the original
   targets. New local-window startup changes still require the coordinated quiet
   final cohort; no 100 ms preview guarantee is claimed. Profiles configure new
