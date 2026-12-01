@@ -51,7 +51,7 @@ private final class UnifiedFixtureBroker: NSObject, NSXPCListenerDelegate, Compa
                     "serial": .string(i == 0 ? "emulator-5580" : "emulator-5582"), "aliases": .array([.string(i == 0 ? "emulator-5580" : "emulator-5582")]),
                     "connected": .bool(online[i]), "paired": .bool(paired[i]), "profile": .string(profiles[i]), "trust_id": paired[i] ? .string(Self.trusts[i]) : .null,
                     "catalog_change_token": .string(i == 0 ? "ca147b36-e0b4-48fa-965c-c694a98ed5d0" : "da147b36-e0b4-48fa-965c-c694a98ed5d0"),
-                    "capabilities": .array(["catalog", "share", "clipboard", "notifications", "notification_scope_v2", "profiles", CompanionNotificationPolicy.capability].map(CompanionJSON.string))
+                    "capabilities": .array(["catalog", "share", "clipboard", "notifications", "notification_scope_v2", "profiles", "diagnostics", CompanionNotificationPolicy.capability].map(CompanionJSON.string))
                 ]) }), "sessions": .array((0..<2).map { i in .object([
                     "session_id": .string(i == 0 ? "6803ee5e-496c-413e-ac22-e740b23043eb" : "7803ee5e-496c-413e-ac22-e740b23043eb"),
                     "device_id": .string(Self.phones[i]), "label": .string(i == 0 ? "Primary wrapper fixture" : "Other wrapper fixture"), "backend": .string("native"), "phase": .string("running")

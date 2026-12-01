@@ -228,12 +228,12 @@ import DroidAllyCore
             setQuickAvailability(quickChoose, issue: quickAccessIssue ?? unsavedSelectionIssue)
             quickChoose.title = saveTitle
             quickSummary.stringValue = quick.target == .control ? "DroidAlly control app · \(quick.deviceName)" : (quick.target == .app ? "\(quick.appName) · \(quick.deviceName)" : "Current screen · \(quick.deviceName)")
-            let normalStatus = (quick.enabled ? savedTargetIssue : nil) ?? quick.message
             let waitingForDevice = quick.enabled && quick.serial == nil
             if !supported { quickStatus.stringValue = controlAppGuidance }
-            else if quick.isSaving { quickStatus.stringValue = "Saving automatic opening settings…" }
             else if waitingForDevice { quickStatus.stringValue = "\(targetSelection) Then choose \(saveTitle) to finish turning on automatic opening." }
-            else { quickStatus.stringValue = quick.persistenceIssue ?? normalStatus }
+            else if let issue = quick.persistenceIssue ?? (quick.enabled ? savedTargetIssue : nil) { quickStatus.stringValue = issue }
+            else if quick.isSaving { quickStatus.stringValue = "Saving automatic opening settings…" }
+            else { quickStatus.stringValue = quick.message }
             quickRetry.isHidden = !supported || quick.persistenceIssue == nil || waitingForDevice
             quickShortcutIssue.stringValue = supported ? quick.shortcutIssue ?? "" : ""
             quickShortcutIssue.isHidden = quickShortcutIssue.stringValue.isEmpty
