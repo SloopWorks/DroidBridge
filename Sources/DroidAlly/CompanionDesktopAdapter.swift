@@ -553,13 +553,19 @@ enum CompanionAudioReceipt {
         }
         guard brokerUnavailableMessage == nil, let phone = devices.first(where: { $0.id == deviceID && $0.connected && $0.paired }),
               let device = launcher.devices.first(where: { phone.aliases.contains($0.serial) && $0.state == "device" }) else { throw CompanionBoundaryError("phone_unavailable", "The paired authorized Android device is unavailable.") }
-        func applyAudioCommit(_ effect: () async throws -> Void) async throws {
+        let audioBinding = AudioBinding(deviceID: deviceID, trustID: phone.trustID, serial: device.serial)
+        func checkAudioAdmission() throws {
             try checkAdmission()
-            let binding = AudioBinding(deviceID: deviceID, trustID: phone.trustID, serial: device.serial)
-            guard let id = command["id"]?.string, commands[id] != nil, hasAudioBinding(binding) else {
+            guard hasAudioBinding(audioBinding) else {
                 throw CompanionBoundaryError("phone_unavailable", "The paired authorized Android device is unavailable.")
             }
-            audioCommits[id] = binding
+        }
+        func applyAudioCommit(_ effect: () async throws -> Void) async throws {
+            try checkAudioAdmission()
+            guard let id = command["id"]?.string, commands[id] != nil else {
+                throw CompanionBoundaryError("phone_unavailable", "The paired authorized Android device is unavailable.")
+            }
+            audioCommits[id] = audioBinding
             defer { audioCommits.removeValue(forKey: id) }
             try await effect()
         }
@@ -605,7 +611,8 @@ enum CompanionAudioReceipt {
                     try checkAdmission(); _ = try await apply(child); completed += 1
                 }
                 step = "audio_confirmation"
-                let audio = try await waitForAudio(route, serial: device.serial, launcher: launcher, deadline: deadline, preferenceSaved: true)
+                let audio = try await waitForAudio(route, serial: device.serial, launcher: launcher, deadline: deadline,
+                                                   preferenceSaved: true, checkObservation: checkAudioAdmission)
                 guard audio["output_confirmed"]?.bool != false else {
                     return ["phase": .string("preset_partial"), "completed_steps": .number(Double(completed)), "failed_step": .string(step),
                             "intent_committed": .bool(true), "output_confirmed": .bool(false), "message": audio["message"] ?? .string("Audio preference saved. Check the Mac before repeating the preset.")]
@@ -647,7 +654,8 @@ enum CompanionAudioReceipt {
             try await applyAudioCommit {
                 try await launcher.audioControls.setRoute(route, serial: device.serial, beforeCommit: checkAudioCommit)
             }
-            return try await waitForAudio(route, serial: device.serial, launcher: launcher, deadline: deadline, preferenceSaved: true)
+            return try await waitForAudio(route, serial: device.serial, launcher: launcher, deadline: deadline,
+                                          preferenceSaved: true, checkObservation: checkAudioAdmission)
         case "retry_audio":
             await launcher.audioControls.refreshPreferenceSnapshot()
             let route = launcher.audioControls.presentation(for: device.serial).route
@@ -655,7 +663,8 @@ enum CompanionAudioReceipt {
                 guard route != .phone else { throw CompanionBoundaryError("phone_audio_selected", "Phone audio is selected. Choose Mac or Mac + Phone before retrying Mac output.") }
                 try await launcher.audioControls.retry(serial: device.serial, expectedRoute: route, beforeRetry: checkAudioCommit)
             }
-            return try await waitForAudio(route, serial: device.serial, launcher: launcher, deadline: deadline, preferenceSaved: false)
+            return try await waitForAudio(route, serial: device.serial, launcher: launcher, deadline: deadline,
+                                          preferenceSaved: false, checkObservation: checkAudioAdmission)
         case "set_screen_power":
             guard let off = payload["off"]?.bool else { throw CompanionBoundaryError("invalid_screen_power", "The phone screen request must specify off as true or false.") }
             let power = PhoneDisplayPower(toolchain: launcher.toolchain)
@@ -690,7 +699,8 @@ enum CompanionAudioReceipt {
     }
 
     private func waitForAudio(_ route: DeviceAudioRoute, serial: String, launcher: LauncherController,
-                              deadline: CompanionCommandDeadline, preferenceSaved: Bool) async throws -> [String: CompanionJSON] {
+                              deadline: CompanionCommandDeadline, preferenceSaved: Bool,
+                              checkObservation: () throws -> Void) async throws -> [String: CompanionJSON] {
         let controls = launcher.audioControls
         let stopAt = min(deadline.expiresMS, CompanionClock.nowMS() + 24_000)
         var nextRead = -Double.infinity
@@ -698,16 +708,14 @@ enum CompanionAudioReceipt {
             CompanionAudioReceipt.observe(route, state: controls.presentation(for: serial), sessionActive: controls.hasActiveSession(for: serial))
         }
         while CompanionClock.nowMS() < stopAt {
-            guard !stopped, !launcher.quitting, !Task.isCancelled else {
-                return try CompanionAudioReceipt.interrupted.result(route: route, preferenceSaved: preferenceSaved)
-            }
+            do { try checkObservation() }
+            catch { return try CompanionAudioReceipt.interrupted.result(route: route, preferenceSaved: preferenceSaved) }
             // Reuse playback status, refresh shared intent at a bounded cadence,
             // and confirm terminal observations against a fresh preference read.
             if CompanionClock.nowMS() >= nextRead || observe() != nil {
                 await controls.refreshPreferenceSnapshot()
-                guard !stopped, !launcher.quitting, !Task.isCancelled else {
-                    return try CompanionAudioReceipt.interrupted.result(route: route, preferenceSaved: preferenceSaved)
-                }
+                do { try checkObservation() }
+                catch { return try CompanionAudioReceipt.interrupted.result(route: route, preferenceSaved: preferenceSaved) }
                 guard CompanionClock.nowMS() < stopAt else { break }
                 nextRead = CompanionClock.nowMS() + 1_000
                 if let receipt = observe() { return try receipt.result(route: route, preferenceSaved: preferenceSaved) }

@@ -227,6 +227,7 @@ struct AudioPresentation: Equatable {
                 canRetry: false, canUsePhone: false, preferenceActivity: activity)
         }
         let capacityFallback = snapshot?.routes[serial] == nil && (snapshot?.occupiedDeviceCount ?? 0) >= DroidAllyPreferences.maximumAudioDevices
+        let connected = connectedSerials.contains(serial)
         if let error = mutationErrors[serial] {
             return AudioPresentation(route: route, phase: .failed,
                 message: error + " Choose the route again to retry the save.", canRetry: false, canUsePhone: route != .phone,
@@ -246,7 +247,7 @@ struct AudioPresentation: Equatable {
             let applying = current.route != .phone || current.phase == .starting || current.phase == .shared
             return AudioPresentation(route: .phone, phase: applying ? .starting : .phone,
                 message: explanation + (applying ? " Releasing the previous device-wide Mac audio route; changes may take a moment." : " Audio follows Android’s normal output."), canRetry: false, canUsePhone: false,
-                observedRoute: applying ? nil : .phone)
+                observedRoute: connected && !applying ? .phone : nil)
         }
         if route == .phone {
             let current = router.status(for: serial)
@@ -257,9 +258,9 @@ struct AudioPresentation: Equatable {
             let applying = current.route != .phone || current.phase == .starting || current.phase == .shared
             return AudioPresentation(route: route, phase: applying ? .starting : .phone,
                 message: applying ? "Phone selected. Releasing the device-wide Mac audio route; changes may take a moment." : "Phone route selected. Audio follows Android’s normal output.", canRetry: false, canUsePhone: false,
-                observedRoute: applying ? nil : .phone)
+                observedRoute: connected && !applying ? .phone : nil)
         }
-        guard connectedSerials.contains(serial) else {
+        guard connected else {
             return AudioPresentation(route: route, phase: .phone,
                 message: "Waiting for this device to connect and finish starting.", canRetry: false, canUsePhone: true)
         }
