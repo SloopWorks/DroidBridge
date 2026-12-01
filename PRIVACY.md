@@ -1,7 +1,7 @@
 # DroidAlly beta privacy
 
-Updated November 21, 2026. This notice describes the current release source. A
-future trial, licensing or payment service needs an updated notice before use.
+Updated November 30, 2026. This notice covers local device connections and the
+optional controlled beta. The beta takes no payment details.
 
 DroidAlly runs Android applications on your Android device and displays their
 video on your Mac. Video and input travel over your authorized ADB connection.
@@ -26,10 +26,27 @@ is a separate Android permission.
 
 ## External services
 
-Release lookup and download controls contact GitHub. GitHub receives ordinary
-request information such as your IP address. Opening a link contacts its site.
-The public Android release excludes the internal development diagnostic tools.
-The current release has no DroidAlly account, payment or online trial service.
+Release downloads are hosted by GitHub. A controlled beta checks Sloopworks for
+the approved release and gets release details from GitHub. You can enable
+automatic update checks in the DroidAlly menu. An installer opens only when you
+choose to download it. These services receive ordinary request information such
+as your IP address. The public Android release excludes the internal
+development diagnostic tools.
+
+## Controlled beta access
+
+Signing up or activating a controlled beta uses your email to verify that you
+can receive an access link. The delivery service processes the address to send
+that message. The access database uses a keyed digest to look up the verified
+account and stores its beta and installation status. A waitlist request is
+separate from verified beta access.
+
+The Mac creates a signing key in Keychain. Its public key, the DroidAlly build
+number and signed proofs are used to activate this Mac and renew its access.
+These requests do not include your Mac or Android serial number, app activity,
+notifications, files, video or input. An issued grant can work offline until its
+signed expiry. Activation and renewal do not depend on the optional usage
+statistics setting below.
 
 ## Optional desktop usage statistics
 

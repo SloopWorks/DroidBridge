@@ -19,6 +19,17 @@ BUILD_NUMBER="${DROIDALLY_BUILD_NUMBER:-1}"
 [[ "$VERSION" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] || { echo "Use a three-part numeric release version such as 0.2.0, without leading zeroes." >&2; exit 1; }
 [[ "$BUILD_NUMBER" =~ ^[1-9][0-9]*$ ]] || { echo "Invalid build number" >&2; exit 1; }
 SIGNING_MODE="${DROIDALLY_SIGNING_MODE:-adhoc}"
+RELEASE_LANE="${DROIDALLY_RELEASE_LANE:-local}"
+case "$RELEASE_LANE" in
+    local) ;;
+    controlled-beta)
+        [ "$SIGNING_MODE" = developer-id ] || {
+            echo 'The controlled beta requires Developer ID signing.' >&2
+            exit 1
+        }
+        ;;
+    *) echo 'Unsupported DROIDALLY_RELEASE_LANE' >&2; exit 1 ;;
+esac
 USAGE_LANE="${DROIDALLY_USAGE_LANE:-off}"
 case "$USAGE_LANE" in
     off) ;;
@@ -110,7 +121,15 @@ SCRCPY_VERSION="$("$SCRCPY" --version | head -n 1)"
 [[ "$SCRCPY_VERSION" == "scrcpy 5.0.1 "* ]] || { echo "Pinned scrcpy 5.0.1 required, got $SCRCPY_VERSION" >&2; exit 1; }
 AUDIO_BUILD="$BUILD_STAGE/audio-client"
 scripts/build-scrcpy-client.sh audio "$AUDIO_BUILD"
-swift build -c release
+if [ "$RELEASE_LANE" = controlled-beta ]; then
+    swift build -c release -Xswiftc -DDROIDALLY_CONTROLLED_BETA
+    .build/release/DroidAllyCompanionBroker --check-beta-package "$BUILD_NUMBER" || {
+        echo 'Controlled beta build number or verification keys do not match the release pins.' >&2
+        exit 1
+    }
+else
+    swift build -c release
+fi
 scripts/build-icon-helper.sh
 RUNTIME_STAGE=$(mktemp -d "$PWD/.build/droidally-runtime.XXXXXX")
 RUNTIME="$RUNTIME_STAGE/Runtime"
@@ -176,6 +195,9 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 <key>CFBundleName</key><string>DroidAlly</string><key>CFBundleDisplayName</key><string>DroidAlly</string><key>CFBundleIdentifier</key><string>com.sloopworks.droidally</string><key>CFBundleExecutable</key><string>DroidAlly</string><key>CFBundlePackageType</key><string>APPL</string><key>CFBundleShortVersionString</key><string>$VERSION</string><key>CFBundleVersion</key><string>$BUILD_NUMBER</string><key>DroidAllyManagedNamingVersion</key><integer>2</integer><key>CFBundleIconFile</key><string>DroidAlly</string><key>LSMinimumSystemVersion</key><string>26.0</string><key>NSHighResolutionCapable</key><true/><key>NSLocalNetworkUsageDescription</key><string>Connect to your Android phone over Wi-Fi when you choose a wireless connection in DroidAlly.</string><key>NSBonjourServices</key><array><string>_adb-tls-pairing._tcp</string><string>_adb-tls-connect._tcp</string></array><key>NSCameraUsageDescription</key><string>Scan the pairing QR code shown on your Android phone to connect it to this Mac.</string><key>NSHumanReadableCopyright</key><string>Copyright © 2026 DroidAlly contributors</string></dict></plist>
 PLIST
 /usr/libexec/PlistBuddy -c 'Add :DroidAllyStartupObserverVersion integer 1' "$APP/Contents/Info.plist"
+if [ "$RELEASE_LANE" = controlled-beta ]; then
+    /usr/libexec/PlistBuddy -c 'Add :DroidAllyReleaseLane string controlled-beta' "$APP/Contents/Info.plist"
+fi
 if [ "$USAGE_LANE" = production-v1 ]; then
     /usr/libexec/PlistBuddy -c "Add :DroidAllyUsageEndpoint string $USAGE_ENDPOINT" "$APP/Contents/Info.plist"
     /usr/libexec/PlistBuddy -c "Add :DroidAllyUsageLane string production-v1" "$APP/Contents/Info.plist"
