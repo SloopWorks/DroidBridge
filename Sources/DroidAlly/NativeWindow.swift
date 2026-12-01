@@ -8,7 +8,10 @@ import DroidAllyStreaming
 final class AndroidVideoView: NSView {
     var frameImage: CGImage? {
         didSet {
-            if (oldValue == nil) != (frameImage == nil) { updatePresentation() }
+            if (oldValue == nil) != (frameImage == nil) {
+                if frameImage == nil { releaseAndroidInput(frame: oldValue) }
+                updatePresentation()
+            }
             needsDisplay = true
         }
     }
@@ -68,6 +71,10 @@ final class AndroidVideoView: NSView {
         updatePresentation()
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) unavailable") }
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        if window !== newWindow { releaseAndroidInput() }
+        super.viewWillMove(toWindow: newWindow)
+    }
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         updateRecoveryAction()
@@ -107,6 +114,7 @@ final class AndroidVideoView: NSView {
         }
     }
     private func updatePresentation() {
+        if !acceptsAndroidInput { releaseAndroidInput() }
         if frameImage == nil && statusMessage == nil { progress.startAnimation(nil) }
         else { progress.stopAnimation(nil) }
         statusLabel.stringValue = statusMessage ?? loadingMessage
@@ -122,6 +130,11 @@ final class AndroidVideoView: NSView {
     var loadingMessage = "Connecting to Android…" { didSet { if loadingMessage != oldValue { updatePresentation() } } }
     var input: ((AndroidInputEvent) -> Void)?
     override var acceptsFirstResponder: Bool { acceptsAndroidInput }
+    override func resignFirstResponder() -> Bool {
+        guard super.resignFirstResponder() else { return false }
+        releaseAndroidInput()
+        return true
+    }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     override var isFlipped: Bool { true }
     var statusMessage: String? {
@@ -132,7 +145,37 @@ final class AndroidVideoView: NSView {
         }
     }
     var acceptsAndroidInput: Bool {frameImage != nil && statusMessage == nil}
-    var dragging = false
+    private struct TouchLocation {
+        let x: Int
+        let y: Int
+        let width: Int
+        let height: Int
+
+        func event(action: UInt8) -> AndroidInputEvent {
+            .touch(action: action, x: x, y: y, width: width, height: height)
+        }
+
+        func resized(to frame: CGImage?) -> Self {
+            guard let frame, frame.width != width || frame.height != height else { return self }
+            return Self(x: Int(Double(x) * Double(frame.width) / Double(width)),
+                        y: Int(Double(y) * Double(frame.height) / Double(height)),
+                        width: frame.width, height: frame.height)
+        }
+    }
+    private var activeTouch: TouchLocation?
+    private var heldKeys: [UInt16: UInt32] = [:]
+
+    func releaseAndroidInput(frame: CGImage? = nil) {
+        guard activeTouch != nil || !heldKeys.isEmpty else { return }
+        let touch = activeTouch
+        let keys = Set(heldKeys.values).sorted()
+        activeTouch = nil
+        heldKeys.removeAll(keepingCapacity: true)
+        guard let input else { return }
+        // scrcpy 5.0.1 retires a finger pointer when it receives ACTION_UP.
+        if let touch { input(touch.resized(to: frame ?? frameImage).event(action: 1)) }
+        for code in keys { input(.key(action: 1, keycode: code, metastate: 0)) }
+    }
     var videoRect: NSRect {
         guard let image = frameImage else { return bounds }
         return InputGeometry.aspectFitRect(videoWidth: image.width, videoHeight: image.height, bounds: bounds)
@@ -151,23 +194,34 @@ final class AndroidVideoView: NSView {
         NSColor.black.setFill(); bounds.fill()
         NSImage(cgImage: frameImage, size: NSSize(width: frameImage.width, height: frameImage.height)).draw(in: videoRect, from: .zero, operation: .copy, fraction: 1, respectFlipped: true, hints: [.interpolation: NSImageInterpolation.high])
     }
-    func point(_ event: NSEvent, clamp: Bool = false) -> (Int, Int, Int, Int)? {
+    private func point(_ event: NSEvent, clamp: Bool = false) -> TouchLocation? {
         guard let image = frameImage, statusMessage == nil else { return nil }
         let p = convert(event.locationInWindow, from: nil), rect = videoRect
         guard let mapped = InputGeometry.coordinates(point: p, rect: rect, videoWidth: image.width, videoHeight: image.height, clamp: clamp) else { return nil }
-        return (mapped.x, mapped.y, image.width, image.height)
+        return TouchLocation(x: mapped.x, y: mapped.y, width: image.width, height: image.height)
     }
-    func touch(_ event: NSEvent, action: UInt8) {
-        guard let (x,y,w,h) = point(event, clamp: action != 0) else { return }
-        input?(.touch(action: action, x: x, y: y, width: w, height: h))
+    override func mouseDown(with event: NSEvent) {
+        guard activeTouch == nil, let point = point(event), let input else { return }
+        window?.makeFirstResponder(self)
+        activeTouch = point
+        input(point.event(action: 0))
     }
-    override func mouseDown(with event: NSEvent) { guard point(event) != nil else { return }; dragging = true; window?.makeFirstResponder(self); touch(event, action: 0) }
-    override func mouseDragged(with event: NSEvent) { if dragging { touch(event, action: 2) } }
-    override func mouseUp(with event: NSEvent) { if dragging { touch(event, action: 1); dragging = false } }
+    override func mouseDragged(with event: NSEvent) {
+        guard activeTouch != nil, let point = point(event, clamp: true), let input else { return }
+        activeTouch = point
+        input(point.event(action: 2))
+    }
+    override func mouseUp(with event: NSEvent) {
+        guard let activeTouch else { return }
+        self.activeTouch = nil
+        let released = point(event, clamp: true) ?? activeTouch.resized(to: frameImage)
+        input?(released.event(action: 1))
+    }
     override func rightMouseDown(with event: NSEvent) { if acceptsAndroidInput {input?(.back)} }
     override func scrollWheel(with event: NSEvent) {
-        guard let (x,y,w,h) = point(event) else { return }
-        input?(.scroll(x: x, y: y, width: w, height: h, horizontal: Double(event.scrollingDeltaX) / 30, vertical: Double(event.scrollingDeltaY) / 30))
+        guard let location = point(event) else { return }
+        input?(.scroll(x: location.x, y: location.y, width: location.width, height: location.height,
+                       horizontal: Double(event.scrollingDeltaX) / 30, vertical: Double(event.scrollingDeltaY) / 30))
     }
     func androidKey(_ event: NSEvent) -> UInt32? {
         switch event.keyCode {
@@ -198,10 +252,21 @@ final class AndroidVideoView: NSView {
             case "x": key(52, meta: 0x1000); key(52, action: 1, meta: 0x1000)
             default: super.keyDown(with: event)
             }
-        } else if let code = androidKey(event) { key(code, meta: event.modifierFlags.contains(.shift) ? 1 : 0) }
+        } else if let code = androidKey(event), let input {
+            if heldKeys[event.keyCode] == nil {
+                guard !event.isARepeat else { return }
+                let sharedKey = heldKeys.values.contains(code)
+                heldKeys[event.keyCode] = code
+                if sharedKey { return }
+            }
+            input(.key(action: 0, keycode: code, metastate: event.modifierFlags.contains(.shift) ? 1 : 0))
+        }
         else if let chars = event.characters, !chars.isEmpty { input?(.text(chars)) }
     }
-    override func keyUp(with event: NSEvent) { if let code = androidKey(event) { key(code, action: 1) } }
+    override func keyUp(with event: NSEvent) {
+        guard let code = heldKeys.removeValue(forKey: event.keyCode) else { super.keyUp(with: event); return }
+        if !heldKeys.values.contains(code) { input?(.key(action: 1, keycode: code, metastate: 0)) }
+    }
     @objc func copy(_ sender: Any?) { key(31, meta: 0x1000); key(31, action: 1, meta: 0x1000) }
     @objc func cut(_ sender: Any?) { key(52, meta: 0x1000); key(52, action: 1, meta: 0x1000) }
     @objc func paste(_ sender: Any?) { guard acceptsAndroidInput else {return};if let text = NSPasteboard.general.string(forType: .string) { input?(.clipboard(text, paste: true)) } }
@@ -265,7 +330,7 @@ final class NativeWindowController: NSWindowController, NSWindowDelegate {
     func attach(_ session: BridgeSession) {
         blankNoticeTask?.cancel(); blankNoticeTask = nil
         pendingBlankFrame = nil; firstBlankFrameAt = nil; initialBlankFrames = 0; blankVideoNotice = false
-        video.frameImage = nil; video.statusMessage = nil; video.canRevealVideo = false; video.canRetry = false; video.dragging = false
+        video.frameImage = nil; video.statusMessage = nil; video.canRevealVideo = false; video.canRetry = false
         video.setRetryTitle("Retry")
         self.session = session
         video.loadingMessage = session.startupProgress ?? "Connecting to Android…"
@@ -367,6 +432,7 @@ final class NativeWindowController: NSWindowController, NSWindowDelegate {
             if [delta.x,delta.y,delta.width,delta.height].allSatisfy({$0.isFinite && abs($0)<100}) {opticalCorrection=delta}
         }
         onClose=nil
+        video.releaseAndroidInput()
         window.delegate=nil
         close()
     }
@@ -391,5 +457,6 @@ final class NativeWindowController: NSWindowController, NSWindowDelegate {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.25, execute: item)
     }
     func windowDidMove(_ notification: Notification) { if CompanionQAScope.current == nil { window?.saveFrame(usingName: frameName) } }
-    func windowWillClose(_ notification: Notification) { if let session { recordQAMetrics(session.metrics, final: true) };blankNoticeTask?.cancel();blankNoticeTask=nil;if CompanionQAScope.current == nil { window?.saveFrame(usingName: frameName) }; resizing?.cancel(); onClose?() }
+    func windowDidResignKey(_ notification: Notification) { video.releaseAndroidInput() }
+    func windowWillClose(_ notification: Notification) { video.releaseAndroidInput(); if let session { recordQAMetrics(session.metrics, final: true) };blankNoticeTask?.cancel();blankNoticeTask=nil;if CompanionQAScope.current == nil { window?.saveFrame(usingName: frameName) }; resizing?.cancel(); onClose?() }
 }

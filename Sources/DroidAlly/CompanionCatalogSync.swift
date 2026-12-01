@@ -6,10 +6,13 @@ import DroidAllyCore
 /// authenticated change token advances, or an explicit Refresh. No hidden UI or
 /// immutable wrapper launch starts catalog traffic.
 @MainActor final class CompanionCatalogSync {
+    private static let pageLimit = 64
+    private static let itemsPerPage = 64
     struct Demand {
         let phone: CompanionDesktopDevice
         let serial: String
         let consumer: String
+        var receivesPartialCatalog = false
         var origin: String { phone.id + ":" + (phone.trustID ?? "") }
     }
     struct Snapshot {
@@ -108,12 +111,16 @@ import DroidAllyCore
                         guard Set(delta.items.map(\.packageName)).count == delta.items.count, Set(delta.deleted).count == delta.deleted.count, Set(delta.items.map(\.packageName)).isDisjoint(with: Set(delta.deleted)) else { throw CompanionBoundaryError("invalid_catalog", "Duplicate app identities in catalog delta.") }
                         for package in delta.deleted { try AndroidDiscovery.validatePackage(package); map.removeValue(forKey: package) }
                         for app in delta.items { try Self.validate(app); map[app.packageName] = app }
-                        snapshot = try Self.snapshot(generation: delta.generation, apps: Array(map.values), selection: selection)
+                        try Self.validateGeneration(delta.generation)
+                        guard map.count <= Self.pageLimit * Self.itemsPerPage else {
+                            throw CompanionBoundaryError("invalid_catalog", "The app catalog contains too many identities.")
+                        }
+                        snapshot = Self.snapshot(generation: delta.generation, apps: Array(map.values), selection: selection)
                     } catch let error as CompanionBoundaryError where ["stale_cursor", "stale_catalog"].contains(error.code) {
                         guard self.current(origin, ticket) else { return }
-                        snapshot = try await self.full(deviceID: demand.phone.id, trustID: demand.phone.trustID!, origin: origin, ticket: ticket, token: token, selection: selection)
+                        snapshot = try await self.full(deviceID: demand.phone.id, trustID: demand.phone.trustID!, origin: origin, ticket: ticket, selection: selection)
                     }
-                } else { snapshot = try await self.full(deviceID: demand.phone.id, trustID: demand.phone.trustID!, origin: origin, ticket: ticket, token: token, selection: selection) }
+                } else { snapshot = try await self.full(deviceID: demand.phone.id, trustID: demand.phone.trustID!, origin: origin, ticket: ticket, selection: selection) }
                 guard self.current(origin, ticket) else { return }
                 self.entries[origin]?.needsFull = false; self.entries[origin]?.snapshot = snapshot; self.entries[origin]?.token = token; self.entries[origin]?.attempts = 0; self.entries[origin]?.delivered.removeAll()
                 for demand in self.demands.filter({ $0.origin == origin }) {
@@ -128,22 +135,49 @@ import DroidAllyCore
         }
         entries[origin] = entry
     }
-    private func full(deviceID: String, trustID: String, origin: String, ticket: UUID, token: String?, selection: [String: Bool]) async throws -> Snapshot {
-        var cursor: String?, generation: String?, apps: [CompanionApp] = [], pages = 0
-        repeat {
+    private func full(deviceID: String, trustID: String, origin: String, ticket: UUID, selection: [String: Bool]) async throws -> Snapshot {
+        var cursor: String?
+        var generation: String?
+        var apps: [CompanionApp] = []
+        var packages = Set<String>()
+        var cursors = Set<String>()
+        for pageIndex in 0..<Self.pageLimit {
             var payload: [String: CompanionJSON] = ["device_id": .string(deviceID), "expected_trust_id": .string(trustID)]
             if let cursor { payload["cursor"] = .string(cursor) }
             guard current(origin, ticket) else { throw CancellationError() }
             let response = try await request("catalog", payload)
             guard current(origin, ticket) else { throw CancellationError() }
             let page = try Self.decode(CompanionCatalogPage.self, response)
-            guard generation == nil || generation == page.generation else { throw CompanionBoundaryError("stale_catalog", "Apps changed during discovery.") }
-            guard page.items.count <= 64, pages < 64, apps.count + page.items.count <= 4096 else { throw CompanionBoundaryError("catalog_too_large", "The app catalog exceeded its bound.") }
-            generation = page.generation; apps += page.items; pages += 1; cursor = page.nextCursor
-            let partial = try Self.snapshot(generation: page.generation, apps: apps, selection: selection)
-            if cursor != nil, entries[origin]?.snapshot == nil { for demand in demands.filter({ $0.origin == origin }) { progress(demand, partial) } }
-        } while cursor != nil
-        return try Self.snapshot(generation: generation ?? "", apps: apps, selection: selection)
+            if let generation {
+                guard generation == page.generation else { throw CompanionBoundaryError("stale_catalog", "Apps changed during discovery.") }
+            } else {
+                try Self.validateGeneration(page.generation)
+                generation = page.generation
+            }
+            guard page.items.count <= Self.itemsPerPage else { throw CompanionBoundaryError("catalog_too_large", "The app catalog exceeded its bound.") }
+            for app in page.items {
+                guard packages.insert(app.packageName).inserted else {
+                    throw CompanionBoundaryError("invalid_catalog", "The app catalog contains invalid or duplicate identities.")
+                }
+                try Self.validate(app)
+            }
+            apps.append(contentsOf: page.items)
+            guard let next = page.nextCursor else {
+                return Self.snapshot(generation: page.generation, apps: apps, selection: selection)
+            }
+            guard !next.isEmpty, cursors.insert(next).inserted else {
+                throw CompanionBoundaryError("invalid_catalog", "The app catalog returned an invalid or repeated page cursor.")
+            }
+            cursor = next
+            if pageIndex + 1 < Self.pageLimit, entries[origin]?.snapshot == nil {
+                let recipients = demands.filter { $0.origin == origin && $0.receivesPartialCatalog && isVisible($0) }
+                if !recipients.isEmpty {
+                    let partial = Self.snapshot(generation: page.generation, apps: apps, selection: selection)
+                    for demand in recipients { progress(demand, partial) }
+                }
+            }
+        }
+        throw CompanionBoundaryError("catalog_too_large", "The app catalog exceeded its bound.")
     }
     private static func decode<T: Decodable>(_ type: T.Type, _ data: [String: CompanionJSON]) throws -> T {
         let decoder = JSONDecoder(); decoder.keyDecodingStrategy = .convertFromSnakeCase
@@ -152,9 +186,13 @@ import DroidAllyCore
     private static func validate(_ app: CompanionApp) throws {
         try app.validateMetadata()
     }
-    private static func snapshot(generation: String, apps: [CompanionApp], selection: [String: Bool]) throws -> Snapshot {
-        guard !generation.isEmpty, generation.utf8.count <= 256, apps.count <= 4096, Set(apps.map(\.packageName)).count == apps.count else { throw CompanionBoundaryError("invalid_catalog", "The app catalog contains invalid or duplicate identities.") }
-        for app in apps { try validate(app) }
+    private static func validateGeneration(_ generation: String) throws {
+        guard !generation.isEmpty, generation.utf8.count <= 256 else {
+            throw CompanionBoundaryError("invalid_catalog", "The app catalog generation is invalid.")
+        }
+    }
+    /// Inputs have already been validated when admitted from a page or delta.
+    private static func snapshot(generation: String, apps: [CompanionApp], selection: [String: Bool]) -> Snapshot {
         return Snapshot(generation: generation, apps: apps.sorted { $0.packageName < $1.packageName }, selection: selection)
     }
     func shutdown() { stopped = true; for entry in entries.values { entry.task?.cancel() }; entries.removeAll(); demands.removeAll() }

@@ -471,9 +471,16 @@ import DroidAllyStreaming
         focus.isEnabled=presentation.focus
         var controls=[focus]
         if session.appMovedToDisplay != nil {
-            controls.append(ClosureButton(title:"Move to Mac") { [weak c] in c?.retry(id) })
-        } else if session.state == .failed || session.state == .stopped {
-            controls += [ClosureButton(title:"Retry") { [weak c] in c?.retry(id) },ClosureButton(title:descriptor.configuration.backend == .native ? "Try scrcpy" : "Try Native") { [weak c] in c?.retry(id,backend:descriptor.configuration.backend == .native ? .scrcpy : .native) }]
+            let move = ClosureButton(title: "Move to Mac") { [weak c] in c?.retry(id) }
+            move.isEnabled = presentation.retry
+            controls.append(move)
+        } else if session.state == .failed || session.state == .stopped || state == "disconnected" {
+            let retry = ClosureButton(title: "Retry") { [weak c] in c?.retry(id) }
+            let fallback: BackendKind = descriptor.configuration.backend == .native ? .scrcpy : .native
+            let switchBackend = ClosureButton(title: fallback == .scrcpy ? "Try scrcpy" : "Try Native") { [weak c] in c?.retry(id, backend: fallback) }
+            retry.isEnabled = presentation.retry
+            switchBackend.isEnabled = presentation.retry
+            controls += [retry, switchBackend]
         }
         let logs = ClosureButton(title: "Show Logs") { [weak c, weak session] in
             guard let session else { return }
@@ -577,10 +584,17 @@ struct LauncherSessionPresentation:Equatable {
     @MainActor init(controller:LauncherController,session:BridgeSession) {
         let descriptor=session.descriptor
         id=descriptor.id;name=descriptor.application.name;device=descriptor.device.model;backend=descriptor.configuration.backend.rawValue
-        state=controller.sessionStates[id] ?? "starting";error=controller.sessionErrors[id]
-        progress = state == "starting" && descriptor.configuration.backend == .scrcpy && controller.hosts[id] == nil
-            ? session.startupProgress : nil
-        retry=session.state == .failed || session.state == .stopped
-        focus=session.appMovedToDisplay != nil || (descriptor.configuration.backend == .native ? (controller.hosts[id] != nil && (session.state == .starting || session.state == .running)) : session.externalApplicationPID != nil)
+        state = controller.sessionStates[id] ?? "starting"
+        let retrying = controller.sessionRetryInProgress(id)
+        error = retrying ? nil : controller.sessionRetryErrors[id] ?? controller.sessionErrors[id]
+        if retrying { progress = LauncherController.sessionRetryProgress }
+        else if state == "starting", descriptor.configuration.backend == .scrcpy, controller.hosts[id] == nil { progress = session.startupProgress }
+        else { progress = nil }
+        retry = controller.canRetrySession(session)
+        if descriptor.configuration.backend == .native || session.appMovedToDisplay != nil {
+            focus = controller.hosts[id] != nil && session.state != .stopping
+        } else {
+            focus = session.externalApplicationPID != nil
+        }
     }
 }

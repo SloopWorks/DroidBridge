@@ -233,8 +233,8 @@ struct CompanionDesktopPendingPairing: Equatable {
         if launcher.deviceDiscoveryIssue == nil, launcher.window?.isVisible == true, launcher.window?.isMiniaturized != true, launcher.launcherUI?.currentSection == .apps, let serial = launcher.selectedDevice?.serial, launcher.readySerials.contains(serial), let phone = device(for: serial) {
             result.append(.init(phone: phone, serial: serial, consumer: "launcher"))
         }
-        if let id = windowController?.catalogDeviceID, let phone = devices.first(where: { $0.id == id }), let serial = (launcher.selectedDevice?.serial).flatMap({ phone.aliases.contains($0) ? $0 : nil }) ?? phone.aliases.first(where: { alias in launcher.devices.contains { $0.serial == alias && $0.state == "device" } }) {
-            result.append(.init(phone: phone, serial: serial, consumer: "companion"))
+        if let panel = windowController, let id = panel.catalogDeviceID, let phone = devices.first(where: { $0.id == id }), let serial = (launcher.selectedDevice?.serial).flatMap({ phone.aliases.contains($0) ? $0 : nil }) ?? phone.aliases.first(where: { alias in launcher.devices.contains { $0.serial == alias && $0.state == "device" } }) {
+            result.append(.init(phone: phone, serial: serial, consumer: "companion", receivesPartialCatalog: panel.catalogReceivesPartialResults))
         }
         return result
     }

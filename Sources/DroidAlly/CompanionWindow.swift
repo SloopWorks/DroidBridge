@@ -257,6 +257,14 @@ struct CompanionAppPresentation {
     var catalogDeviceID: String? {
         surfaceVisible && (!embedded || activePage == .apps || activePage == .notifications) ? selectedID : nil
     }
+    var catalogReceivesPartialResults: Bool {
+        guard surfaceVisible else { return false }
+        // The embedded Apps route uses the launcher's own table. This
+        // controller supplies its Favorites and Spotlight state at completion.
+        if embedded { return activePage == .notifications }
+        let tab = tabs.selectedTabViewItem?.identifier as? String
+        return tab == "Apps" || tab == "Notifications"
+    }
     /// Pages retain their action controllers while the workspace changes routes.
     /// Embedded mode never allocates or presents another NSWindow.
     func embeddedView(for page: CompanionPage) -> NSView {

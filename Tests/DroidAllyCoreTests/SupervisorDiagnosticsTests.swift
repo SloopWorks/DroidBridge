@@ -12,7 +12,7 @@ final class SupervisorDiagnosticsTests: XCTestCase {
         let fixture = "#!/bin/sh\nif [ \"$3\" = forward ]; then\n  printf '%s\\n' \"$DROIDALLY_TEST_CLEANUP_DIAGNOSTIC\" >&2\n  exit \"$DROIDALLY_TEST_CLEANUP_EXIT\"\nfi\nexit 0\n"
         try fixture.write(to:fake,atomically:true,encoding:.utf8)
         try FileManager.default.setAttributes([.posixPermissions:0o755],ofItemAtPath:fake.path)
-        let helper = FileManager.default.currentDirectoryPath+"/.build/debug/DroidAllySupervisor"
+        let helper = TestBuildProducts.supervisor.path
         return try await ProcessRunner.run(helper,arguments:["--parent",String(getpid()),"--adb",fake.path,"--serial","qa-no-device","--forward","tcp:12345","--remote","/data/local/tmp/fixture.jar","--","/usr/bin/true"],environment:["DROIDALLY_TEST_CLEANUP_DIAGNOSTIC":diagnostic,"DROIDALLY_TEST_CLEANUP_EXIT":String(exit)]).output
     }
     func testTerminalOutputRelaysBufferedClientBeforeItExits() async throws {
@@ -24,7 +24,7 @@ final class SupervisorDiagnosticsTests: XCTestCase {
         let handle=try FileHandle(forWritingTo:log)
         defer {try? handle.close()}
         let helper=Process()
-        helper.executableURL=URL(fileURLWithPath:FileManager.default.currentDirectoryPath+"/.build/debug/DroidAllySupervisor")
+        helper.executableURL = TestBuildProducts.supervisor
         helper.arguments=["--parent",String(getpid()),"--terminal-output","1","--","/usr/bin/python3","-c","import sys,time; print('INFO: Texture: 480x620'); print('terminal='+str(sys.stdout.isatty())); time.sleep(10)"]
         helper.standardOutput=handle;helper.standardError=handle
         try helper.run()

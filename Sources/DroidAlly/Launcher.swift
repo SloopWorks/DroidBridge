@@ -58,7 +58,9 @@ final class LauncherController: NSWindowController, NSWindowDelegate, NSTableVie
     private var wrapperReadinessChecks: [AndroidDevice: TimeInterval] = [:]
     var reconnectRetries: [UUID: ReconnectRetry] = [:]
     var recoveryWaitingForWake = Set<UUID>()
-    var retrying = Set<UUID>()
+    private var sessionRetryTasks: [UUID: Task<Void, Never>] = [:]
+    private(set) var sessionRetryErrors: [UUID: String] = [:]
+    static let sessionRetryProgress = "Checking the Android connection…"
     var appsDeviceSerial: String?
     var loadingAppsSerial: String?
     var appsLoadToken=UUID()
@@ -780,6 +782,7 @@ final class LauncherController: NSWindowController, NSWindowDelegate, NSTableVie
     }
     func presentFailure(_ session: BridgeSession, message: String?) {
         let id = session.descriptor.id
+        guard !quitting, !sessionRetryInProgress(id) else { return }
         if let display = session.appMovedToDisplay {
             guard !quitting else { return }
             let reason = display == 0 ? "This app is now on your phone." : "Android moved this app to another display."
@@ -792,7 +795,7 @@ final class LauncherController: NSWindowController, NSWindowDelegate, NSTableVie
             host.video.statusMessage = reason
             host.video.frameImage = nil
             host.video.setRetryTitle("Move to Mac")
-            host.video.canRetry = !retrying.contains(id)
+            host.video.canRetry = canRetrySession(session)
             host.video.onRetry = { [weak self] in self?.retry(id) }
             // The fallback Player window closed with its owned stream. Reuse
             // the wrapper's local window for the action without stealing focus.
@@ -815,7 +818,7 @@ final class LauncherController: NSWindowController, NSWindowDelegate, NSTableVie
             // the successor's inherited budget at that intermediate callback.
             if session.state == .failed { reconnectRetries.removeValue(forKey: id); recoveryWaitingForWake.remove(id) }
             hosts[id]?.video.statusMessage = String(reason.prefix(240)) + "\nChoose Retry, or choose Show Logs in DroidAlly’s Sessions view."
-            hosts[id]?.video.canRetry = true
+            hosts[id]?.video.canRetry = canRetrySession(session)
             status.stringValue = "\(session.descriptor.application.name): \(reason.prefix(350)) Choose Show Logs for details."
         }
         if isWrapper { NSApp.setActivationPolicy(.regular); showWindow(nil); window?.makeKeyAndOrderFront(nil); NSApp.activate(ignoringOtherApps: true) }
@@ -839,26 +842,56 @@ final class LauncherController: NSWindowController, NSWindowDelegate, NSTableVie
             NSWorkspace.shared.activateFileViewerSelecting(files)
         }
     }
+    func sessionRetryInProgress(_ id: UUID) -> Bool { sessionRetryTasks[id] != nil }
+
+    func canRetrySession(_ session: BridgeSession) -> Bool {
+        let id = session.descriptor.id
+        return !quitting && sessions[id] === session && !sessionRetryInProgress(id)
+            && (session.state == .failed || session.state == .stopped || session.appMovedToDisplay != nil || sessionStates[id] == "disconnected")
+    }
+
     func retry(_ id: UUID, backend: BackendKind? = nil) {
-        guard let previous = sessions[id], !retrying.contains(id), !quitting else { return }
-        retrying.insert(id); hosts[id]?.video.canRetry = false
-        Task {
-            defer { retrying.remove(id); if sessions[id] === previous { hosts[id]?.video.canRetry = true } }
+        guard let previous = sessions[id], canRetrySession(previous) else { return }
+        let action = previous.appMovedToDisplay == nil ? "Retry" : "Move to Mac"
+        sessionRetryErrors.removeValue(forKey: id)
+        sessionRetryTasks[id] = Task { [weak self] in
+            guard let self else { return }
+            defer {
+                self.sessionRetryTasks.removeValue(forKey: id)
+                if self.sessions[id] === previous && !self.quitting {
+                    self.hosts[id]?.video.canRetry = self.canRetrySession(previous)
+                    self.updateSessionCards()
+                }
+            }
             let descriptor = previous.descriptor
-            guard await DeviceReadiness.isReady(device: descriptor.device, toolchain: toolchain) else {
-                guard sessions[id] === previous, !quitting else { return }
-                status.stringValue = "Android is unavailable or still booting. Connect the device, then try again."
-                if previous.appMovedToDisplay != nil { hosts[id]?.video.statusMessage = status.stringValue }
+            let ready = await DeviceReadiness.isReady(device: descriptor.device, toolchain: self.toolchain)
+            guard self.sessions[id] === previous, !self.quitting, !Task.isCancelled else { return }
+            guard ready else {
+                let guidance = "Android is unavailable or still starting. Reconnect and unlock your device, then choose \(action)."
+                self.sessionRetryErrors[id] = guidance
+                self.hosts[id]?.video.statusMessage = guidance
+                self.status.stringValue = guidance
                 return
             }
-            guard sessions[id] === previous, !quitting else { return }
             var configuration = descriptor.configuration
             if let backend { configuration.backend = backend }
-            let successor = await launch(device: descriptor.device, app: descriptor.application, configuration: configuration, readinessChecked: true,replacing:id,replacementReason:"retry_replacement")
-            hideLauncherIfUsable(successor)
+            let successor = await self.launch(device: descriptor.device, app: descriptor.application, configuration: configuration, readinessChecked: true, replacing: id, replacementReason: "retry_replacement")
+            if successor == nil, self.sessions[id] === previous, !self.quitting, !Task.isCancelled {
+                let guidance = "DroidAlly couldn’t reopen the Android app. Choose \(action), or choose Show Logs in DroidAlly’s Sessions view."
+                self.sessionRetryErrors[id] = guidance
+                self.hosts[id]?.video.statusMessage = guidance
+                if self.status.stringValue == Self.sessionRetryProgress { self.status.stringValue = guidance }
+            }
+            if !self.quitting, !Task.isCancelled { self.hideLauncherIfUsable(successor) }
         }
+        hosts[id]?.video.canRetry = false
+        hosts[id]?.video.statusMessage = Self.sessionRetryProgress
+        status.stringValue = Self.sessionRetryProgress
+        updateSessionCards()
     }
     func close(_ id: UUID, reason: String = "close_control") {
+        if reason != "retry_replacement" { sessionRetryTasks[id]?.cancel() }
+        sessionRetryErrors.removeValue(forKey: id)
         sessionErrors.removeValue(forKey: id)
         reconnectRetries.removeValue(forKey: id)
         recoveryWaitingForWake.remove(id)
@@ -1097,6 +1130,8 @@ final class LauncherController: NSWindowController, NSWindowDelegate, NSTableVie
     }
     func shutdownAndWait() async {
         quitting = true
+        let retries = Array(sessionRetryTasks.values)
+        for task in retries { task.cancel() }
         quickAccess.stop()
         wirelessReconnectTask?.cancel()
         appLaunchTask?.cancel(); appSessionTimer?.invalidate(); appSessionPollTask?.cancel()
@@ -1133,6 +1168,7 @@ final class LauncherController: NSWindowController, NSWindowDelegate, NSTableVie
         for task in Array(deviceSelectionTasks.values) {await task.value}
         deviceSelectionTasks.removeAll();deviceSelectionTask=nil
         if let task = restoreTask {await task.value}
+        for task in retries { await task.value }
         let owned = Array(sessions.values) + Array(retiring.values)
         for session in owned { session.stop(reason: "application_quit") }
         for session in owned { await session.stopAndWait() }

@@ -32,7 +32,7 @@ static double monotonic_seconds(void) {
 static pid_t launch_output(char *const args[], int output) {
     pid_t pid = fork();
     if (pid == 0) {
-        setpgid(0, 0);
+        if (setpgid(0, 0) != 0) _exit(71);
         signal(SIGTERM, SIG_DFL); signal(SIGINT, SIG_DFL); signal(SIGHUP, SIG_DFL); signal(SIGPIPE, SIG_DFL);
         if (output >= 0) {
             if (dup2(output, STDOUT_FILENO) < 0 || dup2(output, STDERR_FILENO) < 0) _exit(71);
@@ -54,11 +54,47 @@ static int reap(pid_t child, int *status, double seconds) {
     } while (monotonic_seconds() < deadline);
     return 0;
 }
+/* Inspect the direct child without consuming its exit status. Its PID pins
+ * the matching process-group ID even when the leader is already a zombie. */
+static int child_exit_state(pid_t child) {
+    siginfo_t info;
+    int result;
+    do {
+        memset(&info, 0, sizeof(info));
+        result = waitid(P_PID, (id_t)child, &info, WEXITED | WNOHANG | WNOWAIT);
+    } while (result < 0 && errno == EINTR);
+    return result < 0 ? -1 : info.si_pid == child;
+}
+static int group_has_drained(pid_t child) {
+    pid_t members[2];
+    errno = 0;
+    int count = proc_listpgrppids(child, members, sizeof(members));
+    /* A second group member, one other than the leader, or an unreadable
+     * group does not establish teardown. The direct child is still waitable. */
+    return errno == 0 && (count == 0 || (count == 1 && members[0] == child));
+}
+static int wait_for_group(pid_t child, double seconds) {
+    double deadline = monotonic_seconds() + seconds;
+    do {
+        int exited = child_exit_state(child);
+        if (exited < 0) return -1;
+        if (exited && group_has_drained(child)) return 1;
+        if (monotonic_seconds() >= deadline) break;
+        pause_tick();
+    } while (1);
+    return 0;
+}
 static void terminate_child(pid_t child, int *status) {
+    if (child_exit_state(child) < 0) return;
     kill(-child, SIGTERM);
-    if (!reap(child, status, 2.0)) {
+    int drained = wait_for_group(child, 2.0);
+    if (drained == 0) {
         kill(-child, SIGKILL);
-        while (waitpid(child, status, 0) < 0 && errno == EINTR) {}
+        drained = wait_for_group(child, 0.5);
+    }
+    if (drained == 0) fprintf(stderr, "{\"event\":\"supervisor_group_drain_timed_out\"}\n");
+    if (drained >= 0) {
+        while (waitpid(child, status, WNOHANG) < 0 && errno == EINTR) {}
     }
 }
 static void cleanup_command(char *const args[]) {
@@ -353,11 +389,14 @@ int main(int argc, char **argv) {
     const char *reason = "child_exit";
     for (;;) {
         relay_output(output_master);
-        pid_t result = waitpid(child, &status, WNOHANG);
-        if (result == child || (result < 0 && errno == ECHILD)) break;
-        if (result < 0 && errno != EINTR) { reason = "wait_error"; stopping = 1; }
+        int exited = child_exit_state(child);
+        if (exited > 0) { terminate_child(child, &status); break; }
+        if (exited < 0) {
+            if (errno != ECHILD) reason = "wait_error";
+            break;
+        }
         if (stopping || getppid() != parent) {
-            if (strcmp(reason, "wait_error")) reason = stopping ? "stop_signal" : "parent_exit";
+            reason = stopping ? "stop_signal" : "parent_exit";
             terminate_child(child, &status); break;
         }
         pause_tick();

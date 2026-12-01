@@ -17,9 +17,11 @@ import DroidAllyStreaming
 
     func presentRecovery(_ session: BridgeSession) {
         let id = session.descriptor.id
-        guard sessions[id] === session, let retry = reconnectRetries[id] else { return }
+        guard !quitting, sessions[id] === session, !sessionRetryInProgress(id), let retry = reconnectRetries[id] else { return }
         let message: String
-        if reconnect.state != .on {
+        if let retryError = sessionRetryErrors[id] {
+            message = retryError
+        } else if reconnect.state != .on {
             message = "Connection interrupted.\nAutomatic recovery is off. Choose Retry."
         } else if retry.failures >= ReconnectRetry.maximumAttempts {
             message = "Recovery paused after three attempts.\nCheck the connection, wake and unlock the phone, then Retry."
@@ -29,7 +31,7 @@ import DroidAllyStreaming
             message = "Connection interrupted.\nWaiting to reconnect automatically…"
         }
         hosts[id]?.video.statusMessage = message
-        hosts[id]?.video.canRetry = !retrying.contains(id)
+        hosts[id]?.video.canRetry = canRetrySession(session)
         status.stringValue = "\(session.descriptor.application.name): \(message.replacingOccurrences(of: "\n", with: " "))"
     }
 
@@ -41,10 +43,10 @@ import DroidAllyStreaming
             let id = session.descriptor.id
             guard sessionStates[id] == "disconnected" else { continue }
             presentRecovery(session)
-            guard !quitting, !Task.isCancelled, !retrying.contains(id),
+            guard !quitting, !Task.isCancelled, !sessionRetryInProgress(id),
                   reconnectRetries[id]?.admits(intentPresent: sessions[id] === session, ready: ready.contains(session.descriptor.device.serial), enabled: reconnect.state == .on, now: Date()) == true else { continue }
             await session.stopAndWait()
-            guard !quitting, !Task.isCancelled, sessions[id] === session, !retrying.contains(id), reconnect.state == .on else { continue }
+            guard !quitting, !Task.isCancelled, sessions[id] === session, !sessionRetryInProgress(id), reconnect.state == .on else { continue }
             let device = session.descriptor.device
             let readiness: DeviceVideoReadiness
             if let cached = videoReadiness[device.serial] { readiness = cached }
@@ -52,7 +54,7 @@ import DroidAllyStreaming
                 readiness = await DeviceVideoReadiness.probe(device: device, toolchain: toolchain)
                 videoReadiness[device.serial] = readiness
             }
-            guard !quitting, !Task.isCancelled, sessions[id] === session, !retrying.contains(id), reconnect.state == .on else { continue }
+            guard !quitting, !Task.isCancelled, sessions[id] === session, !sessionRetryInProgress(id), reconnect.state == .on else { continue }
             if readiness == .sleeping {
                 if recoveryWaitingForWake.insert(id).inserted {
                     session.recordClientEvent("recovery_waiting_for_wake", details: [:])
@@ -66,7 +68,7 @@ import DroidAllyStreaming
             session.recordClientEvent("recovery_attempt", details: ["attempt": String(retry.failures)])
             let descriptor = session.descriptor
             _ = await launch(device: device, app: descriptor.application, configuration: descriptor.configuration, readinessChecked: true, replacing: id, replacementReason: "reconnect_replacement", recoveryBudget: retry, admissionCheck: { [weak self] in
-                guard let self, !self.quitting, self.reconnect.state == .on, !self.retrying.contains(id) else { throw CancellationError() }
+                guard let self, !self.quitting, self.reconnect.state == .on, !self.sessionRetryInProgress(id) else { throw CancellationError() }
             })
         }
         updateSessions()

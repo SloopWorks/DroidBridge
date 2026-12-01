@@ -77,7 +77,7 @@ final class CanonicalAliasAdmissionTests: XCTestCase {
         let arguments = try XCTUnwrap(provisional).supervisorArguments
         let log = root.appendingPathComponent("supervisor.log"); FileManager.default.createFile(atPath:log.path,contents:nil)
         let file = try FileHandle(forWritingTo:log); defer { try? file.close() }
-        let supervisor = Process(); supervisor.executableURL = URL(fileURLWithPath:FileManager.default.currentDirectoryPath).appendingPathComponent(".build/debug/DroidAllySupervisor")
+        let supervisor = Process(); supervisor.executableURL = TestBuildProducts.supervisor
         supervisor.arguments = ["--parent",String(getpid())] + arguments + ["--","/bin/sleep","60"]
         supervisor.standardOutput = file; supervisor.standardError = file; supervisor.standardInput = FileHandle.nullDevice
         try supervisor.run()

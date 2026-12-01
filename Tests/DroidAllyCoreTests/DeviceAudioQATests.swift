@@ -20,7 +20,7 @@ final class DeviceAudioQATests: XCTestCase {
         while !predicate() && ProcessInfo.processInfo.systemUptime<deadline {try await Task.sleep(for:.milliseconds(20))}
         guard predicate() else {throw NSError(domain:"DeviceAudioQA",code:1,userInfo:[NSLocalizedDescriptionKey:"Timed out: "+description])}
     }
-    private var supervisor:String {FileManager.default.currentDirectoryPath+"/.build/debug/DroidAllySupervisor"}
+    private var supervisor: String { TestBuildProducts.supervisor.path }
     private func count(_ url:URL)->Int {(try? String(contentsOf:url).split(separator:"\n").count) ?? 0}
 
     func testQAPreferenceCapacityUnknownRouteAndAtomicRefusal() throws {

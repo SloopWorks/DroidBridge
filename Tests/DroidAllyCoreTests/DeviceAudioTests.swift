@@ -48,7 +48,7 @@ final class DeviceAudioTests:XCTestCase {
         try executable(adb,"#!/bin/sh\nif [ \"$4\" = rm ]; then echo \"$6\" >> '\(removed.path)'; elif [ \"$3\" = shell ]; then echo 35; fi\nexit 0\n")
         try executable(client,"#!/bin/sh\necho \"$DROIDALLY_AUDIO_SCID\" >> '\(identities.path)'\necho \"INFO: DROIDALLY_AUDIO_OUTPUT_READY\"\nexec /bin/sleep 30\n")
         let toolchain=Toolchain(adb:adb.path,scrcpy:client.path,server:client.path,audioClient:client.path)
-        let supervisor=FileManager.default.currentDirectoryPath+"/.build/debug/DroidAllySupervisor"
+        let supervisor = TestBuildProducts.supervisor.path
         let a=DeviceAudioRouter(toolchain:toolchain,directory:dir,supervisor:supervisor,outputAvailable:{true})
         let b=DeviceAudioRouter(toolchain:toolchain,directory:dir,supervisor:supervisor,outputAvailable:{true})
         a.reconcile(activeSerials:["test-a"],connectedSerials:["test-a"],routes:[:])
@@ -79,7 +79,7 @@ final class DeviceAudioTests:XCTestCase {
         try executable(adb,"#!/bin/sh\nif [ \"$3\" = shell ]; then echo 35; fi\nexit 0\n")
         try executable(client,"#!/bin/sh\necho launch >> '\(count.path)'\necho \"DEBUG: Decoder 'audio': pcm_s16le\"\nexec /bin/sleep 30\n")
         let tools=Toolchain(adb:adb.path,scrcpy:client.path,server:client.path,audioClient:client.path)
-        let supervisor=FileManager.default.currentDirectoryPath+"/.build/debug/DroidAllySupervisor"
+        let supervisor = TestBuildProducts.supervisor.path
         let a=DeviceAudioRouter(toolchain:tools,directory:dir,supervisor:supervisor,outputAvailable:{true},startupTimeout:1.0)
         a.reconcile(activeSerials:["test-a"],connectedSerials:["test-a"],routes:[:])
         try await wait {a.status(for:"test-a").phase == .failed}
@@ -101,7 +101,7 @@ final class DeviceAudioTests:XCTestCase {
         try executable(adb,"#!/bin/sh\nif [ \"$3\" = shell ]; then echo 35; fi\nexit 0\n")
         try executable(client,"#!/bin/sh\nexit 1\n")
         let tools=Toolchain(adb:adb.path,scrcpy:client.path,server:client.path,audioClient:client.path)
-        let router=DeviceAudioRouter(toolchain:tools,directory:dir,supervisor:FileManager.default.currentDirectoryPath+"/.build/debug/DroidAllySupervisor",outputAvailable:{true})
+        let router=DeviceAudioRouter(toolchain:tools,directory:dir,supervisor:TestBuildProducts.supervisor.path,outputAvailable:{true})
         router.reconcile(activeSerials:["test-a"],connectedSerials:["test-a"],routes:[:])
         try await wait {router.status(for:"test-a").phase == .failed}
         router.reconcile(activeSerials:[],connectedSerials:[],routes:["test-a":.phone])
