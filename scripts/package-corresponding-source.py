@@ -95,7 +95,9 @@ for relative, sha in adb_inputs:
     assert path.is_relative_to(adb_root) and path.is_file() and not (adb_root/relative).is_symlink(),'Unsafe ADB source input'
     assert digest(path)==sha,'Source ADB archive/recipe/patch hash changed'
 args.output.parent.mkdir(parents=True,exist_ok=True)
-with tempfile.TemporaryDirectory(prefix='droidally-source-',dir=root/'.build') as temp:
+build_directory = root / '.build'
+build_directory.mkdir(exist_ok=True)
+with tempfile.TemporaryDirectory(prefix='droidally-source-', dir=build_directory) as temp:
     stage=Path(temp);package=stage/'DroidAlly-Corresponding-Source';package.mkdir()
     paths=[p for p in run(['git','ls-tree','--name-only',commit]).splitlines() if p not in {'verification','dist','Vendor'}]
     archive=stage/'original.tar'

@@ -450,7 +450,11 @@ struct CompanionAppPresentation {
     }
     private var localDefaults: UserDefaults { CompanionQAScope.current.flatMap { UserDefaults(suiteName: "com.sloopworks.droidally.qa.\($0.serviceSuffix)") } ?? .standard }
     private var serial: String? { embedded ? hostSerial : adbDevices.selectedItem?.representedObject as? String ?? adapter.launcher?.selectedDevice?.serial }
-    private var setupDevice: AndroidDevice? { adapter.launcher?.devices.first { $0.serial == serial } }
+    private var setupDiscoveryIssue: String? { adapter.launcher?.deviceDiscoveryIssue }
+    private var setupDevice: AndroidDevice? {
+        guard setupDiscoveryIssue == nil else { return nil }
+        return adapter.launcher?.devices.first { $0.serial == serial }
+    }
     private var readySetupDevice: AndroidDevice? {
         guard let setupDevice, setupDevice.state == "device",
               adapter.launcher?.readySerials.contains(setupDevice.serial) == true else { return nil }
@@ -557,6 +561,9 @@ struct CompanionAppPresentation {
     }
     private func setupPresentation() -> (heading: String, instructions: String, primary: SetupAction?, alternatives: Set<SetupAction>) {
         let network: Set<SetupAction> = adapter.launcher?.isWrapper == false ? [.wifi] : []
+        if let issue = setupDiscoveryIssue {
+            return ("Couldn’t check Android devices", issue, .refreshDevices, network)
+        }
         guard let device = setupDevice else {
             if adapter.launcher?.devices.isEmpty == false {
                 return ("Choose an Android device", "Select the phone or emulator you want to use. You can manage previously saved pairings below.", .selectDevice, network)
@@ -628,6 +635,7 @@ struct CompanionAppPresentation {
         let isPaired = phone?.paired == true
         let brokerIssue = adapter.brokerUnavailableMessage
         let isConnected = isPaired && phone?.connected == true && brokerIssue == nil
+        adbDevices.isEnabled = setupDiscoveryIssue == nil && adbDevices.numberOfItems > 0
         phones.isEnabled = idle && phones.numberOfItems > 0
         refreshTrustsButton.isEnabled = idle && isConnected
         disconnectCompanionButton.isEnabled = idle && isConnected
@@ -636,9 +644,16 @@ struct CompanionAppPresentation {
         trusts.isHidden = brokerIssue != nil
         let trustMessage = brokerIssue ?? phone.map { saved in
             if !saved.paired { return "Choose a saved pairing to manage it." }
-            return saved.connected
-                ? "\(saved.name) is connected. Refresh Trusted Macs to review phone access."
-                : "\(saved.name) is offline. Select it in the toolbar and connect its companion to review Trusted Macs. You can forget this Mac’s saved pairing while the phone is offline."
+            if saved.connected { return "\(saved.name) is connected. Refresh Trusted Macs to review phone access." }
+            if let serial, saved.aliases.contains(serial) {
+                if let issue = setupDiscoveryIssue {
+                    return "\(saved.name) is offline. \(issue) You can still choose Forget Pairing on This Mac."
+                }
+                if let device = setupDevice, setupUpgradeGuidance(for: device) != nil {
+                    return "\(saved.name) is offline. Update it to Android 13 or later to reconnect, or choose Forget Pairing on This Mac."
+                }
+            }
+            return "\(saved.name) is offline. Select it in the toolbar and connect its companion to review Trusted Macs. You can forget this Mac’s saved pairing while the phone is offline."
         } ?? (phones.numberOfItems == 0 ? "Paired phones will appear here." : "Choose a saved pairing to manage it. Device setup continues to use the phone selected in the toolbar.")
         if trustInstructions.stringValue != trustMessage { trustInstructions.stringValue = trustMessage }
     }
@@ -671,6 +686,7 @@ struct CompanionAppPresentation {
         if let scanner {
             scanner.connectionIssue = pairingConnectionIssue(for: scanner.serial)
         }
+        wireless?.refreshUSBTarget()
         guard setupPageVisible else { return }
         updateSetupProbe()
         renderDeviceSetup(idle: action == nil && pairingTask == nil)
@@ -989,6 +1005,9 @@ struct CompanionAppPresentation {
     private func requireSetupSerial(_ serial: String) throws {
         try Task.checkCancellation()
         try AndroidDiscovery.validateSerial(serial)
+        if let issue = setupDiscoveryIssue {
+            throw CompanionBoundaryError("android_discovery_unavailable", issue)
+        }
         guard !windowClosed, !stopped, let device = readySetupDevice, device.serial == serial else {
             throw CompanionBoundaryError("setup_device_changed", "The Android connection changed. Select the intended device in the toolbar and complete its connection steps before trying again.")
         }
@@ -1041,11 +1060,11 @@ struct CompanionAppPresentation {
         }
     }
     private func pairingConnectionIssue(for targetSerial: String? = nil) -> String? {
-        if let issue = adapter.brokerUnavailableMessage { return issue }
+        if let issue = setupDiscoveryIssue ?? adapter.brokerUnavailableMessage { return issue }
         if let targetSerial, let serial, serial != targetSerial {
             return "Select the original phone in the DroidAlly toolbar to continue, or close this window and pair the newly selected phone."
         }
-        guard let serial, let device = adapter.launcher?.devices.first(where: { $0.serial == serial }) else {
+        guard let device = setupDevice else {
             return "Connect your phone with USB debugging enabled, or connect over Wi-Fi using Android Wireless debugging."
         }
         switch device.state {

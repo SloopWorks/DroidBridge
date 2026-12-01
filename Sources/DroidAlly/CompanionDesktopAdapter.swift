@@ -230,7 +230,7 @@ struct CompanionDesktopPendingPairing: Equatable {
     private var catalogDemands: [CompanionCatalogSync.Demand] {
         guard let launcher, !launcher.isWrapper, !stopped, brokerUnavailableMessage == nil else { return [] }
         var result: [CompanionCatalogSync.Demand] = []
-        if launcher.window?.isVisible == true, launcher.window?.isMiniaturized != true, launcher.launcherUI?.currentSection == .apps, let serial = launcher.selectedDevice?.serial, launcher.readySerials.contains(serial), let phone = device(for: serial) {
+        if launcher.deviceDiscoveryIssue == nil, launcher.window?.isVisible == true, launcher.window?.isMiniaturized != true, launcher.launcherUI?.currentSection == .apps, let serial = launcher.selectedDevice?.serial, launcher.readySerials.contains(serial), let phone = device(for: serial) {
             result.append(.init(phone: phone, serial: serial, consumer: "launcher"))
         }
         if let id = windowController?.catalogDeviceID, let phone = devices.first(where: { $0.id == id }), let serial = (launcher.selectedDevice?.serial).flatMap({ phone.aliases.contains($0) ? $0 : nil }) ?? phone.aliases.first(where: { alias in launcher.devices.contains { $0.serial == alias && $0.state == "device" } }) {

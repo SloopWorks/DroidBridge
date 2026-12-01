@@ -289,8 +289,12 @@ import DroidAllyStreaming
     }
     func hostWindowClosed() {lastEmbeddedContext=nil;configuredCompanion?.hostWindowClosed();controller?.companion.catalogVisibilityChanged()}
     @objc private func toggleFavorite() {if let package=controller?.selectedApp?.packageName {configuredCompanion?.toggleAppFavorite(package:package)}}
-    @objc private func changeExport() {if let package=controller?.selectedApp?.packageName {configuredCompanion?.setAppExport(package:package,selected:export.state == .on)}}
-    @objc private func retrySelectedExport() {if let package=controller?.selectedApp?.packageName {configuredCompanion?.setAppExport(package:package,selected:true)}}
+    @objc private func changeExport() { setSelectedExport(export.state == .on) }
+    @objc private func retrySelectedExport() { setSelectedExport(true) }
+    private func setSelectedExport(_ selected: Bool) {
+        guard let controller, controller.deviceDiscoveryIssue == nil, let app = controller.selectedApp else { return }
+        configuredCompanion?.setAppExport(package: app.packageName, selected: selected)
+    }
     @objc private func connectDevice() {controller?.showWorkspace(.devices)}
     @objc private func selectNavigationRow() {tableViewSelectionDidChange(Notification(name:NSTableView.selectionDidChangeNotification))}
     func numberOfRows(in tableView:NSTableView)->Int {sidebarSections.count}
@@ -324,7 +328,12 @@ import DroidAllyStreaming
         let device=c.selectedDevice
         let ready=device.map {c.readySerials.contains($0.serial)} ?? false
         let unsupportedAPI = c.unsupportedAppAPI
-        if let device {
+        let discoveryIssue = c.deviceDiscoveryIssue
+        if let discoveryIssue {
+            connection.stringValue = "Couldn’t check Android devices\n\(discoveryIssue)"
+            connection.toolTip = discoveryIssue
+            connection.setAccessibilityHelp(discoveryIssue)
+        } else if let device {
             let connectionStatus: String
             if unsupportedAPI != nil { connectionStatus = "Connected · Android 13 required" }
             else if device.state == "device" { connectionStatus = ready ? "Connected and ready" : "Waiting for Android to finish starting" }
@@ -339,7 +348,9 @@ import DroidAllyStreaming
             else { connection.stringValue += phone?.paired == true ? (phone?.connected == true ? " · Android app paired and connected" : " · Android app paired, disconnected") : " · Android app not paired" }
         } else {connection.stringValue="Connect a phone with USB debugging enabled, or start an emulator.";connection.toolTip=nil;connection.setAccessibilityHelp(nil)}
         let catalogLoaded=device.map {$0.state == "device" && ready && c.appsDeviceSerial == $0.serial} ?? false
-        if let device {
+        if discoveryIssue != nil {
+            count.stringValue = catalogLoaded ? "Apps from the last successful check" : "Android devices unavailable"
+        } else if let device {
             let model=device.model.replacingOccurrences(of:"_",with:" ")
             if unsupportedAPI != nil { count.stringValue = "\(model) · Android 13 required" }
             else {
@@ -350,7 +361,9 @@ import DroidAllyStreaming
         c.onboardingButton.isEnabled=c.canOnboardSelectedDevice
         launch.isEnabled=c.canLaunchSelectedApp
         let versionHelp = unsupportedAPI.map(AndroidDiscovery.streamingUpgradeGuidance)
-        launch.setAccessibilityHelp(versionHelp ?? "Double-click an application, or press Return in the app list or search field.")
+        let launchHelp = discoveryIssue ?? versionHelp ?? "Double-click an application, or press Return in the app list or search field."
+        launch.toolTip = launchHelp
+        launch.setAccessibilityHelp(launchHelp)
         launch.title=c.appLaunchProgress?.busy == true ? "Opening…" : "Launch App"
         appLaunchBanner.isHidden=c.appLaunchProgress == nil
         if let progress=c.appLaunchProgress {
@@ -377,11 +390,16 @@ import DroidAllyStreaming
         if c.filtered.isEmpty {
             emptyDetail.toolTip=nil
             let query=c.search.stringValue.trimmingCharacters(in:.whitespacesAndNewlines)
-            let searching=catalogLoaded && !query.isEmpty
-            emptyAction.title=searching ? "Clear Search" : device == nil ? "Connect Device…" : "Refresh Devices"
-            emptyAction.target=device == nil ? self : c
-            emptyAction.action=searching ? #selector(c.clearAppSearch) : device == nil ? #selector(connectDevice) : #selector(c.refreshAction)
-            if device == nil {emptyTitle.stringValue="Connect your Android device";emptyDetail.stringValue="Enable USB debugging and connect over USB, or start an Android emulator."}
+            let searching = discoveryIssue == nil && catalogLoaded && !query.isEmpty
+            let offerConnection = discoveryIssue == nil && device == nil
+            emptyAction.title=searching ? "Clear Search" : offerConnection ? "Connect Device…" : "Refresh Devices"
+            emptyAction.target=offerConnection ? self : c
+            emptyAction.action=searching ? #selector(c.clearAppSearch) : offerConnection ? #selector(connectDevice) : #selector(c.refreshAction)
+            if let discoveryIssue {
+                emptyTitle.stringValue = "Couldn’t check Android devices"
+                emptyDetail.stringValue = discoveryIssue
+            }
+            else if device == nil {emptyTitle.stringValue="Connect your Android device";emptyDetail.stringValue="Enable USB debugging and connect over USB, or start an Android emulator."}
             else if device?.state == "unauthorized" {emptyTitle.stringValue="Authorize this Mac";emptyDetail.stringValue="Unlock your phone and allow USB debugging, then refresh."}
             else if let versionHelp {emptyTitle.stringValue="Android 13 required";emptyDetail.stringValue=versionHelp}
             else if !ready {emptyTitle.stringValue="Getting your device ready";emptyDetail.stringValue="Applications will appear once Android is connected and has finished starting."}
@@ -391,15 +409,15 @@ import DroidAllyStreaming
             else {emptyTitle.stringValue=c.refreshing ? "Loading applications…" : "No applications found";emptyDetail.stringValue="Refresh to read the launchable apps on this device."}
         }
         if let package=c.selectedApp?.packageName,let state=configuredCompanion?.appPresentation(package:package) {
-            let brokerIssue = c.companion.brokerUnavailableMessage
+            let exportIssue = discoveryIssue ?? c.companion.brokerUnavailableMessage
             favorite.isEnabled=true;favorite.title=state.favorite ? "Remove Favorite" : "Favorite"
             favorite.setAccessibilityLabel(state.favorite ? "Remove selected Android app from favorites" : "Favorite selected Android app")
-            export.isEnabled = !state.updating && brokerIssue == nil;export.state=state.exported ? .on : .off
+            export.isEnabled = !state.updating && exportIssue == nil;export.state=state.exported ? .on : .off
             retryExport.isHidden = !state.pending
             retryExport.isEnabled = export.isEnabled
-            export.setAccessibilityHelp(brokerIssue)
-            retryExport.setAccessibilityHelp(brokerIssue)
-            companionAppStatus.stringValue=brokerIssue ?? state.exportMessage ?? (state.pending ? "Mac app creation is pending. Choose Retry Mac App to try again." : "Favorites are saved on this Mac. Spotlight availability follows the paired phone’s selection.")
+            export.setAccessibilityHelp(exportIssue)
+            retryExport.setAccessibilityHelp(exportIssue)
+            companionAppStatus.stringValue=exportIssue ?? state.exportMessage ?? (state.pending ? "Mac app creation is pending. Choose Retry Mac App to try again." : "Favorites are saved on this Mac. Spotlight availability follows the paired phone’s selection.")
         } else {
             favorite.isEnabled=false;export.isEnabled=false;export.state = .off
             retryExport.isHidden=true

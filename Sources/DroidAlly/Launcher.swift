@@ -54,6 +54,7 @@ final class LauncherController: NSWindowController, NSWindowDelegate, NSTableVie
     var canRetrySessionJournal: Bool { sessionJournalFailure != nil && sessionJournalTask == nil && !quitting }
     var previousSerials = Set<String>()
     var readySerials = Set<String>()
+    private(set) var deviceDiscoveryIssue: String?
     private var wrapperReadinessChecks: [AndroidDevice: TimeInterval] = [:]
     var reconnectRetries: [UUID: ReconnectRetry] = [:]
     var recoveryWaitingForWake = Set<UUID>()
@@ -245,7 +246,7 @@ final class LauncherController: NSWindowController, NSWindowDelegate, NSTableVie
     func tableViewSelectionDidChange(_ notification:Notification) {updateLauncherPresentation()}
     var canLaunchSelectedApp:Bool {
         guard let device=selectedDevice else {return false}
-        return !quitting && appLaunchRequest == nil && device.state == "device" && readySerials.contains(device.serial)
+        return !quitting && deviceDiscoveryIssue == nil && appLaunchRequest == nil && device.state == "device" && readySerials.contains(device.serial)
             && unsupportedAppAPI == nil && appsDeviceSerial == device.serial && selectedApp != nil
     }
     var unsupportedAppAPI: Int? {
@@ -261,6 +262,7 @@ final class LauncherController: NSWindowController, NSWindowDelegate, NSTableVie
         observedAppAPI?.device == device
     }
     var wrapperCreationBlocker: String? {
+        if let deviceDiscoveryIssue { return deviceDiscoveryIssue }
         if let api = unsupportedAppAPI { return AndroidDiscovery.streamingUpgradeGuidance(apiLevel: api) }
         if creatingWrapper { return "DroidAlly is creating or updating a Mac app." }
         if onboardingPending || onboarding.isRunning || managedNameRepair?.isRunning == true {
@@ -272,7 +274,7 @@ final class LauncherController: NSWindowController, NSWindowDelegate, NSTableVie
     }
     var canOnboardSelectedDevice:Bool {
         guard let device=selectedDevice else {return false}
-        return !quitting && device.state == "device" && readySerials.contains(device.serial) && unsupportedAppAPI == nil && appsDeviceSerial == device.serial && !applications.isEmpty && sharedPreferences.bulkWrapperOnboardingEnabled && !onboardingPending && !onboarding.isRunning && managedNameRepair?.isRunning != true
+        return !quitting && deviceDiscoveryIssue == nil && device.state == "device" && readySerials.contains(device.serial) && unsupportedAppAPI == nil && appsDeviceSerial == device.serial && !applications.isEmpty && sharedPreferences.bulkWrapperOnboardingEnabled && !onboardingPending && !onboarding.isRunning && managedNameRepair?.isRunning != true
     }
     func control(_ control:NSControl,textView:NSTextView,doCommandBy selector:Selector)->Bool {
         guard control === search,selector == #selector(NSResponder.insertNewline(_:)) else {return false}
@@ -482,6 +484,8 @@ final class LauncherController: NSWindowController, NSWindowDelegate, NSTableVie
                 wrapperReadinessChecks = checks
                 let readinessChanged = previousReadiness != ready || readySerials != ready
                 readySerials = ready
+                let discoveryRecovered = deviceDiscoveryIssue != nil
+                deviceDiscoveryIssue = nil
                 let compatibilityChanged: Bool
                 if let observedAppAPI, !found.contains(observedAppAPI.device) || !ready.contains(observedAppAPI.device.serial) {
                     self.observedAppAPI = nil
@@ -489,9 +493,10 @@ final class LauncherController: NSWindowController, NSWindowDelegate, NSTableVie
                 } else {
                     compatibilityChanged = false
                 }
-                if readinessChanged || compatibilityChanged {
+                if readinessChanged || compatibilityChanged || discoveryRecovered {
                     companion.windowController?.refreshSetupCompatibility()
                 }
+                if discoveryRecovered { status.stringValue = "Finished checking Android devices." }
                 if !Task.isCancelled, !quitting, let serial = manual?.setupSerial,
                    selectedDevice?.serial == serial, ready.contains(serial) {
                     companion.windowController?.refreshSetupInstallState(for: serial)
@@ -509,7 +514,7 @@ final class LauncherController: NSWindowController, NSWindowDelegate, NSTableVie
                 // full catalog (or fetch every app icon) to launch that identity.
                 if selectionGeneration == deviceSelectionGeneration, probedSelection == selectedDevice,
                    (!isWrapper || window?.isVisible == true),
-                   forceApps || changed || (appsDeviceSerial != selectedDevice?.serial && unsupportedAppAPI == nil)
+                   forceApps || changed || discoveryRecovered || (appsDeviceSerial != selectedDevice?.serial && unsupportedAppAPI == nil)
                     || selectedDevice.map({ !ready.contains($0.serial) }) == true {
                     await loadApps(readinessChecked: true, forceCompatibilityCheck: forceApps)
                 }
@@ -518,8 +523,16 @@ final class LauncherController: NSWindowController, NSWindowDelegate, NSTableVie
                 previousSerials = connected; updateSessions();pollPhoneDisplayControls();pollAudioControls()
                 await launchArgumentsIfNeeded()
             } catch {
+                guard !quitting, !Task.isCancelled else { return }
                 wrapperReadinessChecks.removeAll()
-                showLaunchProblem(error.localizedDescription)
+                // A failed discovery command does not establish that an active transport disconnected.
+                let guidance = "Reconnect your Android device or start your emulator, then choose Refresh Devices."
+                if deviceDiscoveryIssue == nil {
+                    deviceDiscoveryIssue = guidance
+                    companion.windowController?.refreshSetupCompatibility()
+                    companion.catalogVisibilityChanged()
+                }
+                showLaunchProblem("Couldn’t check Android devices. \(guidance)\n\(error.localizedDescription)")
             }
         }
     }
@@ -566,18 +579,18 @@ final class LauncherController: NSWindowController, NSWindowDelegate, NSTableVie
         companion.catalogVisibilityChanged()
     }
     func loadApps(readinessChecked: Bool = false, forceCompatibilityCheck: Bool = false) async {
-        guard !quitting,!Task.isCancelled else {return}
+        guard !quitting, !Task.isCancelled, deviceDiscoveryIssue == nil else { return }
         guard let device=selectedDevice,device.state == "device" else {applications=[];appsDeviceSerial=nil;filterApps();return}
         guard loadingAppsSerial != device.serial else {return}
         let token=UUID();appsLoadToken=token;loadingAppsSerial=device.serial;appsError=nil;updateLauncherPresentation()
         defer {if appsLoadToken==token {loadingAppsSerial=nil;updateLauncherPresentation()}}
         let ready=readinessChecked ? readySerials.contains(device.serial) : await DeviceReadiness.isReady(device:device,toolchain:toolchain)
-        guard selectedDevice == device, appsLoadToken == token, !quitting, !Task.isCancelled else { return }
+        guard selectedDevice == device, appsLoadToken == token, deviceDiscoveryIssue == nil, !quitting, !Task.isCancelled else { return }
         if ready {readySerials.insert(device.serial)} else {readySerials.remove(device.serial)}
         guard ready else {applications=[];appsDeviceSerial=nil;filterApps();status.stringValue="Waiting for Android to finish booting on \(device.model)…";return}
         if forceCompatibilityCheck || !hasCheckedAndroidAPI(for: device) {
             let level = try? await discovery.apiLevel(device: device)
-            guard selectedDevice == device, appsLoadToken == token, !quitting, !Task.isCancelled else { return }
+            guard selectedDevice == device, appsLoadToken == token, deviceDiscoveryIssue == nil, !quitting, !Task.isCancelled else { return }
             observedAppAPI = (device, level ?? knownAndroidAPI(for: device))
             updatePhoneScreenPresentation()
             companion.windowController?.refreshSetupCompatibility()
@@ -590,16 +603,16 @@ final class LauncherController: NSWindowController, NSWindowDelegate, NSTableVie
         status.stringValue="Reading apps from \(device.model)…"
         do {
             let found=try await discovery.applications(device:device)
-            guard selectedDevice == device, appsLoadToken == token, !quitting, !Task.isCancelled else { return }
+            guard selectedDevice == device, appsLoadToken == token, deviceDiscoveryIssue == nil, !quitting, !Task.isCancelled else { return }
             applications=found;appsDeviceSerial=device.serial;filterApps()
             status.stringValue="\(applications.count) apps ready. Double-click an app to open it."
         } catch {
-            guard selectedDevice == device, appsLoadToken == token, !quitting, !Task.isCancelled else { return }
+            guard selectedDevice == device, appsLoadToken == token, deviceDiscoveryIssue == nil, !quitting, !Task.isCancelled else { return }
             appsError=(device.serial,error.localizedDescription);applications=[];appsDeviceSerial=nil;filterApps();status.stringValue=error.localizedDescription
         }
     }
     @objc func launchAction() {
-        guard canLaunchSelectedApp,let device=selectedDevice,let app=selectedApp else {status.stringValue="Select an app from a connected, ready device first.";return}
+        guard canLaunchSelectedApp,let device=selectedDevice,let app=selectedApp else {status.stringValue=deviceDiscoveryIssue ?? "Select an app from a connected, ready device first.";return}
         openApp(device: device, app: app, backend: backend)
     }
     @discardableResult

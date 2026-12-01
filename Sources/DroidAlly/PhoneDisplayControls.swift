@@ -94,6 +94,7 @@ import DroidAllyCore
 extension LauncherController {
     func liveDeviceControlBlocker(for device: AndroidDevice?) -> String? {
         guard !quitting else { return "DroidAlly is closing." }
+        if let deviceDiscoveryIssue { return deviceDiscoveryIssue }
         guard let device else { return "Connect and select an Android device." }
         guard let discovered = devices.first(where: { $0.serial == device.serial }) else {
             return "Reconnect this device, then refresh devices."
