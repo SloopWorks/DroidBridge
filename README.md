@@ -10,15 +10,13 @@ DroidAlly runs Android applications on Android while presenting them in separate
 
 Use the packaged application in `dist/` after building. See [BUILD.md](BUILD.md) for reproducible build and installation steps, [TESTING.md](TESTING.md) for executed checks, and [verification/REPORT.md](verification/REPORT.md) for evidence and outstanding acceptance items. Physical Pixel verification is described in [PIXEL_VERIFICATION.md](PIXEL_VERIFICATION.md).
 
-Device content stays on the Mac and Android device. No account, cloud service, root, or Android system modification is required. USB debugging grants broad device access: authorize only Macs you trust. Apps that prohibit capture, secondary displays, or additional tasks may not work; see [COMPATIBILITY.md](COMPATIBILITY.md).
+Device content stays on the Mac and Android device. Development builds need no account or cloud service. Device sessions require neither root nor Android system modification. USB debugging grants broad device access. Authorize only Macs you trust. Apps that prohibit capture, secondary displays, or additional tasks may have limited support. [Compatibility](COMPATIBILITY.md)
 
-The 0.2 development candidate includes an optional Android companion for pairing,
-phone controls, explicit sharing and app integration. It is implemented and under
-final installed verification; it is not yet a public accepted release. Current
-artifact and test status is in [the companion ledger](verification/companion/RELEASE_CANDIDATE.json)
-and [program status](verification/companion/PROGRAM_STATUS.md). Outstanding
-Spotlight, native-banner, fallback automation, performance and public-download
-checks remain listed in [KNOWN_ISSUES.md](KNOWN_ISSUES.md).
+The controlled beta is distributed as a notarized GitHub prerelease and uses
+verified email for time-limited access. The optional Android Companion supports
+pairing, phone controls, explicit sharing, and app integration. Details on
+available builds, setup and the remaining pilot checks are in the release
+runbook. [Beta prerelease](https://github.com/SloopWorks/DroidBridge/releases/tag/v0.2.1) · [Waitlist](https://sloopworks.com/droidally/beta/) · [Release runbook](docs/DROIDALLY_RELEASE_RUNBOOK.md)
 
 ## Use
 
