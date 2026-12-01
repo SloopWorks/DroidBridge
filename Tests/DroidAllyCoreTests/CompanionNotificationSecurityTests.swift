@@ -204,6 +204,77 @@ final class CompanionNotificationSecurityTests: XCTestCase {
             XCTAssertTrue(peer.commandBodies.isEmpty)
         }
     }
+    func testEventPollCapacityKeepsDiagnosticsAndResumesFromSavedCursor() async throws {
+        try await fixture(inboxOrigin: "current") { broker, owner, peer in
+            func request(_ operation: String, payload: [String: CompanionJSON] = [:]) async throws -> [String: CompanionJSON] {
+                let reply = await broker.exchange(.init(operation: operation, payload: payload, nonce: "security-test"), owner: owner)
+                if let error = reply.error {
+                    throw CompanionBoundaryError(error.code, error.message, retryable: error.retryable)
+                }
+                return reply.data
+            }
+            func waitFor(_ description: String, _ predicate: () async throws -> Bool) async throws {
+                let clock = ContinuousClock()
+                let deadline = clock.now + .seconds(5)
+                while clock.now < deadline {
+                    if try await predicate() { return }
+                    try await Task.sleep(for: .milliseconds(20))
+                }
+                XCTFail("Timed out waiting for \(description)")
+                throw CancellationError()
+            }
+            func event(id: String, sequence: Int, text: String) -> [String: Any] {
+                ["sequence": sequence, "event_id": id, "kind": "share_text", "payload": ["text": text]]
+            }
+            let device: [String: CompanionJSON] = ["device_id": .string(peer.deviceID)]
+            let beforeID = UUID().uuidString.lowercased(), afterID = UUID().uuidString.lowercased()
+            let priorEvent = event(id: beforeID, sequence: 7, text: "Shared before capacity pressure")
+            try peer.setCatalogEventPage(epoch: peer.deviceID, events: [priorEvent])
+            try await waitFor("the first shared item to be committed") {
+                let inbox = try await request("inbox_list", payload: device)
+                return inbox["items"]?.array?.contains { $0.object?["id"]?.string == beforeID } == true
+            }
+
+            try peer.setEventPollCapacityExhausted(true)
+            try await waitFor("the pinned Android peer's first capacity response") { !peer.capacityPollCursors.isEmpty }
+            try await waitFor("repeated capacity responses on the authenticated transport") { peer.capacityPollCursors.count >= 3 }
+            let status = try await request("status")
+            let connected = try XCTUnwrap(status["devices"]?.array?.first?.object)
+            XCTAssertEqual(connected["connected"]?.bool, true)
+            XCTAssertEqual(connected["trust_id"]?.string, peer.trustID)
+            XCTAssertEqual(connected["connection_error"], .null)
+            XCTAssertEqual(Set(peer.capacityPollCursors), [7])
+            let diagnostics = try await request("diagnostics", payload: device)
+            XCTAssertEqual(diagnostics["service_running"]?.bool, true)
+            XCTAssertEqual(diagnostics["sdk"]?.number, 35)
+
+            let resumedText = "Shared after capacity pressure"
+            try peer.setCatalogEventPage(epoch: peer.deviceID, events: [priorEvent, event(id: afterID, sequence: 8, text: resumedText)])
+            try peer.setEventPollCapacityExhausted(false)
+            try await waitFor("the resumed poll to deliver a newer shared item") {
+                let inbox = try await request("inbox_list", payload: device)
+                return inbox["items"]?.array?.contains {
+                    $0.object?["id"]?.string == afterID && $0.object?["payload"]?.object?["text"]?.string == resumedText
+                } == true
+            }
+            let inbox = try await request("inbox_list", payload: device)
+            let items = try XCTUnwrap(inbox["items"]?.array?.compactMap(\.object))
+            XCTAssertEqual(items.filter { $0["id"]?.string == beforeID }.count, 1)
+            XCTAssertTrue(items.contains { $0["kind"]?.string == "notification_posted" })
+            let paths = peer.requestedPaths
+            XCTAssertEqual(paths.filter { $0 == "/v1/hello" }.count, 1)
+            XCTAssertEqual(paths.filter { $0 == "/v1/identity" }.count, 1)
+
+            let capacityCount = peer.capacityPollCursors.count
+            try peer.setEventPollCapacityExhausted(true)
+            try await waitFor("the next capacity response after the successful poll") { peer.capacityPollCursors.count > capacityCount }
+            XCTAssertEqual(peer.capacityPollCursors.last, 8)
+            _ = try await request("disconnect", payload: device)
+            let eventRequestsAtDisconnect = peer.requestedPaths.filter { $0 == "/v1/events" }.count
+            try await Task.sleep(for: .milliseconds(650))
+            XCTAssertEqual(peer.requestedPaths.filter { $0 == "/v1/events" }.count, eventRequestsAtDisconnect)
+        }
+    }
     func testOldPollerFailureCannotRemoveReconnectedTransport() async throws {
         let gate = NotificationPollerGate()
         try await fixture(pollerGate: gate) { broker, owner, peer in

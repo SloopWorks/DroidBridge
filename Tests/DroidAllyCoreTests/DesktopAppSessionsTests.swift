@@ -71,6 +71,7 @@ final class DesktopAppSessionsTests: XCTestCase {
             let fileProcess = DesktopAppProcess(owner: process.owner, bundleURL: fileURL,
                                                 bundleIdentifier: process.bundleIdentifier)
             XCTAssertEqual(directoryProcess, fileProcess)
+            XCTAssertEqual(Set([directoryProcess, fileProcess]).count, 1)
             let producer = try begin(store, directoryProcess)
             let session = DesktopAppSession(id: UUID(), name: "Fixture", state: .running)
             XCTAssertTrue(try store.publish(producer, sessions: [session]))
@@ -229,6 +230,77 @@ final class DesktopAppSessionsTests: XCTestCase {
         }
     }
 
+    func testContendedBatchUsesOneLockBudgetAndCanBeRetried() throws {
+        try fixture { store, process in
+            let processes = Set((0..<8).map { index in
+                DesktopAppProcess(owner: process.owner, bundleURL: URL(fileURLWithPath: "/Applications/Cohort \(index).app"),
+                                  bundleIdentifier: "com.sloopworks.droidally.wrapper.dev.\(index)")
+            })
+            for member in processes { _ = try begin(store, member) }
+            let descriptor = open(store.root.appendingPathComponent(".lock").path, O_RDWR | O_NOFOLLOW | O_CLOEXEC)
+            guard descriptor >= 0 else { return XCTFail("Could not open the fixture lock") }
+            defer { close(descriptor) }
+            XCTAssertEqual(flock(descriptor, LOCK_EX | LOCK_NB), 0)
+            if ProcessInfo.processInfo.environment["DROIDALLY_COMPARE_SESSION_READS"] == "1" {
+                let started = DispatchTime.now().uptimeNanoseconds
+                for member in processes { XCTAssertThrowsError(try store.read(expected: member)) }
+                let elapsed = Double(DispatchTime.now().uptimeNanoseconds - started) / 1_000_000_000
+                print("Sequential per-wrapper reads, held lock, eight identities: \(elapsed)s")
+            }
+            let started = DispatchTime.now().uptimeNanoseconds
+            XCTAssertThrowsError(try store.readBatch(expected: processes))
+            let elapsed = Double(DispatchTime.now().uptimeNanoseconds - started) / 1_000_000_000
+            print("Production batch read, held lock, eight identities: \(elapsed)s")
+            XCTAssertGreaterThan(elapsed, 0.8, "The fixture must hold the shared registry lock through the budget")
+            XCTAssertLessThan(elapsed, 2.5, "The reader must not restart the lock deadline per wrapper")
+            XCTAssertEqual(flock(descriptor, LOCK_UN), 0)
+            let recovered = try store.readBatch(expected: processes)
+            XCTAssertEqual(Set(recovered.keys), processes)
+            for member in processes {
+                guard case .snapshot(let snapshot) = recovered[member] else { return XCTFail("Missing recovered wrapper") }
+                XCTAssertEqual(snapshot.process, member)
+            }
+        }
+    }
+
+    func testBatchReadIsolatesCorruptionAndFencesExactProcessIdentity() throws {
+        try fixture { store, process in
+            _ = try begin(store, process)
+            let corrupt = try payload(store)
+            let sibling = DesktopAppProcess(owner: process.owner, bundleURL: URL(fileURLWithPath: "/Applications/Healthy Fixture.app"),
+                                            bundleIdentifier: process.bundleIdentifier)
+            let producer = try begin(store, sibling)
+            let row = DesktopAppSession(id: UUID(), name: "Healthy", state: .running)
+            XCTAssertTrue(try store.publish(producer, sessions: [row]))
+            try Data("corrupt".utf8).write(to: corrupt)
+            let reusedPID = DesktopAppProcess(owner: .init(pid: sibling.owner.pid, start: sibling.owner.start + 1),
+                                              bundleURL: sibling.bundleURL, bundleIdentifier: sibling.bundleIdentifier)
+            let wrongIdentifier = DesktopAppProcess(owner: sibling.owner, bundleURL: sibling.bundleURL,
+                                                     bundleIdentifier: "com.sloopworks.droidally.different")
+            let wrongPath = DesktopAppProcess(owner: sibling.owner, bundleURL: URL(fileURLWithPath: "/Applications/Other.app"),
+                                              bundleIdentifier: sibling.bundleIdentifier)
+            let results = try store.readBatch(expected: [process, sibling, reusedPID, wrongIdentifier, wrongPath])
+            XCTAssertEqual(results[process], .unreadable)
+            XCTAssertEqual(results[reusedPID], .missing)
+            XCTAssertEqual(results[wrongIdentifier], .missing)
+            XCTAssertEqual(results[wrongPath], .missing)
+            guard case .snapshot(let snapshot) = results[sibling] else { return XCTFail("Missing healthy sibling") }
+            XCTAssertEqual(snapshot.sessions, [row])
+            XCTAssertEqual(try Data(contentsOf: corrupt), Data("corrupt".utf8))
+        }
+    }
+
+    func testReadsDoNotCreateRegistryOrLock() throws {
+        try fixture { store, process in
+            XCTAssertEqual(try store.readBatch(expected: [process])[process], .missing)
+            XCTAssertNil(try store.read(expected: process))
+            XCTAssertFalse(FileManager.default.fileExists(atPath: store.root.path))
+            try FileManager.default.createDirectory(at: store.root, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+            XCTAssertEqual(try store.readBatch(expected: [process])[process], .missing)
+            XCTAssertTrue(try FileManager.default.contentsOfDirectory(atPath: store.root.path).isEmpty)
+        }
+    }
+
     func testCancelledReaderDoesNotWaitForContendedLockDeadline() async throws {
         let root = URL(fileURLWithPath: "/private/tmp/desktop-app-session-cancellation-\(UUID().uuidString)", isDirectory: true)
         defer { try? FileManager.default.removeItem(at: root) }
@@ -242,7 +314,7 @@ final class DesktopAppSessionsTests: XCTestCase {
         guard descriptor >= 0 else { return }
         defer { flock(descriptor, LOCK_UN); close(descriptor) }
         XCTAssertEqual(flock(descriptor, LOCK_EX | LOCK_NB), 0)
-        let reader = Task.detached { try store.read(expected: process) }
+        let reader = Task.detached { try store.readBatch(expected: [process]) }
         try await Task.sleep(for: .milliseconds(100))
         let cancelledAt = DispatchTime.now().uptimeNanoseconds
         reader.cancel()

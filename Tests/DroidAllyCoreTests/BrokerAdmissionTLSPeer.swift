@@ -26,6 +26,15 @@ final class BrokerAdmissionTLSPeer:@unchecked Sendable {
     func releaseBlocked(){try? Data([1]).write(to:directory.appendingPathComponent("release"))}
     func resetSnapshot(){try? FileManager.default.removeItem(at:directory.appendingPathComponent("snapshot"))}
     func failEventAuthorization() throws { try Data([1]).write(to: directory.appendingPathComponent("events-unauthorized")) }
+    func setEventPollCapacityExhausted(_ exhausted: Bool) throws {
+        let flag = directory.appendingPathComponent("events-capacity")
+        if exhausted { try Data().write(to: flag, options: .atomic) }
+        else { try FileManager.default.removeItem(at: flag) }
+    }
+    var capacityPollCursors: [Int64] {
+        ((try? String(contentsOf: directory.appendingPathComponent("events-capacity-cursors"))) ?? "")
+            .split(separator: "\n").compactMap { Int64($0) }
+    }
     func setEventPage(epoch: String, reset: Bool) throws {
         let data = try JSONSerialization.data(withJSONObject: ["epoch": epoch, "events": [], "next_sequence": 0, "reset_required": reset])
         try data.write(to: directory.appendingPathComponent("event-page.json"), options: .atomic)
@@ -107,6 +116,7 @@ final class BrokerAdmissionTLSPeer:@unchecked Sendable {
               elif path=='/v1/pair/'+pair:data={'pairing_id':pair,'status':'approved','credential':'A'*43,'trust_id':trust,'device_id':device,'capabilities':[]}
               elif path=='/v1/commands':data={'request_id':request,'status':(root/'command-status').read_text().strip() if (root/'command-status').exists() else 'applied','result':{}}
               elif path=='/v1/identity':data={'device_id':device,'trust_id':trust,'protocol':1}
+              elif path=='/v1/diagnostics':data={'service_running':True,'sdk':35}
               elif path=='/v1/notification-policy':data=policy()
               elif path=='/v1/catalog':data={'generation':'c'*64,'items':[],'next_cursor':None}
               elif path=='/v1/catalog/changes':data={'generation':'c'*64,'items':[],'deleted':[]}
@@ -114,7 +124,7 @@ final class BrokerAdmissionTLSPeer:@unchecked Sendable {
               elif path.startswith('/v1/events'):data=json.loads((root/'event-page.json').read_text()) if (root/'event-page.json').exists() else {'epoch':device,'events':[],'next_sequence':0,'reset_required':False}
               else:data={'accepted':True}
               error=None
-              if path=='/v1/notification-policy' and headers.get('authorization','').strip()!=('Bearer '+'A'*43):
+              if path in ('/v1/notification-policy','/v1/diagnostics') and headers.get('authorization','').strip()!=('Bearer '+'A'*43):
                 status=401;error={'code':'unauthorized','message':'Verified credential required'}
               if path=='/v1/commands':
                 command=json.loads(body[:length]);requested=command.get('payload',{})
@@ -134,7 +144,8 @@ final class BrokerAdmissionTLSPeer:@unchecked Sendable {
                   status=503;error={'code':'unavailable','message':'Fixture phone is busy','retryable':True}
                 else:
                   data={'transfer_id':path.split('/')[3],'next_index':0,'accepted_bytes':value['accepted_bytes'],'status':state,'committed':True}
-              if path.startswith('/v1/events') and (root/'events-unauthorized').exists():status=401;error={'code':'unauthorized','message':'QA revoked trust','retryable':False}
+              if path=='/v1/events' and (root/'events-unauthorized').exists():status=401;error={'code':'unauthorized','message':'QA revoked trust','retryable':False}
+              elif path=='/v1/events' and (root/'events-capacity').exists():status=429;error={'code':'poll_capacity','message':'poll_capacity','retryable':False}
               if path=='/v1/state':
                 state=json.loads(body[:length]);
                 with (root/'states.jsonl').open('a') as f:f.write(json.dumps(state)+'\n')
@@ -144,6 +155,9 @@ final class BrokerAdmissionTLSPeer:@unchecked Sendable {
               envelope['error' if error else 'data']=error if error else data
               response=json.dumps(envelope).encode()
               stream.sendall(b'HTTP/1.1 '+str(status).encode()+b' OK\r\nContent-Type: application/json\r\nContent-Length: '+str(len(response)).encode()+b'\r\nConnection: close\r\n\r\n'+response)
+              if status==429 and error['code']=='poll_capacity':
+                after=urllib.parse.parse_qs(query).get('after',['0'])[0]
+                with (root/'events-capacity-cursors').open('a') as record:record.write(after+'\n')
           except (OSError,ValueError,ssl.SSLError):pass
         while True:
           client,_=server.accept();threading.Thread(target=handle,args=(client,),daemon=True).start()
