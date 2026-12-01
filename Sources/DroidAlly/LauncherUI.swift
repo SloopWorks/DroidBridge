@@ -465,8 +465,9 @@ import DroidAllyStreaming
     }
     func refreshSessionJournal() {
         guard let controller else { return }
-        restore.isEnabled = !controller.restorableSessions.isEmpty && controller.restoreTask == nil && !controller.quitting
-        restore.title = controller.selectedDevice == nil ? "Restore Sessions for All Devices" : "Restore Previous Sessions"
+        let restoring = controller.restoreTask != nil
+        restore.isEnabled = !restoring && !controller.restorableSessions.isEmpty && !controller.quitting
+        restore.title = restoring ? "Restoring…" : (controller.selectedDevice == nil ? "Restore Sessions for All Devices" : "Restore Previous Sessions")
         let message = controller.sessionJournalMessage
         sessionJournalNotice.stringValue = message ?? ""
         sessionJournalRecovery.isHidden = message == nil

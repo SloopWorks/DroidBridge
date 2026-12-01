@@ -1050,21 +1050,25 @@ final class LauncherController: NSWindowController, NSWindowDelegate, NSTableVie
         }
     }
     @objc func restoreAction() {
-        guard restoreTask == nil,!quitting else {return}
-        let restore=restorableSessions
-        guard !restore.isEmpty else {return}
+        guard restoreTask == nil, !quitting else { return }
+        let restore = restorableSessions
+        guard !restore.isEmpty else { return }
         let selectedSerial = selectedDevice?.serial
-        restoreTask=Task {
-            defer {restoreTask=nil;updateLauncherPresentation()}
+        restoreTask = Task {
+            defer { restoreTask = nil; updateLauncherPresentation() }
             for descriptor in restore {
-                guard !quitting,!Task.isCancelled else {break}
+                guard !quitting, !Task.isCancelled else { break }
+                status.stringValue = "Restoring \(descriptor.application.name)…"
                 let savedSerial = descriptor.device.serial
                 let candidates = DeviceSelection.restoreCandidates(in: devices, savedSerial: savedSerial,
                     selectedSerial: selectedSerial, authenticatedAlias: authenticatedRestoreAlias(for: savedSerial))
                 var admitted = false
+                var hadReadyCandidate = false
                 for device in candidates {
-                    guard await DeviceReadiness.isReady(device: device, toolchain: toolchain) else { continue }
+                    let ready = await DeviceReadiness.isReady(device: device, toolchain: toolchain)
                     guard !quitting, !Task.isCancelled else { break }
+                    guard ready else { continue }
+                    hadReadyCandidate = true
                     // The readiness probe suspended. Verify an alternate transport
                     // still identifies as the saved phone at launch admission.
                     let session = await launch(device: device, app: descriptor.application, configuration: descriptor.configuration,
@@ -1079,10 +1083,26 @@ final class LauncherController: NSWindowController, NSWindowDelegate, NSTableVie
                 }
                 guard !quitting, !Task.isCancelled else { break }
                 if !admitted {
-                    status.stringValue = "Couldn’t restore \(descriptor.application.name). Reconnect \(descriptor.device.model) using its saved connection, or connect its Companion on the new connection. Then choose Restore again."
+                    let status = devices.first(where: { $0.serial == savedSerial })?.state
+                    let name = descriptor.device.model.replacingOccurrences(of: "_", with: " ")
+                    let current = DeviceSelection.restoreCandidates(in: devices, savedSerial: savedSerial,
+                        selectedSerial: selectedSerial, authenticatedAlias: authenticatedRestoreAlias(for: savedSerial))
+                    let guidance: String
+                    let stillConnected = candidates.contains { tried in current.contains { $0.serial == tried.serial } }
+                    if !hadReadyCandidate, stillConnected {
+                        guidance = "Wait for Android to finish starting on \(name). If it still doesn’t respond, reconnect the device."
+                    } else if status == "unauthorized" {
+                        guidance = "Unlock \(name) and tap Allow on Android’s USB debugging prompt."
+                    } else if status == "offline" {
+                        guidance = "\(name) is offline. Reconnect its USB cable or check Wireless debugging."
+                    } else {
+                        guidance = "Reconnect \(name) using its saved connection, or connect its Companion on the new connection."
+                    }
+                    self.status.stringValue = "Couldn’t restore \(descriptor.application.name). \(guidance) Then choose Restore again."
                 }
             }
         }
+        updateLauncherPresentation()
     }
     private func authenticatedRestoreAlias(for savedSerial: String) -> String? {
         let phones = companion.devices.filter { $0.paired && $0.trustID != nil && $0.aliases.contains(savedSerial) }

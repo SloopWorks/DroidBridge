@@ -31,12 +31,14 @@ import com.google.android.material.bottomnavigation.BottomNavigationView
 import com.google.android.material.navigation.NavigationBarView
 import org.json.JSONArray
 import org.json.JSONObject
+import java.util.WeakHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.Future
 
 private const val DIAGNOSTICS_EXPORT_REQUEST = 203
 private const val DIAGNOSTICS_EXPORT_STATE = "diagnostic_export"
 private const val DIAGNOSTICS_MAX_BYTES = 65_536
+private val APP_ICON_HASH = Regex("[a-f0-9]{64}")
 
 private enum class ConnectionNotificationState(val description: String) {
     ALLOWED("Android allows the Mac connection notification."),
@@ -113,6 +115,7 @@ class MainActivity : Activity() {
     private val preferences by lazy { getSharedPreferences("companion-ui", MODE_PRIVATE) }
     private val cache = object : LruCache<String, Bitmap>(4 * 1024 * 1024) { override fun sizeOf(key: String, value: Bitmap) = value.byteCount }
     private val loadingIcons = mutableSetOf<String>()
+    private val appIconTargets = WeakHashMap<ImageView, String>()
     private val refresh = object : Runnable { override fun run() { snapshot(); handler.postDelayed(this, 1000) } }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -255,6 +258,7 @@ class MainActivity : Activity() {
             for (i in 0 until nav.menu.size()) nav.menu.getItem(i).contentDescription = "${nav.menu.getItem(i).title}${if (nav.menu.getItem(i).itemId == id) ", selected" else ""}"
         } }
         host.removeAllViews(); adapter = null; scroll = null; outcomeList = null; sharingFeed = null; homeServiceButton = null; tileStatusView = null
+        appIconTargets.clear()
         if (tab == "Apps") { content = host; apps(); return }
         content = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         scroll = ScrollView(this).apply { isFillViewport = true; addView(content) }; host.addView(scroll, LinearLayout.LayoutParams(-1, -1))
@@ -542,35 +546,161 @@ class MainActivity : Activity() {
         search.addTextChangedListener(watcher { query = it; adapter?.notifyDataSetChanged() })
     }
     private fun watcher(change: (String) -> Unit) = object : TextWatcher { override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}; override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) { change(s.toString()) }; override fun afterTextChanged(s: Editable?) {} }
+    private data class AppReceiver(val trustId: String?, val name: String, val running: Boolean)
+
     private inner class AppsAdapter : BaseAdapter() {
         private var rows = listOf<JSONObject>()
-        override fun notifyDataSetChanged() { rows = filteredRows(); super.notifyDataSetChanged() }
-        init { rows = filteredRows() }
-        private fun filteredRows() = catalog.filter { query.isBlank() || it.optString("label").contains(query, true) || it.optString("package_name").contains(query, true) }.sortedByDescending { preferences.getStringSet("favorites", emptySet())?.contains(it.optString("package_name")) == true }
+        private var displayedCatalog: List<JSONObject>? = null
+        private var displayedQuery = ""
+        private var favorites = emptySet<String>()
+        private var duplicateLabels = emptySet<String>()
+        private var receiver = AppReceiver(null, "", false)
+
+        init { refreshRows() }
+
+        override fun notifyDataSetChanged() {
+            if (refreshRows()) super.notifyDataSetChanged()
+        }
+
+        private fun refreshRows(): Boolean {
+            val catalogChanged = displayedCatalog !== catalog
+            val nextFavorites = preferences.getStringSet("favorites", emptySet()).orEmpty()
+            val nextReceiver = AppReceiver(selected, name(), store.running)
+            val appListChanged = catalogChanged || displayedQuery != query || favorites != nextFavorites
+            if (catalogChanged) {
+                duplicateLabels = catalog.groupingBy { it.optString("label") }.eachCount().filterValues { it > 1 }.keys
+                displayedCatalog = catalog
+            }
+            if (appListChanged) {
+                val hasQuery = query.isNotBlank()
+                rows = catalog.filter {
+                    !hasQuery || it.optString("label").contains(query, true) || it.optString("package_name").contains(query, true)
+                }.sortedByDescending { it.optString("package_name") in nextFavorites }
+                displayedQuery = query
+                favorites = nextFavorites
+            }
+            val changed = appListChanged || receiver != nextReceiver
+            receiver = nextReceiver
+            return changed
+        }
+
         override fun getCount() = rows.size
         override fun getItem(position: Int) = rows[position]
         override fun getItemId(position: Int) = position.toLong()
         override fun getView(position: Int, convertView: View?, parent: ViewGroup?): View {
-            val app = getItem(position); val pkg = app.getString("package_name"); val label = app.getString("label"); val exportTrust = selected
-            return LinearLayout(this@MainActivity).apply {
-                orientation = LinearLayout.VERTICAL; setPadding(dp(10), dp(8), dp(10), dp(8)); setBackgroundColor(getColor(R.color.bridge_surface))
-                val row = LinearLayout(this@MainActivity).apply { gravity = android.view.Gravity.CENTER_VERTICAL }; val icon = ImageView(this@MainActivity).apply { setImageResource(android.R.drawable.sym_def_app_icon) }; row.addView(icon, LinearLayout.LayoutParams(dp(40), dp(40)).apply { marginEnd = dp(10) }); row.addView(text(label, 18f, true), LinearLayout.LayoutParams(0, -2, 1f)); addView(row); loadIcon(app.optString("icon_sha256"), icon)
-                if (catalog.count { it.optString("label") == label } > 1) addView(text(pkg, 12f))
-                addView(CheckBox(this@MainActivity).apply { text = "Include in Spotlight"; minHeight = dp(48); isEnabled = exportTrust != null; isChecked = app.optBoolean("export_to_mac"); setOnCheckedChangeListener { _, enabled -> work.execute { val r = runCatching { store.chooseExport(pkg, enabled, exportTrust ?: throw IllegalArgumentException("Choose a trusted Mac")) }; handler.post { announce(if (r.isSuccess) "Spotlight choice saved on phone and queued for this Mac. Availability is not confirmed yet." else "Spotlight update not confirmed. Check Recent actions and the Mac before retrying."); snapshot() } } } })
-                addView(CheckBox(this@MainActivity).apply { text = "Favorite"; minHeight = dp(48); isChecked = preferences.getStringSet("favorites", emptySet())?.contains(pkg) == true; setOnCheckedChangeListener { _, checked -> val set = (preferences.getStringSet("favorites", emptySet()) ?: emptySet()).toMutableSet(); if (checked) set.add(pkg) else set.remove(pkg); preferences.edit().putStringSet("favorites", set).apply(); notifyDataSetChanged() } })
-                addView(action("Open on ${name()}", "open_app", JSONObject().put("package_name", pkg), "Open $label"))
-                addView(button("Pin Open $label on Mac") {
-                    val trust = selected ?: return@button
-                    announce(if (QuickAccess.pinApp(this@MainActivity, trust, pkg, label)) "Review the home-screen shortcut request. It stays bound to ${name()}." else "This launcher cannot pin shortcuts. Use Apps or Quick actions.")
-                }.apply { isEnabled = selected != null })
+            val app = getItem(position)
+            return (convertView as? AppRow ?: AppRow()).apply {
+                bind(app, app.getString("label") in duplicateLabels,
+                     app.getString("package_name") in favorites, receiver, ::notifyDataSetChanged)
             }
         }
     }
+
+    private inner class AppRow : LinearLayout(this@MainActivity) {
+        private val icon = ImageView(this@MainActivity)
+        private val labelView = text("", 18f, true)
+        private val packageView = text("", 12f)
+        private val spotlight = CheckBox(this@MainActivity).apply { text = "Include in Spotlight"; minHeight = dp(48) }
+        private val favorite = CheckBox(this@MainActivity).apply { text = "Favorite"; minHeight = dp(48) }
+        private val open = button("", primary = true) {}
+        private val pin = button("") {}
+
+        init {
+            orientation = VERTICAL
+            setPadding(dp(10), dp(8), dp(10), dp(8))
+            setBackgroundColor(getColor(R.color.bridge_surface))
+            val heading = LinearLayout(this@MainActivity).apply { gravity = android.view.Gravity.CENTER_VERTICAL }
+            heading.addView(icon, LayoutParams(dp(40), dp(40)).apply { marginEnd = dp(10) })
+            heading.addView(labelView, LayoutParams(0, -2, 1f))
+            for (view in listOf(heading, packageView, spotlight, favorite, open, pin)) addView(view)
+        }
+
+        fun bind(app: JSONObject, duplicateLabel: Boolean, isFavorite: Boolean, receiver: AppReceiver, refresh: () -> Unit) {
+            val pkg = app.getString("package_name")
+            val label = app.getString("label")
+            val trust = receiver.trustId
+            labelView.text = label
+            packageView.text = if (duplicateLabel) pkg else ""
+            packageView.visibility = if (duplicateLabel) VISIBLE else GONE
+            loadIcon(app.optString("icon_sha256"), icon)
+            spotlight.setOnCheckedChangeListener(null)
+            spotlight.isEnabled = trust != null
+            spotlight.isChecked = app.optBoolean("export_to_mac")
+            if (trust != null) spotlight.setOnCheckedChangeListener { _, enabled ->
+                work.execute {
+                    val result = runCatching { store.chooseExport(pkg, enabled, trust) }
+                    handler.post {
+                        if (!alive) return@post
+                        announce(if (result.isSuccess) "Spotlight choice saved on phone and queued for this Mac. Availability is not confirmed yet."
+                                 else "Spotlight update not confirmed. Check Recent actions and the Mac before retrying.")
+                        snapshot()
+                    }
+                }
+            }
+            favorite.setOnCheckedChangeListener(null)
+            favorite.isChecked = isFavorite
+            favorite.setOnCheckedChangeListener { _, checked ->
+                val set = preferences.getStringSet("favorites", emptySet()).orEmpty().toMutableSet()
+                if (checked) set.add(pkg) else set.remove(pkg)
+                preferences.edit().putStringSet("favorites", set).apply()
+                refresh()
+            }
+            open.text = "Open on ${receiver.name}"
+            open.isEnabled = trust != null && receiver.running
+            open.setOnClickListener { if (trust != null) send("open_app", JSONObject().put("package_name", pkg), "Open $label", trust) }
+            pin.text = "Pin Open $label on Mac"
+            pin.isEnabled = trust != null
+            pin.setOnClickListener {
+                if (trust == null) return@setOnClickListener
+                val requested = runCatching { QuickAccess.pinApp(this@MainActivity, trust, pkg, label) }
+                announce(when (requested.getOrNull()) {
+                    true -> "Review the home-screen shortcut request. It stays bound to ${receiver.name}."
+                    false -> "This launcher cannot pin shortcuts. Use Apps or Quick actions."
+                    null -> "Could not pin this shortcut. Check that ${receiver.name} is still a trusted Mac, then try again."
+                })
+            }
+        }
+    }
+
     private fun loadIcon(hash: String, view: ImageView) {
-        if (!hash.matches(Regex("[a-f0-9]{64}"))) return
-        cache.get(hash)?.let { view.setImageBitmap(it); return }; if (loadingIcons.size >= 16 || !loadingIcons.add(hash)) return
-        imageWork.execute { val image = runCatching { val bytes = store.icon(hash) ?: return@runCatching null; require(bytes.size <= 262144 && ProtocolRules.hash(bytes) == hash); val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }; BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options); require(options.outWidth in 1..512 && options.outHeight in 1..512); BitmapFactory.decodeByteArray(bytes, 0, bytes.size) }.getOrNull()
-            handler.post { loadingIcons.remove(hash); if (alive && image != null) { cache.put(hash, image); adapter?.notifyDataSetChanged() } } }
+        if (appIconTargets[view] == hash) return
+        appIconTargets.remove(view)
+        val image = cache.get(hash)
+        if (image != null) { view.setImageBitmap(image); return }
+        view.setImageResource(android.R.drawable.sym_def_app_icon)
+        if (!APP_ICON_HASH.matches(hash)) return
+        appIconTargets[view] = hash
+        loadPendingAppIcons()
+    }
+
+    private fun loadPendingAppIcons() {
+        while (alive && loadingIcons.size < 16) {
+            val hash = appIconTargets.values.firstOrNull { it !in loadingIcons } ?: return
+            loadingIcons.add(hash)
+            imageWork.execute {
+                val image = runCatching {
+                    val bytes = store.icon(hash) ?: return@runCatching null
+                    require(bytes.size <= 262144 && ProtocolRules.hash(bytes) == hash)
+                    val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
+                    require(options.outWidth in 1..512 && options.outHeight in 1..512)
+                    BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                }.getOrNull()
+                handler.post {
+                    loadingIcons.remove(hash)
+                    if (!alive) return@post
+                    if (image != null) cache.put(hash, image)
+                    val targets = appIconTargets.entries.iterator()
+                    while (targets.hasNext()) {
+                        val target = targets.next()
+                        if (target.value != hash) continue
+                        if (image != null) target.key?.setImageBitmap(image)
+                        targets.remove()
+                    }
+                    loadPendingAppIcons()
+                }
+            }
+        }
     }
     private fun sharing() {
         card("Send selected text", "To ${name()}. Paste reads clipboard only after your action. Received text needs an explicit Copy.") {
@@ -661,7 +791,11 @@ class MainActivity : Activity() {
         if (loadingIcons.size >= 16 || !loadingIcons.add(key)) return
         imageWork.execute {
             val image = store.transfers.thumbnail(id)
-            handler.post { loadingIcons.remove(key); if (alive && image != null) { cache.put(key, image); view.setImageBitmap(image) } }
+            handler.post {
+                loadingIcons.remove(key)
+                if (alive && image != null) { cache.put(key, image); view.setImageBitmap(image) }
+                loadPendingAppIcons()
+            }
         }
     }
     private fun shareReceivedFile(id: String, mimeType: String) {

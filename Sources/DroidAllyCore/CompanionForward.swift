@@ -57,33 +57,63 @@ public actor CompanionForward {
         catch { closing = nil; throw error }
     }
     public static func recoverAbandoned(adbPath: String) async throws {
-        let directory = try receiptDirectory()
-        let files = try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil).filter { $0.pathExtension == "json" }.prefix(128)
-        for file in files {
+        let locks = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/DroidAlly/StreamPorts.noindex")
+        try await recoverAbandoned(adbPath: adbPath, receipts: receiptDirectory(), locks: locks)
+    }
+    static func recoverAbandoned(adbPath: String, receipts: URL, locks: URL, timeBudget: TimeInterval = 5) async throws {
+        // The subprocess runner may need time to terminate an overdue command.
+        let deadline = ProcessInfo.processInfo.systemUptime + max(0, timeBudget - 0.6)
+        let files = try FileManager.default.contentsOfDirectory(at: receipts, includingPropertiesForKeys: nil)
+        var deferredSerials = Set<String>()
+        func remainingTimeout() throws -> TimeInterval {
+            try Task.checkCancellation()
+            let remaining = deadline - ProcessInfo.processInfo.systemUptime
+            guard remaining >= 0.1 else {
+                throw CompanionBoundaryError("forward_recovery_deferred", "Companion connection cleanup will retry later.", retryable: true)
+            }
+            return min(1.5, remaining)
+        }
+        for file in files.lazy.filter({ $0.pathExtension == "json" }).prefix(128) {
+            try Task.checkCancellation()
+            guard ProcessInfo.processInfo.systemUptime < deadline else { return }
             var metadata = stat()
             guard lstat(file.path, &metadata) == 0, metadata.st_mode & S_IFMT == S_IFREG,
                   metadata.st_uid == getuid(), metadata.st_size <= 4096,
                   let record = try? JSONDecoder().decode(ForwardReceipt.self, from: Data(contentsOf: file)),
                   record.owner > 1, (46000...46063).contains(record.port),
-                  (try? validateSerial(record.serial)) != nil else { continue }
+                  (try? validateSerial(record.serial)) != nil, !deferredSerials.contains(record.serial) else { continue }
             if kill(record.owner, 0) == 0 || errno != ESRCH { continue }
             // A live successor holding this port prevents abandoned-owner cleanup.
-            let lockPath = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/DroidAlly/StreamPorts.noindex/\(record.port).lock").path
-            let descriptor = Darwin.open(lockPath, O_RDWR | O_CLOEXEC | O_NOFOLLOW)
+            let lockPath = locks.appendingPathComponent("\(record.port).lock").path
+            let descriptor = Darwin.open(lockPath, O_RDWR | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW)
             guard descriptor >= 0 else { continue }
             defer { Darwin.close(descriptor) }
-            guard flock(descriptor, LOCK_EX | LOCK_NB) == 0 else { continue }
-            defer { flock(descriptor, LOCK_UN) }
-            try await removeExact(adbPath: adbPath, record: record)
-            try FileManager.default.removeItem(at: file)
+            var lockInfo = stat()
+            guard fstat(descriptor, &lockInfo) == 0, lockInfo.st_mode & S_IFMT == S_IFREG, lockInfo.st_uid == getuid(),
+                  flock(descriptor, LOCK_EX | LOCK_NB) == 0 else { continue }
+            do {
+                try await removeExact(adbPath: adbPath, record: record, commandTimeout: remainingTimeout)
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                // Keep the receipt and avoid spending the rest of this sweep
+                // retrying commands for the same unavailable phone.
+                deferredSerials.insert(record.serial)
+                continue
+            }
+            try Task.checkCancellation()
+            try? FileManager.default.removeItem(at: file)
         }
     }
-    private static func removeExact(adbPath: String, record: ForwardReceipt) async throws {
-        let listing = try await ProcessRunner.run(adbPath, arguments: ["forward", "--list"], timeout: 5)
+    private static func removeExact(adbPath: String, record: ForwardReceipt, commandTimeout: () throws -> TimeInterval = { 5 }) async throws {
+        let listing = try await ProcessRunner.run(adbPath, arguments: ["forward", "--list"], timeout: commandTimeout())
         let local = "tcp:\(record.port)"
         let matching = listing.output.split(separator: "\n").map { $0.split(whereSeparator: \.isWhitespace).map(String.init) }.filter { $0.count == 3 && $0[1] == local }
         guard matching.contains([record.serial, local, "tcp:37841"]) else { return }
-        _ = try await ProcessRunner.run(adbPath, arguments: ["-s", record.serial, "forward", "--remove", local], timeout: 5)
+        guard matching.count == 1 else {
+            throw CompanionBoundaryError("forward_identity_unconfirmed", "The exact companion connection could not be verified for cleanup.", retryable: true)
+        }
+        _ = try await ProcessRunner.run(adbPath, arguments: ["-s", record.serial, "forward", "--remove", local], timeout: commandTimeout())
     }
     private static func receiptDirectory() throws -> URL {
         let directory = CompanionQAScope.current?.root.appendingPathComponent("CompanionForwards.noindex") ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/DroidAlly/CompanionForwards.noindex")

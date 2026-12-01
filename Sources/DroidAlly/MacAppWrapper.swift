@@ -3,11 +3,13 @@ import CoreGraphics
 import ImageIO
 import Darwin
 import DroidAllyCore
+import OSLog
 
 /// Each wrapper is an independent, signed application with its own pinned runtime.
 /// Builds are private until signing succeeds; updates atomically swap complete
 /// bundles and retain the previous generation without altering launch intent.
 enum MacAppWrapper {
+    private static let backupLog = Logger(subsystem: "com.sloopworks.droidally", category: "WrapperBackup")
     /// Private launchers do not opt a device into Spotlight or change a saved
     /// manual wrapper's phone/backend. Each phone and backend owns its identity.
     static func onDemandIdentifier(device: AndroidDevice, application: AndroidApplication, backend: BackendKind) -> String {
@@ -198,8 +200,14 @@ enum MacAppWrapper {
                 if renamex_np(stage.path, destination.path, UInt32(RENAME_SWAP)) == 0 { removeStage = true }
                 throw BridgeError.message("Could not retain the previous app generation; the update was rolled back or retained at \(stage.path).")
             }
+            do {
+                try WrapperBackup.retire(backup)
+            } catch {
+                // The verified replacement is already installed. Keep the old files
+                // for recovery and let backup maintenance retry their retirement.
+                backupLog.error("Wrapper updated. Previous backup needs retirement at \(backup.path, privacy: .private): \(error.localizedDescription, privacy: .private)")
+            }
             try? await WrapperBackup.unregister(backup)
-            try WrapperBackup.retire(backup)
         } else {
             guard renamex_np(stage.path, destination.path, UInt32(RENAME_EXCL)) == 0 else { throw BridgeError.message("The destination appeared while building; no existing app was replaced.") }
             removeStage = false

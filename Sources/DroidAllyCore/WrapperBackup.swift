@@ -23,15 +23,15 @@ public enum WrapperBackup {
     public static let retiredInfoName = "DroidAllyRetiredInfo.plist"
     public static func unregister(_ app: URL) async throws {
         let player = app.appendingPathComponent("Contents/Resources/Runtime/Player.app")
-        for target in [player, app] where FileManager.default.fileExists(atPath: target.path) {
+        for target in [app, player] where FileManager.default.fileExists(atPath: target.path) {
             try Task.checkCancellation()
+            let info = try dictionary(infoURL(target), plist: true)
+            guard let identifier = info["CFBundleIdentifier"] as? String else { throw invalid() }
             let result = try await ProcessRunner.run(registrationTool, arguments: ["-u", target.path], timeout: 10, allowNonZeroExit: true)
             // A retained copy may never have been registered. That absence is
             // success only when Launch Services independently confirms the URL
             // is absent; don't treat arbitrary unregister errors as success.
             guard result.status == 0 || result.output.contains(": -10814\n") else { throw BridgeError.message("Backup unregistration failed: " + String(result.output.suffix(500))) }
-            let info = try dictionary(infoURL(target), plist: true)
-            guard let identifier = info["CFBundleIdentifier"] as? String else { throw invalid() }
             var lookupError: Unmanaged<CFError>?
             let found = LSCopyApplicationURLsForBundleIdentifier(identifier as CFString, &lookupError)?.takeRetainedValue()
             if let error = lookupError?.takeRetainedValue(), CFErrorGetCode(error) != Int(kLSApplicationNotFoundErr) { throw invalid() }
@@ -59,6 +59,8 @@ public enum WrapperBackup {
                 identifier == ManagedAppCatalog.bundleIdentifier(serial: serial, packageName: package) ||
                 identifier.hasPrefix("com.sloopworks.droidally.launcher.") else { throw invalid() }
         try AndroidDiscovery.validatePackage(package); try AndroidDiscovery.validateSerial(serial)
+        // Hide the verified outer backup even if its nested Player is damaged.
+        try parkInfo(app)
         let player = app.appendingPathComponent("Contents/Resources/Runtime/Player.app")
         if FileManager.default.fileExists(atPath: player.path) {
             try validatePath(player)
@@ -67,7 +69,6 @@ public enum WrapperBackup {
                   childID == identifier + ".player" || childID == "com.sloopworks.droidally.player" else { throw invalid() }
             try parkInfo(player)
         }
-        try parkInfo(app)
     }
 
     /// Bounded migration for legacy manual/cache backups, outside the catalog.
