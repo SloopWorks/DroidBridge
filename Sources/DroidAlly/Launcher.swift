@@ -947,6 +947,7 @@ final class LauncherController: NSWindowController, NSWindowDelegate, NSTableVie
     }
     @objc func terminateWrapperIfIdle() {
         guard isWrapper, sessions.isEmpty, !quitting else { return }
+        if companion.isFinishingSessionStop { scheduleWrapperTermination(); return }
         NSApp.terminate(nil)
     }
     func focusSession(_ id:UUID) {

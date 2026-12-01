@@ -103,6 +103,41 @@ struct CompanionAppPresentation {
     private lazy var refreshCatalogButton = button("Refresh Catalog") { [weak self] in self?.loadCatalog() }
     private let appStatus = NSTextField(wrappingLabelWithString: "Load the paired phone's app catalog. Cached icons appear as they arrive.")
     private let appContent = NSStackView(), trusts = NSStackView(), sessions = NSStackView(), inbox = NSStackView()
+    private struct SessionStopTarget: Equatable {
+        let deviceID: String
+        let trustID: String
+        let sessionID: UUID
+        let owner: CompanionBrokerOwner
+        let generation: Int64
+
+        init?(_ value: [String: CompanionJSON], trustID: String?) {
+            guard let trustID, let deviceID = value["device_id"]?.string,
+                  let sessionID = value["session_id"]?.string.flatMap(UUID.init(uuidString:)),
+                  let owner = value["owner"]?.object,
+                  let pid = owner["pid"]?.number.flatMap({ Int32(exactly: $0) }), pid > 0,
+                  let start = owner["start"]?.number.flatMap({ UInt64(exactly: $0) }), start > 0,
+                  let generation = value["generation"]?.number.flatMap({ Int64(exactly: $0) }), generation > 0 else { return nil }
+            self.deviceID = deviceID
+            self.trustID = trustID
+            self.sessionID = sessionID
+            self.owner = CompanionBrokerOwner(pid: pid, start: start)
+            self.generation = generation
+        }
+
+        var payload: [String: CompanionJSON] {
+            ["device_id": .string(deviceID), "session_id": .string(sessionID.uuidString.lowercased()),
+             "expected_owner": .object(["pid": .number(Double(owner.pid)), "start": .number(Double(owner.start))]),
+             "expected_generation": .number(Double(generation)), "expected_trust_id": .string(trustID)]
+        }
+    }
+    private struct SessionStopControl {
+        let target: SessionStopTarget?
+        let row: [String: CompanionJSON]
+        let button: NSButton
+        let guidance: NSTextField
+    }
+    private var sessionStopControls: [SessionStopControl] = []
+    private var sessionStopActionToken: UUID?
     private let pendingPairings = NSStackView()
     private let hostRegistration = NSTextField(wrappingLabelWithString: "")
     private lazy var retryHostButton = button("Retry Mac Launch Registration") { [weak self] in self?.adapter.retryHostRegistration() }
@@ -368,6 +403,7 @@ struct CompanionAppPresentation {
         refreshCatalogButton.isEnabled = idle && brokerIssue == nil
         refreshCatalogButton.toolTip = brokerIssue
         refreshCatalogButton.setAccessibilityHelp(brokerIssue)
+        updateSessionStopButtons()
         updateNotificationActionButtons()
         updateTransferButtons()
         let diagnosticsMessage: String?
@@ -750,7 +786,17 @@ struct CompanionAppPresentation {
         page("Apps", column([label("Choose apps for Spotlight", heading: true), label("Checked apps are eligible for managed Mac wrappers while this phone is authorized and available. Updating a choice is queued first; DroidAlly reports the actual wrapper result separately. Existing running app windows are preserved."), row([appSearch, refreshCatalogButton]), appStatus, scroll]))
     }
     private func buildSessions() {
-        page("Sessions", column([label("Sessions in other Mac apps", heading: true), label("These independently running Mac wrappers are registered with the local broker. Stop targets the exact owning process. After this installed DroidAlly app registers once, it opens automatically for phone launch requests."), button("Refresh Sessions") { [weak self] in self?.run("Refreshing sessions…", requiresBroker: false) { [weak self] in try await self?.adapter.refreshStatus(); return "Sessions refreshed." } }, sessions]))
+        page("Sessions", column([
+            label("Sessions in other Mac apps", heading: true),
+            label("Stop closes the Android session in the Mac app that owns it. Updated Mac apps can stop while the phone is offline."),
+            button("Refresh Sessions") { [weak self] in
+                self?.run("Refreshing sessions…", requiresBroker: false) { [weak self] in
+                    try await self?.adapter.refreshStatus()
+                    return "Sessions refreshed."
+                }
+            },
+            sessions
+        ]))
     }
     private func buildHandoff() {
         outgoing.isRichText = false; outgoing.font = .systemFont(ofSize: 13); outgoing.setAccessibilityLabel("Text or web link to share with phone")
@@ -940,6 +986,13 @@ struct CompanionAppPresentation {
         refreshState()
     }
     private func clearPhoneContent() {
+        if sessionStopActionToken == actionToken {
+            actionToken = UUID()
+            action?.cancel(); action = nil
+            progress.stopAnimation(nil)
+            status.stringValue = ""
+        }
+        sessionStopActionToken = nil
         notificationIntent = UUID(); inboxToken = UUID(); lastInboxMS = -Double.infinity
         showNotificationActionStatus("")
         lastExportUpdate = nil
@@ -1362,38 +1415,137 @@ struct CompanionAppPresentation {
             })
         }
     }
-    private func renderSessions(force: Bool = false) {
+    private var visibleSessionRows: [[String: CompanionJSON]] {
         let localIDs = Set(adapter.launcher?.sessions.keys.map { $0.uuidString.lowercased() } ?? []).union(adapter.launcher?.launchedSessionIDs ?? [])
-        let values = adapter.sessionSnapshot.filter {
+        return adapter.sessionSnapshot.filter {
             $0["device_id"]?.string == selectedID && (!embedded || !localIDs.contains($0["session_id"]?.string?.lowercased() ?? ""))
         }
-        guard force || values != presentedSessions || selectedID != presentedSessionPhone else { return }; presentedSessions = values; presentedSessionPhone = selectedID
+    }
+    private func renderSessions(force: Bool = false) {
+        let values = visibleSessionRows
+        guard force || values != presentedSessions || selectedID != presentedSessionPhone else { return }
+        presentedSessions = values
+        presentedSessionPhone = selectedID
+        sessionStopControls.removeAll(keepingCapacity: true)
+        let trustID = phone?.trustID
         let rows: [NSView] = values.map { value in
-            let id = value["session_id"]?.string ?? "", title = value["label"]?.string ?? value["package"]?.string ?? "Android app", phase = value["phase"]?.string ?? "unknown"
+            let title = value["label"]?.string ?? value["package"]?.string ?? "Android app"
+            let phase = value["phase"]?.string ?? "unknown"
             let state = adapter.brokerUnavailableMessage == nil ? phase : "Last reported \(phase)"
-            return row([label("\(title) · \(state) · \(value["backend"]?.string ?? "unknown")"), brokerButton("Stop") { [weak self] in self?.sendRemoteCommand("stop_session", payload: ["session_id": .string(id)]) }])
+            let target = SessionStopTarget(value, trustID: trustID)
+            let stop = button("Stop") { [weak self] in
+                guard let target else { return }
+                self?.stopRemoteSession(target, title: title)
+            }
+            stop.setAccessibilityIdentifier("sessions.stop")
+            stop.setAccessibilityLabel("Stop \(title)")
+            let guidance = label("")
+            guidance.textColor = .secondaryLabelColor
+            guidance.setAccessibilityIdentifier("sessions.stop.guidance")
+            sessionStopControls.append(.init(target: target, row: value, button: stop, guidance: guidance))
+            let content = column([row([label("\(title) · \(state) · \(value["backend"]?.string ?? "unknown")"), stop]), guidance])
+            content.spacing = 4
+            guidance.widthAnchor.constraint(equalTo: content.widthAnchor).isActive = true
+            return content
         }
         sessions.setViews(rows.isEmpty ? [label(embedded ? "No sessions are registered in other Mac apps for this phone." : "No Mac sessions are registered for this phone.")] : rows)
     }
-    func refreshLocalSessions() { renderSessions() }
+    func refreshLocalSessions() {
+        renderSessions()
+        updateSessionStopButtons()
+    }
+    private func sessionStopIssue(target: SessionStopTarget?, row: [String: CompanionJSON], phone: CompanionDesktopDevice?) -> String? {
+        if let issue = adapter.brokerUnavailableMessage { return issue }
+        guard let phone, phone.paired else { return "Close the app window on this Mac, or pair the phone again in Devices." }
+        guard let target, target.trustID == phone.trustID else { return "Choose Refresh Sessions to verify which Mac app owns this session." }
+        guard row["owner_command_protocol"]?.number == 2 else {
+            return "Close the app window directly, or reopen it with an updated DroidAlly wrapper."
+        }
+        switch row["phase"]?.string {
+        case "stopping": return "The app is already stopping."
+        case "stopped": return "This session has already stopped."
+        default: break
+        }
+        if row["local_stop_supported"]?.bool == true { return nil }
+        let recovery = "Reconnect the phone in Devices, or close the app window directly on this Mac."
+        guard phone.connected else { return "This older Mac app needs a connected phone. \(recovery)" }
+        guard let launcher = adapter.launcher, launcher.deviceDiscoveryIssue == nil,
+              launcher.devices.contains(where: { phone.aliases.contains($0.serial) && $0.state == "device" }) else {
+            return "This older Mac app needs an authorized Android connection. \(recovery)"
+        }
+        return nil
+    }
+    private func updateSessionStopButtons() {
+        let phone = self.phone
+        for control in sessionStopControls {
+            let issue = sessionStopIssue(target: control.target, row: control.row, phone: phone)
+            let help = issue ?? (action == nil ? nil : "Wait for the current action to finish.")
+            control.button.isEnabled = !stopped && help == nil
+            control.button.toolTip = help
+            control.button.setAccessibilityHelp(help)
+            // The shared status already explains an outage and the current action.
+            let message = adapter.brokerUnavailableMessage == nil ? issue ?? "" : ""
+            if control.guidance.stringValue != message { control.guidance.stringValue = message }
+            control.guidance.isHidden = message.isEmpty
+        }
+    }
+    private func currentSessionStopRow(_ target: SessionStopTarget) -> [String: CompanionJSON]? {
+        let sessionsSelected = embedded ? activePage == .sessions : (tabs.selectedTabViewItem?.identifier as? String) == "Sessions"
+        guard surfaceVisible, sessionsSelected, selectedID == target.deviceID, phone?.trustID == target.trustID else { return nil }
+        return visibleSessionRows.first { SessionStopTarget($0, trustID: target.trustID) == target }
+    }
+    private func stopRemoteSession(_ target: SessionStopTarget, title: String) {
+        let stale = "This session changed. Choose Refresh Sessions before trying again."
+        let unconfirmed = "Couldn’t confirm the session stopped. Choose Refresh Sessions and check the app window before trying again."
+        guard let row = currentSessionStopRow(target) else { status.stringValue = stale; return }
+        if let issue = sessionStopIssue(target: target, row: row, phone: phone) { status.stringValue = issue; return }
+        guard action == nil else { return }
+        run("Requesting Stop for \(title)…", report: { [weak self] _, running in
+            guard let self else { return }
+            self.sessionStopActionToken = running ? self.actionToken : nil
+        }) { [weak self] in
+            guard let self, let row = self.currentSessionStopRow(target) else { return stale }
+            if let issue = self.sessionStopIssue(target: target, row: row, phone: self.phone) { return issue }
+            let id = UUID()
+            do {
+                let receipt = try await self.adapter.broker.request(operation: "host_stop_session", payload: target.payload, requestID: id)
+                guard receipt.data["request_id"]?.string.flatMap(UUID.init(uuidString:)) == id else { return unconfirmed }
+                let result = try await self.waitForHostReceipt(id, device: target.deviceID,
+                    pending: "Waiting for the Mac app that owns \(title) to stop its session…", unconfirmedMessage: unconfirmed) { result in
+                    guard result["phase"]?.string == "stopped",
+                          result["session_id"]?.string.flatMap(UUID.init(uuidString:)) == target.sessionID else { return unconfirmed }
+                    return "Stopped \(title)."
+                }
+                if result != unconfirmed { try? await self.adapter.refreshStatus() }
+                return result
+            } catch let error as CompanionBoundaryError {
+                return "\(error.localizedDescription) Choose Refresh Sessions to check the current window."
+            } catch is CancellationError { throw CancellationError() }
+            catch { return unconfirmed }
+        }
+    }
     private func sendRemoteCommand(_ kind: String, payload: [String: CompanionJSON]) {
         guard let phone, adapter.brokerUnavailableMessage == nil else { return }
         run("Requesting \(kind.replacingOccurrences(of: "_", with: " ")) on this Mac…") { [weak self] in guard let self else { throw CancellationError() }; let id = UUID(); _ = try await self.adapter.broker.request(operation: "host_command", payload: ["device_id": .string(phone.id), "kind": .string(kind), "payload": .object(payload)], requestID: id); return try await self.waitForHostReceipt(id, device: phone.id, pending: "Waiting for the exact Mac session owner…") }
     }
-    private func waitForHostReceipt(_ id: UUID, device: String, pending: String, appliedMessage: (([String: CompanionJSON]) -> String?)? = nil) async throws -> String {
+    private func waitForHostReceipt(_ id: UUID, device: String, pending: String, unconfirmedMessage: String? = nil, appliedMessage: (([String: CompanionJSON]) -> String?)? = nil) async throws -> String {
         let deadline = CompanionClock.nowMS() + 30_000
         repeat {
             try Task.checkCancellation(); status.stringValue = pending
             let reply = try await adapter.broker.request(operation: "command_status", payload: ["device_id": .string(device), "request_id": .string(id.uuidString)])
-            let phase = reply.data["status"]?.string ?? "unknown", result = reply.data["result"]?.object ?? [:]
+            if let unconfirmedMessage, reply.data["request_id"]?.string.flatMap(UUID.init(uuidString:)) != id {
+                return unconfirmedMessage
+            }
+            let phase = reply.data["status"]?.string, result = reply.data["result"]?.object ?? [:]
             if phase == "applied" {
                 if let message = appliedMessage?(result) { return message }
                 return "Applied · \(result["phase"]?.string ?? result["state"]?.string ?? result["profile"]?.string ?? "completed")\(result["message"]?.string.map { ": \($0)" } ?? "")"
             }
             if phase == "rejected" { throw CompanionBoundaryError(result["code"]?.string ?? "action_rejected", result["message"]?.string ?? "The owning Mac process rejected this action. Refresh its state before retrying.") }
+            if phase == "unknown", let unconfirmedMessage { return unconfirmedMessage }
             try await Task.sleep(nanoseconds: 350_000_000)
         } while CompanionClock.nowMS() < deadline
-        return "Outcome not confirmed for this request. Refresh state before retrying; the request was not sent again."
+        return unconfirmedMessage ?? "Outcome not confirmed for this request. Refresh state before retrying; the request was not sent again."
     }
     private func sendText(url: Bool) {
         let text = outgoing.string

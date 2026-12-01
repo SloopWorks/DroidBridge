@@ -316,11 +316,15 @@ public actor CompanionBrokerEngine {
         if operation == "poll_pair" { return try await pollPair(p) }
         if operation == "session_publish" {
             let deviceID = try uuid(p, "device_id"), serial = try string(p, "serial")
-            guard let device = storage.devices.first(where: { $0.deviceID == deviceID }), device.trustID != nil, device.enabled, device.aliases.contains(serial) else { throw CompanionBoundaryError("unverified_alias", "Connect and pair this phone before publishing companion sessions.") }
             let generation = try integer(p, "generation")
             let commandProtocol = p["command_protocol"] == nil ? 1 : try integer(p, "command_protocol")
             guard [1, 2].contains(commandProtocol) else { throw CompanionBoundaryError("owner_update_required", "This Mac process uses an unsupported command protocol. Update DroidAlly and its wrappers.") }
-            try storage.registry.publish(owner: owner, generation: generation, role: string(p, "role"), deviceID: deviceID, serial: serial, values: (p["sessions"]?.array ?? []).compactMap(\.object), commandProtocol: Int(commandProtocol))
+            let supportsLocalStop = commandProtocol == 2 && p["supports_local_session_stop"]?.bool == true
+            guard let device = storage.devices.first(where: { $0.deviceID == deviceID }), device.trustID != nil,
+                  device.enabled || supportsLocalStop, device.aliases.contains(serial) else {
+                throw CompanionBoundaryError("unverified_alias", "Connect and pair this phone before publishing companion sessions.")
+            }
+            try storage.registry.publish(owner: owner, generation: generation, role: string(p, "role"), deviceID: deviceID, serial: serial, values: (p["sessions"]?.array ?? []).compactMap(\.object), commandProtocol: Int(commandProtocol), supportsLocalSessionStop: supportsLocalStop)
             if let audio = p["audio_status"]?.object {
                 guard let route = audio["route"]?.string, ["mac", "phone", "mac_and_phone"].contains(route), let phase = audio["phase"]?.string, ["phone", "starting", "ready", "shared", "failed", "unavailable"].contains(phase), (audio["message"]?.string?.utf8.count ?? 0) <= 2048 else { throw CompanionBoundaryError("invalid_audio_status", "Invalid Mac audio status metadata.") }
                 audioStatuses[deviceID] = (owner, generation, Date(), audio)
@@ -338,13 +342,28 @@ public actor CompanionBrokerEngine {
         if operation == "command_admit" {
             let commandID = try uuid(p, "command_id")
             let generation = try integer(p, "generation")
-            let deviceID = storage.registry.commands.first(where: { $0.id == commandID })?.deviceID
-            let admissionTrust = storage.devices.first(where: { $0.deviceID == deviceID && $0.enabled })?.trustID
-            guard admissionTrust != nil else { throw CompanionBoundaryError("trust_changed", "The phone is no longer enabled and paired for this command.") }
-            let wasAdmitted = storage.registry.commands.first(where: { $0.id == commandID })?.admitted == true
+            let command = storage.registry.commands.first { $0.id == commandID }
+            let deviceID = command?.deviceID
+            let localStopTrust = command?.localStopTrustID
+            let admitsOfflineStop = command.map {
+                $0.localStopTrustID != nil && storage.registry.host(owner: $0.owner, generation: $0.generation, deviceID: $0.deviceID)?.supportsLocalSessionStop == true
+            } ?? false
+            guard let device = storage.devices.first(where: { $0.deviceID == deviceID && ($0.enabled || admitsOfflineStop) }),
+                  let admissionTrust = device.trustID, localStopTrust == nil || localStopTrust == admissionTrust else {
+                throw CompanionBoundaryError("trust_changed", "The phone is no longer enabled and paired for this command.")
+            }
+            let wasAdmitted = command?.admitted == true
+            if let command, localStopTrust != nil, command.status == "accepted", !wasAdmitted {
+                guard let session = storage.registry.localStopSession(for: command), device.aliases.contains(session.serial) else {
+                    throw CompanionBoundaryError("session_unavailable", "This exact Mac session has changed or closed. Refresh Sessions.")
+                }
+                guard admitsOfflineStop || verified(device.deviceID) != nil else {
+                    throw CompanionBoundaryError("owner_update_required", "Close the Android app window directly, or update its Mac app to use Stop here.")
+                }
+            }
             let receipt = try storage.registry.admit(id: commandID, owner: owner, generation: generation)
             try persist()
-            if receipt.status == "accepted", receipt.admitted == true, !storage.localCommands.contains(receipt.id) {
+            if receipt.status == "accepted", receipt.admitted == true, localStopTrust == nil, !storage.localCommands.contains(receipt.id) {
                 let parent = storage.stopAll.first(where: { $0.children.contains(receipt.id) })
                 if parent?.phoneReceipt != false, let transport = verified(receipt.deviceID) {
                     let phoneID = parent?.id ?? receipt.id
@@ -354,25 +373,38 @@ public actor CompanionBrokerEngine {
             guard !stopping else { throw CancellationError() }
             pruneRegistry()
             guard let current = storage.registry.commands.first(where: { $0.id == commandID }) else { throw CompanionBoundaryError("receipt_unavailable", "The command receipt is no longer available.") }
-            let currentTrust = storage.devices.first(where: { $0.deviceID == deviceID && $0.enabled })?.trustID
+            let currentDevice = storage.devices.first { $0.deviceID == deviceID && ($0.enabled || admitsOfflineStop) }
             let ownerPresent = storage.registry.hosts.contains { $0.owner == owner && $0.generation == generation && $0.deviceID == deviceID && $0.commandProtocol == 2 }
+            let localScope: [String: CompanionJSON]?
+            if admitsOfflineStop, let currentDevice, let session = storage.registry.localStopSession(for: current),
+               currentDevice.aliases.contains(session.serial), currentDevice.trustID == admissionTrust {
+                localScope = ["device_id": .string(session.deviceID), "session_id": .string(session.sessionID),
+                              "trust_id": .string(admissionTrust), "aliases": .array(currentDevice.aliases.map(CompanionJSON.string))]
+            } else { localScope = nil }
             let executionGranted = !wasAdmitted && current.status == "accepted" && current.admitted == true &&
                 current.owner == owner && current.generation == generation && ownerPresent &&
-                currentTrust == admissionTrust && current.continuousDeadline?.isValid == true
+                currentDevice?.trustID == admissionTrust && current.continuousDeadline?.isValid == true &&
+                (!admitsOfflineStop || localScope != nil)
             try persist()
-            return ["status": .string(current.status), "admitted": .bool(current.admitted == true), "execution_granted": .bool(executionGranted), "result": .object(current.result)]
+            var result: [String: CompanionJSON] = ["status": .string(current.status), "admitted": .bool(current.admitted == true),
+                                                 "execution_granted": .bool(executionGranted), "result": .object(current.result)]
+            if executionGranted, let localScope { result["local_session_stop"] = .object(localScope) }
+            return result
         }
         if operation == "command_ack" {
             let receipt = try storage.registry.acknowledge(id: uuid(p, "command_id"), owner: owner, generation: integer(p, "generation"), status: string(p, "status"), result: p["result"]?.object ?? [:])
             let isAggregateChild = storage.stopAll.contains(where: { $0.children.contains(receipt.id) })
             if isAggregateChild { resolveStopAll() }
             try persist()
-            if !isAggregateChild, !storage.localCommands.contains(receipt.id), let transport = verified(receipt.deviceID) {
+            if !isAggregateChild, receipt.localStopTrustID == nil, !storage.localCommands.contains(receipt.id), let transport = verified(receipt.deviceID) {
                 try await sendTerminalReceipt(.command(receipt.id), to: receipt.deviceID, generation: transport.generation)
             }
             return ["status": .string(receipt.status), "result": .object(receipt.result)]
         }
         let deviceID = try uuid(p, "device_id")
+        if operation == "host_stop_session" {
+            return try enqueueLocalStop(p, requestID: requestID, deviceID: deviceID, requester: owner)
+        }
         if operation == "command_profile_commit" {
             let id = try uuid(p, "command_id"), generation = try integer(p, "generation")
             guard let command = storage.registry.commands.first(where: { $0.id == id && $0.deviceID == deviceID && $0.owner == owner && $0.generation == generation && $0.admitted == true && $0.status == "accepted" }),
@@ -399,6 +431,9 @@ public actor CompanionBrokerEngine {
         }
         if operation == "host_command" {
             let commandID = requestID.uuidString.lowercased()
+            guard !storage.registry.isLocalStop(requestID: commandID) else {
+                throw CompanionBoundaryError("request_conflict", "A local Stop identity cannot be reused for a different action.")
+            }
             if storage.registry.commands.contains(where: { $0.id == commandID }) || storage.stopAll.contains(where: { $0.id == commandID }) {
                 guard storage.localCommands.contains(commandID) else { throw CompanionBoundaryError("request_conflict", "A phone command identity cannot be reused for a local action.") }
             }
@@ -815,6 +850,7 @@ public actor CompanionBrokerEngine {
             try CompanionPendingCredentialStore.finalize(id:candidateID,deviceID:deviceID,trustID:trustID,serverPin:transport.serverPin)
             if let pending = next.pendingAdmissions.firstIndex(where: { $0.id == candidateID }) { next.pendingAdmissions[pending].phase = "committed" }
         }
+        next.registry.retireLocalStops(deviceID: deviceID, retainingTrust: trustID)
         storage = next
         do { try persist() } catch { storage = original; throw error }
         if let previous, transports[previous.serial]?.generation == previous.generation {
@@ -979,6 +1015,7 @@ public actor CompanionBrokerEngine {
     private func receive(_ event: CompanionEvent, deviceID: String, transport: BrokerTransport) async {
         if event.kind == "command" {
             let payload = event.payload["payload"]?.object ?? [:], kind = event.payload["kind"]?.string ?? "", id = event.payload["request_id"]?.string ?? event.eventId
+            guard !storage.registry.isLocalStop(requestID: id) else { return }
             do {
                 guard !storage.localCommands.contains(id.lowercased()) else { throw CompanionBoundaryError("request_conflict", "A local command identity cannot be reused for a phone action.") }
                 let budget = try await control(deviceID:deviceID) { try await transport.client.phoneCommandDeadline(event.payload) }
@@ -1013,6 +1050,7 @@ public actor CompanionBrokerEngine {
             }
         } else if event.kind == "catalog_preferences" {
             guard let id = event.payload["request_id"]?.string else { return }
+            guard !storage.registry.isLocalStop(requestID: id) else { return }
             do { _ = try await applyExport(deviceID: deviceID, id: id, payload: event.payload) }
             catch {
                 // Accepted policy remains authoritative, but an unavailable host is an explicit failed receipt.
@@ -1131,7 +1169,7 @@ public actor CompanionBrokerEngine {
             }
         }
         for command in storage.registry.commands where command.status != "accepted" && command.receiptDelivered != true &&
-            command.phoneReceiptSuppressed != true && !localIDs.contains(command.id) && !aggregateChildren.contains(command.id) {
+            command.localStopTrustID == nil && command.phoneReceiptSuppressed != true && !localIDs.contains(command.id) && !aggregateChildren.contains(command.id) {
             pendingIDs.insert(command.id)
             if availableIDs.contains(command.deviceID), (receiptRetry[command.id]?.nextMS ?? 0) <= now,
                receiptsByDevice[command.deviceID, default: []].count < 8 {
@@ -1172,7 +1210,7 @@ public actor CompanionBrokerEngine {
             switch receipt {
             case .command(let id):
                 guard let command = storage.registry.commands.first(where: { $0.id == id && $0.deviceID == deviceID }),
-                      command.status != "accepted", command.receiptDelivered != true, command.phoneReceiptSuppressed != true,
+                      command.status != "accepted", command.receiptDelivered != true, command.localStopTrustID == nil, command.phoneReceiptSuppressed != true,
                       !storage.localCommands.contains(id), !storage.stopAll.contains(where: { $0.children.contains(id) }) else { return }
                 try await transport.client.acknowledge(commandID: id, status: command.status, result: command.result)
                 guard currentPhone(deviceID, generation: generation) else { throw CancellationError() }
@@ -1297,6 +1335,32 @@ public actor CompanionBrokerEngine {
         let value = id.uuidString.lowercased()
         if !storage.localCommands.contains(value) { storage.localCommands.append(value) }
         if storage.localCommands.count > 512 { storage.localCommands.removeFirst(storage.localCommands.count - 512) }
+    }
+    private func enqueueLocalStop(_ payload: [String: CompanionJSON], requestID: UUID, deviceID: String,
+                                  requester: CompanionBrokerOwner) throws -> [String: CompanionJSON] {
+        guard requester.isAlive else { throw CompanionBoundaryError("unauthorized_ipc", "The requesting Mac app is no longer running.") }
+        guard payload.count == 5, let expected = payload["expected_owner"]?.object, expected.count == 2,
+              let pid = Int32(exactly: try integer(expected, "pid")), pid > 1,
+              let sessionID = UUID(uuidString: try string(payload, "session_id")) else {
+            throw CompanionBoundaryError("invalid_request", "Missing exact Mac session identity. Refresh Sessions.")
+        }
+        let start = try integer(expected, "start"), generation = try integer(payload, "expected_generation")
+        guard start > 0, generation > 0 else { throw CompanionBoundaryError("invalid_request", "Missing exact Mac session identity. Refresh Sessions.") }
+        let expectedTrust = try uuid(payload, "expected_trust_id")
+        guard let device = storage.devices.first(where: { $0.deviceID == deviceID }), let trust = device.trustID,
+              UUID(uuidString: trust)?.uuidString.lowercased() == expectedTrust else {
+            throw CompanionBoundaryError("trust_changed", "This phone’s saved pairing has changed. Refresh Sessions.")
+        }
+        guard !storage.stopAll.contains(where: { $0.id == requestID.uuidString.lowercased() }) else {
+            throw CompanionBoundaryError("request_conflict", "A stop-all command identity cannot be reused for one Mac session.")
+        }
+        pruneRegistry()
+        let command = try storage.registry.enqueueLocalStop(requestID: requestID, deviceID: deviceID, sessionID: sessionID,
+            expectedOwner: .init(pid: pid, start: UInt64(start)), expectedGeneration: generation, trustID: trust,
+            aliases: device.aliases, phoneOnline: verified(deviceID) != nil)
+        markLocalCommand(requestID)
+        try persist()
+        return ["request_id": .string(command.id), "status": .string(command.status), "result": .object(command.result)]
     }
     private func ensureLauncher(_ deviceID: String) async throws {
         pruneRegistry()
@@ -1473,7 +1537,15 @@ public actor CompanionBrokerEngine {
         let devices: [CompanionJSON] = storage.devices.map { device in
             .object(["device_id": .string(device.deviceID), "device_name": .string(device.name), "serial": .string(device.preferredSerial), "aliases": .array(device.aliases.map(CompanionJSON.string)), "connected": .bool(verified(device.deviceID) != nil), "paired": .bool(device.trustID != nil), "connection_error": device.lastError.map(CompanionJSON.string) ?? .null, "enabled": .bool(device.enabled), "profile": .string(device.profile), "trust_id": device.trustID.map(CompanionJSON.string) ?? .null, "catalog_change_token": device.trustID == nil ? .null : device.catalogChangeToken.map(CompanionJSON.string) ?? .null, "capabilities": .array(verified(device.deviceID)?.hello.capabilities.map(CompanionJSON.string) ?? [])])
         }
-        return ["devices": .array(devices), "sessions": (try? json(storage.registry.sessions)) ?? .array([]), "broker_version": .number(1), "pending_pairings": .array(storage.pendingAdmissions.map { .object(["device_id":.string($0.deviceID),"serial":.string($0.serial),"phase":.string($0.phase),"expires":.number($0.expires.timeIntervalSinceReferenceDate)]) })]
+        let sessionValues = (try? json(storage.registry.sessions))?.array ?? []
+        let sessions: [CompanionJSON] = zip(storage.registry.sessions, sessionValues).compactMap { session, value in
+            guard var fields = value.object else { return nil }
+            let host = storage.registry.host(owner: session.owner, generation: session.generation, deviceID: session.deviceID)
+            fields["owner_command_protocol"] = .number(Double(host.map { $0.commandProtocol ?? 1 } ?? 0))
+            fields["local_stop_supported"] = .bool(host?.supportsLocalSessionStop == true && host?.commandProtocol == 2)
+            return .object(fields)
+        }
+        return ["devices": .array(devices), "sessions": .array(sessions), "broker_version": .number(1), "supports_local_session_stop": .bool(true), "pending_pairings": .array(storage.pendingAdmissions.map { .object(["device_id":.string($0.deviceID),"serial":.string($0.serial),"phase":.string($0.phase),"expires":.number($0.expires.timeIntervalSinceReferenceDate)]) })]
     }
     private func verified(_ deviceID: String) -> BrokerTransport? {
         guard let device = storage.devices.first(where: { $0.deviceID == deviceID && $0.enabled && $0.trustID != nil }),

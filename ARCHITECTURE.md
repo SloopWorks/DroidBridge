@@ -59,6 +59,13 @@ Shipyard Deploy's separate `.dev` package. See
 
 `LauncherUI` composes one native split-view management window: Apps, Sessions, Handoff, Notifications and Devices share a live ADB selection and one visible application catalog. `CompanionWindowController` supplies retained embedded task views without creating a second management NSWindow. It receives explicit host visibility, route and selected-transport context; close/navigation cancels or fences selection-bound work. Devices retains an explicit Saved Pairing selector for offline local trust management without retargeting live ADB actions. Local session cards and independent broker registrations share Sessions; exact local IDs are excluded from the independent list. Session presentation and restore intent are scoped to the selected device's authenticated aliases, with all-device recovery when no device is selected.
 
+Mac Sessions Stop names the rendered device, saved trust, session and process
+generation. The local broker revalidates the row and issues a one-time local
+stop grant to the registered owner. An updated owner can close its local Mac
+session while the saved phone is offline. Phone-origin commands still require
+their existing trust and Android transport admission. Offline owners publish
+changes to their local session rows so a stopped session drops from the list.
+
 Release Information fetches the public GitHub manifest on explicit refresh using the shared release validator in Core. Its progress, failure and download eligibility are independent of the selected phone and local broker. The lookup sends no pairing or device data. The existing broker operation can still serve earlier local clients.
 
 `DesktopSettingsWindowController` owns a conventional Command-Comma Settings window for General, Integration and About; device audio/screen/profile controls remain contextual in Device Settings. Settings reuses controller-owned controls and existing shared preferences, with scoped QA defaults for backend, reconnect and remembered pane. No cloud account or licensing UI is invented. Diagnostics and manual release information are Help destinations.

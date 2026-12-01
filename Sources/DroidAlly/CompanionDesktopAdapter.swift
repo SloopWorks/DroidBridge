@@ -81,6 +81,8 @@ struct CompanionDesktopPendingPairing: Equatable {
     private var lifecycle: Task<Void, Never>?
     private var hostRegistration: Task<Void, Never>?
     private var commands: [String: Task<Void, Never>] = [:]
+    private var stoppingSessions = Set<String>()
+    var isFinishingSessionStop: Bool { !stoppingSessions.isEmpty }
     private var receipts: [String: (String, [String: CompanionJSON])] = [:]
     private var receiptOrder: [String] = []
     private var lastStatusMS = -Double.infinity
@@ -93,6 +95,9 @@ struct CompanionDesktopPendingPairing: Equatable {
     private var started = false
     private let generation: Double = 1
     private var publishedDeviceIDs = Set<String>()
+    private var brokerSupportsLocalSessionStop = false
+    private struct OfflinePublication: Equatable { let trustID: String?; let revision: UInt64 }
+    private var offlinePublications: [String: OfflinePublication] = [:]
     private var commandWakeup: NSObjectProtocol?
     private var commandPollInFlight = false
     private var lastCommandPollMS = -Double.infinity
@@ -206,8 +211,13 @@ struct CompanionDesktopPendingPairing: Equatable {
             brokerUnavailableMessage = nil
             statusEpoch = UUID()
             lastPublishMS = -Double.infinity
+            offlinePublications.removeAll()
         }
         devices = snapshot.compactMap(CompanionDesktopDevice.init)
+        let pairedDevices = Set(devices.filter(\.paired).map(\.id))
+        publishedDeviceIDs.formIntersection(pairedDevices)
+        offlinePublications = offlinePublications.filter { pairedDevices.contains($0.key) }
+        brokerSupportsLocalSessionStop = reply.data["supports_local_session_stop"]?.bool == true
         pendingPairings = (reply.data["pending_pairings"]?.array ?? []).prefix(32).compactMap(CompanionDesktopPendingPairing.init)
         sessionSnapshot = (reply.data["sessions"]?.array ?? []).compactMap(\.object)
         lastStatusMS = CompanionClock.nowMS()
@@ -290,20 +300,35 @@ struct CompanionDesktopPendingPairing: Equatable {
     private func publish() async throws {
         guard let launcher, !launcher.quitting else { return }
         let revision = publishRevision
-        let activeSerials = Set(launcher.sessions.values.map { $0.descriptor.device.serial })
-        for phone in devices where phone.paired && phone.connected {
+        for phone in devices where phone.paired {
+            let owned = launcher.sessions.values.filter { phone.aliases.contains($0.descriptor.device.serial) }
+            let publishedBefore = publishedDeviceIDs.contains(phone.id)
+            // Keep an offline owner visible and publish an empty set after its
+            // last session closes. Older brokers still expect online reports.
+            guard phone.connected || (brokerSupportsLocalSessionStop && (publishedBefore || !owned.isEmpty)) else { continue }
             // Main registers an empty cohort to receive Open. Wrappers register
             // only their immutable phone identity and owned sessions.
-            guard !launcher.isWrapper || activeSerials.contains(where: { phone.aliases.contains($0) }) || launcher.preferredSerial.map({ phone.aliases.contains($0) }) == true else { continue }
-            let serial = activeSerials.first(where: { phone.aliases.contains($0) }) ?? phone.serial
-            let rows: [CompanionJSON] = launcher.sessions.values.filter { phone.aliases.contains($0.descriptor.device.serial) }.prefix(32).map { session in
+            let preferred = launcher.preferredSerial.flatMap { phone.aliases.contains($0) ? $0 : nil }
+            guard !launcher.isWrapper || publishedBefore || !owned.isEmpty || preferred != nil else { continue }
+            let offline = OfflinePublication(trustID: phone.trustID, revision: revision)
+            if !phone.connected && offlinePublications[phone.id] == offline { continue }
+            let serial = owned.first?.descriptor.device.serial ?? preferred ?? phone.serial
+            let rows: [CompanionJSON] = owned.prefix(32).map { session in
                 let d = session.descriptor
                 let phase = launcher.sessionStates[d.id] == "disconnected" ? "reconnecting" : session.state.rawValue
                 return .object(["session_id": .string(d.id.uuidString), "package_name": .string(d.application.packageName), "label": .string(d.application.name), "backend": .string(d.configuration.backend.rawValue), "phase": .string(phase)])
             }
-            let audio = launcher.audioControls.presentation(for: serial)
-            _ = try await broker.request(operation: "session_publish", payload: ["device_id": .string(phone.id), "serial": .string(serial), "role": .string(launcher.isWrapper ? "wrapper" : "launcher"), "command_protocol": .number(2), "generation": .number(generation), "sessions": .array(rows), "audio_status": .object(["route": .string(audio.route == .macAndPhone ? "mac_and_phone" : audio.route.rawValue), "phase": .string(audio.phase.rawValue), "message": .string(String(audio.message.prefix(512)))])])
+            var payload: [String: CompanionJSON] = ["device_id": .string(phone.id), "serial": .string(serial),
+                "role": .string(launcher.isWrapper ? "wrapper" : "launcher"), "command_protocol": .number(2),
+                "supports_local_session_stop": .bool(true), "generation": .number(generation), "sessions": .array(rows)]
+            if phone.connected {
+                let audio = launcher.audioControls.presentation(for: serial)
+                payload["audio_status"] = .object(["route": .string(audio.route == .macAndPhone ? "mac_and_phone" : audio.route.rawValue),
+                    "phase": .string(audio.phase.rawValue), "message": .string(String(audio.message.prefix(512)))])
+            }
+            _ = try await broker.request(operation: "session_publish", payload: payload)
             publishedDeviceIDs.insert(phone.id)
+            offlinePublications[phone.id] = phone.connected ? nil : offline
         }
         lastPublishMS = revision == publishRevision ? CompanionClock.nowMS() : -Double.infinity
     }
@@ -318,13 +343,19 @@ struct CompanionDesktopPendingPairing: Equatable {
             guard commands.count < 4 else { break }
             commands[id] = Task { [weak self] in
                 guard let self else { return }
-                defer { self.commands.removeValue(forKey: id); self.lastPublishMS = -Double.infinity }
+                defer {
+                    self.commands.removeValue(forKey: id)
+                    self.stoppingSessions.remove(id)
+                    self.lastPublishMS = -Double.infinity
+                }
                 var status = "rejected", result: [String: CompanionJSON] = ["code": .string("cancelled")]
                 do {
                     let admission = try await self.broker.request(operation: "command_admit", payload: ["command_id": .string(id), "generation": .number(self.generation)])
                     let phase = admission.data["status"]?.string ?? "unknown"
                     if phase == "accepted", admission.data["admitted"]?.bool == true, admission.data["execution_granted"]?.bool == true {
-                        result = try await self.apply(command); status = "applied"
+                        if command["kind"]?.string == "stop_session" { self.stoppingSessions.insert(id) }
+                        result = try await self.apply(command, localSessionStop: admission.data["local_session_stop"])
+                        status = "applied"
                     } else if phase == "accepted" {
                         // Admission is durable, but only its first one-time grant
                         // may execute. Another delivery cannot acknowledge or
@@ -347,7 +378,7 @@ struct CompanionDesktopPendingPairing: Equatable {
         guard let canonical = reply.data["status"]?.string, ["applied", "rejected", "unknown"].contains(canonical) else { throw CompanionBoundaryError("invalid_command_receipt", "The local service did not confirm this action outcome.") }
         receipts[id] = (canonical, reply.data["result"]?.object ?? [:])
     }
-    private func apply(_ command: [String: CompanionJSON]) async throws -> [String: CompanionJSON] {
+    private func apply(_ command: [String: CompanionJSON], localSessionStop: CompanionJSON? = nil) async throws -> [String: CompanionJSON] {
         guard !stopped, !Task.isCancelled, let launcher, !launcher.quitting,
               let deviceID = command["device_id"]?.string,
               let kind = command["kind"]?.string, let payload = command["payload"]?.object else { throw CompanionBoundaryError("phone_unavailable", "The paired authorized Android device is unavailable.") }
@@ -355,7 +386,24 @@ struct CompanionDesktopPendingPairing: Equatable {
               let bootID = rawDeadline["boot_id"]?.string, let issuedMS = rawDeadline["issued_ms"]?.number, let expiresMS = rawDeadline["expires_ms"]?.number,
               let deadline = try? CompanionCommandDeadline(issuedMS: issuedMS, expiresMS: expiresMS, bootID: bootID), deadline.isValid else { throw CompanionBoundaryError("command_expired", "This command expired or belongs to an older Mac owner.") }
         let checkAdmission: () throws -> Void = { [weak self] in
-            guard let self, !self.stopped, !Task.isCancelled, !launcher.quitting, deadline.isValid else { throw CompanionBoundaryError("command_expired", "The command expired before a new Android session could be admitted.") }
+            guard let self, !self.stopped, !Task.isCancelled, !launcher.quitting, deadline.isValid else { throw CompanionBoundaryError("command_expired", "The request expired before DroidAlly could apply it.") }
+        }
+        if let localSessionStop {
+            // Only the broker's admission response can carry this scope. A
+            // similarly named phone command payload never enters this branch.
+            guard kind == "stop_session", let grant = localSessionStop.object,
+                  grant["device_id"]?.string == deviceID, publishedDeviceIDs.contains(deviceID),
+                  let raw = payload["session_id"]?.string, let sessionID = UUID(uuidString: raw),
+                  grant["session_id"]?.string.flatMap(UUID.init(uuidString:)) == sessionID,
+                  let trust = grant["trust_id"]?.string, let trustID = UUID(uuidString: trust),
+                  let grantedAliases = grant["aliases"]?.array, !grantedAliases.isEmpty else {
+                throw CompanionBoundaryError("invalid_local_stop", "DroidAlly couldn’t verify the exact Mac session for Stop. Refresh Sessions and try again.")
+            }
+            if let phone = devices.first(where: { $0.id == deviceID }),
+               !phone.paired || phone.trustID.flatMap(UUID.init(uuidString:)) != trustID {
+                throw CompanionBoundaryError("trust_changed", "The saved pairing changed. Refresh Sessions before stopping this Mac app.")
+            }
+            return try await stopOwnedSession(sessionID, launcher: launcher, aliases: grantedAliases.compactMap(\.string), admissionCheck: checkAdmission)
         }
         // A persisted-command wake can precede the next periodic status read
         // after reconnect. Refresh that cache once; never replay an effect or
@@ -430,9 +478,8 @@ struct CompanionDesktopPendingPairing: Equatable {
             guard let session = await launcher.launch(device: device, app: value, configuration: config, admissionCheck: checkAdmission), session.state == .running else { throw CompanionBoundaryError("launch_failed", "The Android app did not reach a running Mac window. See DroidAlly diagnostics.") }
             return ["session_id": .string(session.descriptor.id.uuidString), "phase": .string("running")]
         case "stop_session":
-            guard let raw = payload["session_id"]?.string, let id = UUID(uuidString: raw), let session = launcher.sessions[id], phone.aliases.contains(session.descriptor.device.serial) else { throw CompanionBoundaryError("session_unavailable", "This process no longer owns that Android session.") }
-            launcher.close(id, reason: "companion_stop"); await session.stopAndWait()
-            return ["session_id": .string(raw), "phase": .string("stopped")]
+            guard let id = payload["session_id"]?.string.flatMap(UUID.init(uuidString:)) else { throw CompanionBoundaryError("session_unavailable", "This process no longer owns that Android session.") }
+            return try await stopOwnedSession(id, launcher: launcher, aliases: phone.aliases, admissionCheck: checkAdmission)
         case "set_audio_route":
             let raw = payload["route"]?.string ?? payload["audio_route"]?.string ?? ""
             let route = raw == "mac_and_phone" ? DeviceAudioRoute.macAndPhone : DeviceAudioRoute(rawValue: raw)
@@ -464,6 +511,17 @@ struct CompanionDesktopPendingPairing: Equatable {
         default: throw CompanionBoundaryError("unsupported_command", "This Mac does not support that companion action.")
         }
     }
+    private func stopOwnedSession(_ id: UUID, launcher: LauncherController, aliases: [String],
+                                  admissionCheck: () throws -> Void) async throws -> [String: CompanionJSON] {
+        guard let session = launcher.sessions[id], aliases.contains(session.descriptor.device.serial) else {
+            throw CompanionBoundaryError("session_unavailable", "This Mac app no longer owns that Android session. Refresh Sessions to see what’s running.")
+        }
+        try admissionCheck()
+        launcher.close(id, reason: "companion_stop")
+        await session.stopAndWait()
+        return ["session_id": .string(id.uuidString), "phase": .string("stopped")]
+    }
+
     private func waitForAudio(_ route: DeviceAudioRoute, serial: String, launcher: LauncherController) async throws -> [String: CompanionJSON] {
             let deadline = CompanionClock.nowMS() + 24_000
             repeat {

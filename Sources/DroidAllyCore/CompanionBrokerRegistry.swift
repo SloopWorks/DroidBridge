@@ -34,6 +34,8 @@ public struct CompanionBrokerHost: Codable, Sendable {
     /// Absent in older persisted/running owners. Those owners may publish
     /// dashboard facts, but cannot receive commands with new admission rules.
     public var commandProtocol: Int? = nil
+    /// Older protocol-2 owners accept ordinary Stops while their phone is online.
+    var supportsLocalSessionStop: Bool? = nil
 }
 public struct CompanionBrokerCommand: Codable, Sendable {
     public let id: String
@@ -51,6 +53,7 @@ public struct CompanionBrokerCommand: Codable, Sendable {
     public var intentCommitted: Bool? = nil
     public var receiptDelivered: Bool? = nil
     public private(set) var phoneReceiptSuppressed: Bool? = nil
+    private(set) var localStopTrustID: String? = nil
     public var status: String
     public var result: [String: CompanionJSON]
 
@@ -66,6 +69,10 @@ public struct CompanionBrokerCommand: Codable, Sendable {
             "code": .string("command_payload_too_large"),
             "message": .string("This action is too large to send to the Mac. Shorten the content or send it as a file.")
         ]
+    }
+    fileprivate mutating func bindLocalStop(trustID: String) {
+        localStopTrustID = trustID
+        phoneReceiptSuppressed = true
     }
     private static func payloadHash(_ value: [String: CompanionJSON]) throws -> String {
         let encoder = JSONEncoder()
@@ -90,8 +97,15 @@ public struct CompanionBrokerRegistry: Codable, Sendable {
             commands[i].retirePhoneReceipt()
             if commands[i].status == "accepted" {
                 commands[i].status = commands[i].admitted == true || commands[i].intentCommitted == true ? "unknown" : "rejected"
-                commands[i].result = ["code": .string("trust_revoked")]
+                commands[i].result = commands[i].localStopTrustID == nil ? ["code": .string("trust_revoked")] : Self.localStopTrustChanged
             }
+        }
+    }
+    mutating func retireLocalStops(deviceID: String, retainingTrust trustID: String) {
+        for index in commands.indices where commands[index].deviceID == deviceID && commands[index].status == "accepted" {
+            guard let expected = commands[index].localStopTrustID, expected != trustID else { continue }
+            commands[index].status = commands[index].admitted == true ? "unknown" : "rejected"
+            commands[index].result = Self.localStopTrustChanged
         }
     }
     @discardableResult
@@ -128,7 +142,7 @@ public struct CompanionBrokerRegistry: Codable, Sendable {
         trimTerminalReceipts()
         return expired || hostCount != hosts.count || sessionCount != sessions.count || commandCount != commands.count
     }
-    public mutating func publish(owner: CompanionBrokerOwner, generation: Int64, role: String, deviceID: String, serial: String, values: [[String: CompanionJSON]], now: Date = Date(), commandProtocol: Int = 2) throws {
+    public mutating func publish(owner: CompanionBrokerOwner, generation: Int64, role: String, deviceID: String, serial: String, values: [[String: CompanionJSON]], now: Date = Date(), commandProtocol: Int = 2, supportsLocalSessionStop: Bool = false) throws {
         guard generation >= 1, [1, 2].contains(commandProtocol), ["launcher", "wrapper"].contains(role), values.count <= 32, UUID(uuidString: deviceID) != nil else { throw CompanionBoundaryError("invalid_registry", "Invalid companion session registration.") }
         try AndroidDiscovery.validateSerial(serial)
         let previous = hosts.first { $0.owner == owner && $0.deviceID == deviceID }
@@ -147,14 +161,15 @@ public struct CompanionBrokerRegistry: Codable, Sendable {
               sessions.filter({ $0.deviceID == deviceID && $0.owner != owner }).count + parsed.count <= 32 else { throw CompanionBoundaryError("registry_capacity", "Companion session registry is full.") }
         hosts.removeAll { $0.owner == owner && $0.deviceID == deviceID }
         sessions.removeAll { $0.owner == owner && $0.deviceID == deviceID }
-        hosts.append(.init(owner: owner, generation: generation, role: role, deviceID: deviceID, serial: serial, updated: now, commandProtocol: commandProtocol)); sessions += parsed
+        hosts.append(.init(owner: owner, generation: generation, role: role, deviceID: deviceID, serial: serial, updated: now, commandProtocol: commandProtocol,
+                           supportsLocalSessionStop: commandProtocol == 2 && supportsLocalSessionStop ? true : nil)); sessions += parsed
         for i in commands.indices where commands[i].owner == owner && commands[i].deviceID == deviceID && commands[i].generation != generation && commands[i].status == "accepted" { commands[i].status = commands[i].admitted == true ? "unknown" : (commands[i].intentCommitted == true ? "applied" : "rejected"); commands[i].result = commands[i].intentCommitted == true && commands[i].admitted != true ? Self.pendingIntentResult : ["code": .string("stale_owner")] }
     }
     public mutating func enqueue(id: String, deviceID: String, kind: String, payload: [String: CompanionJSON], deadline: Date? = nil, continuousDeadline: CompanionCommandDeadline? = nil, now: Date = Date(), nowMS: Double = CompanionClock.nowMS(), bootID: String = CompanionClock.bootID) throws -> CompanionBrokerCommand {
         guard let commandID = UUID(uuidString: id) else { throw CompanionBoundaryError("invalid_command", "Invalid companion command identity.") }
         let id = commandID.uuidString.lowercased()
         if let previous = commands.first(where: { $0.id == id }) {
-            guard previous.kind == kind, previous.deviceID == deviceID, try previous.matchesPayload(payload) else { throw CompanionBoundaryError("request_conflict", "A command identity was reused with different content.") }
+            guard previous.localStopTrustID == nil, previous.kind == kind, previous.deviceID == deviceID, try previous.matchesPayload(payload) else { throw CompanionBoundaryError("request_conflict", "A command identity was reused with different content.") }
             return previous
         }
         let budget: CompanionCommandDeadline
@@ -174,8 +189,59 @@ public struct CompanionBrokerRegistry: Codable, Sendable {
             if ["open_app", "run_preset"].contains(kind), host?.role != "launcher" { throw CompanionBoundaryError(hosts.contains(where: { $0.deviceID == deviceID && $0.commandProtocol != 2 }) ? "owner_update_required" : "launcher_unavailable", "Open the updated DroidAlly launcher on the Mac to launch another app.") }
         }
         guard let host else { throw CompanionBoundaryError(hosts.contains(where: { $0.deviceID == deviceID && $0.commandProtocol != 2 }) ? "owner_update_required" : "owner_unavailable", "Open the updated DroidAlly app and update or recreate older wrappers before controlling their sessions.") }
-        var command = CompanionBrokerCommand(id: id, deviceID: deviceID, kind: kind, payload: payload, owner: host.owner, generation: host.generation, expires: deadline ?? now.addingTimeInterval(budget.remainingMS(nowMS: nowMS, bootID: bootID) / 1000), continuousDeadline: budget, admitted: false, status: "accepted", result: [:])
-        if try Self.pollValue(command).bytes > Self.pollBudget(requestID: commandID) {
+        let command = CompanionBrokerCommand(id: id, deviceID: deviceID, kind: kind, payload: payload, owner: host.owner, generation: host.generation, expires: deadline ?? now.addingTimeInterval(budget.remainingMS(nowMS: nowMS, bootID: bootID) / 1000), continuousDeadline: budget, admitted: false, status: "accepted", result: [:])
+        return try append(command, requestID: commandID)
+    }
+
+    func host(owner: CompanionBrokerOwner, generation: Int64, deviceID: String) -> CompanionBrokerHost? {
+        hosts.first { $0.owner == owner && $0.generation == generation && $0.deviceID == deviceID }
+    }
+
+    func localStopSession(for command: CompanionBrokerCommand) -> CompanionBrokerSession? {
+        guard command.kind == "stop_session", command.localStopTrustID != nil,
+              let id = command.payload["session_id"]?.string else { return nil }
+        return sessions.first {
+            $0.deviceID == command.deviceID && $0.sessionID == id && $0.owner == command.owner && $0.generation == command.generation
+        }
+    }
+
+    func isLocalStop(requestID: String) -> Bool {
+        let id = requestID.lowercased()
+        return commands.contains { $0.id == id && $0.localStopTrustID != nil }
+    }
+
+    mutating func enqueueLocalStop(requestID: UUID, deviceID: String, sessionID: UUID, expectedOwner: CompanionBrokerOwner,
+                                   expectedGeneration: Int64, trustID: String, aliases: [String], phoneOnline: Bool,
+                                   now: Date = Date(), nowMS: Double = CompanionClock.nowMS(), bootID: String = CompanionClock.bootID) throws -> CompanionBrokerCommand {
+        let id = requestID.uuidString.lowercased()
+        if let previous = commands.first(where: { $0.id == id }) {
+            let previousID = previous.payload["session_id"]?.string.flatMap(UUID.init(uuidString:))
+            guard previous.kind == "stop_session", previous.deviceID == deviceID, previous.owner == expectedOwner,
+                  previous.generation == expectedGeneration, previous.localStopTrustID == trustID, previousID == sessionID else {
+                throw CompanionBoundaryError("request_conflict", "A command identity was reused for a different Mac session or action.")
+            }
+            return previous
+        }
+        guard let session = sessions.first(where: {
+            $0.deviceID == deviceID && UUID(uuidString: $0.sessionID) == sessionID &&
+                $0.owner == expectedOwner && $0.generation == expectedGeneration
+        }), aliases.contains(session.serial), let host = host(owner: session.owner, generation: session.generation, deviceID: deviceID) else {
+            throw CompanionBoundaryError("session_unavailable", "This exact Mac session has changed or closed. Refresh Sessions.")
+        }
+        guard host.commandProtocol == 2, host.supportsLocalSessionStop == true || phoneOnline else {
+            throw CompanionBoundaryError("owner_update_required", "Close the Android app window directly, or update its Mac app to use Stop here.")
+        }
+        let budget = try CompanionCommandDeadline(issuedMS: nowMS, expiresMS: nowMS + 29_999, bootID: bootID)
+        var command = CompanionBrokerCommand(id: id, deviceID: deviceID, kind: "stop_session", payload: ["session_id": .string(session.sessionID)],
+            owner: session.owner, generation: session.generation, expires: now.addingTimeInterval(29.999), continuousDeadline: budget,
+            admitted: false, status: "accepted", result: [:])
+        command.bindLocalStop(trustID: trustID)
+        return try append(command, requestID: requestID)
+    }
+
+    private mutating func append(_ value: CompanionBrokerCommand, requestID: UUID) throws -> CompanionBrokerCommand {
+        var command = value
+        if try Self.pollValue(command).bytes > Self.pollBudget(requestID: requestID) {
             try command.rejectAsOversized()
         } else if commands.filter({ $0.status == "accepted" }).count >= 64 {
             throw CompanionBoundaryError("command_capacity", "Too many companion commands are pending.")
@@ -189,7 +255,7 @@ public struct CompanionBrokerRegistry: Codable, Sendable {
         guard let uuid = UUID(uuidString: id), let owner = CompanionBrokerOwner.live(getpid()) else { throw CompanionBoundaryError("invalid_command", "Invalid companion command identity.") }
         let id = uuid.uuidString.lowercased()
         if let previous = commands.first(where: { $0.id == id }) {
-            guard previous.deviceID == deviceID, previous.kind == kind, try previous.matchesPayload(payload) else { throw CompanionBoundaryError("request_conflict", "A command identity was reused with different content.") }; return previous
+            guard previous.localStopTrustID == nil, previous.deviceID == deviceID, previous.kind == kind, try previous.matchesPayload(payload) else { throw CompanionBoundaryError("request_conflict", "A command identity was reused with different content.") }; return previous
         }
         let receipt = CompanionBrokerCommand(id: id, deviceID: deviceID, kind: kind, payload: payload, owner: owner, generation: 0, expires: Date(), status: "rejected", result: ["code": .string(code)])
         commands.append(receipt); trimTerminalReceipts(); return receipt
@@ -259,7 +325,12 @@ public struct CompanionBrokerRegistry: Codable, Sendable {
     private static func pollValue(_ command: CompanionBrokerCommand) throws -> (value: CompanionJSON, bytes: Int) {
         let encoder = JSONEncoder()
         encoder.keyEncodingStrategy = .convertToSnakeCase
-        let value = try JSONDecoder().decode(CompanionJSON.self, from: encoder.encode(command))
+        var value = try JSONDecoder().decode(CompanionJSON.self, from: encoder.encode(command))
+        if command.localStopTrustID != nil, var fields = value.object {
+            // The broker discloses the scope only with its one-time execution grant.
+            fields.removeValue(forKey: "local_stop_trust_id")
+            value = .object(fields)
+        }
         // Measure the actual CompanionJSON encoding placed in the IPC reply,
         // including JSON escapes and any number representation changes.
         return (value, try JSONEncoder().encode(value).count)
@@ -283,6 +354,8 @@ public struct CompanionBrokerRegistry: Codable, Sendable {
         if let index = commands.firstIndex(where: { $0.id == id.lowercased() }) { commands[index].receiptDelivered = true }
     }
     private static let pendingIntentResult: [String: CompanionJSON] = ["intent_committed": .bool(true), "materialization_pending": .bool(true), "wrapper_created": .bool(false), "phase": .string("selection_saved_wrapper_pending"), "retryable": .bool(true)]
+    static let localStopTrustChanged: [String: CompanionJSON] = ["code": .string("trust_changed"),
+        "message": .string("The saved phone pairing changed. Refresh Sessions before trying Stop again.")]
     private mutating func trimTerminalReceipts() {
         while commands.count > 512, let index = commands.firstIndex(where: { $0.status != "accepted" }) { commands.remove(at: index) }
     }
