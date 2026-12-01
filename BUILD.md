@@ -22,7 +22,7 @@ assembles and verifies the ad-hoc QA archives with usage delivery off.
 The workflow verifies its archives on the runner and leaves distribution to
 the separate Developer ID release process.
 
-The packaging script builds and signs the Android release with the persistent local signing identity or verifies an explicit `DROIDALLY_COMPANION_APK`. It builds the Swift app, DEX icon helper and pinned ADB runtime, then copies the scrcpy client, exact server JAR, audio client and runtime builds into the app. It relocates dynamic libraries in private staging before signing and assembling the DMG and ZIP. Packaging requires Android SDK platform 35, build-tools 35.0.0 and JDK 17. Building the public companion from source also requires SDK platform 36 and uses the checked-in Gradle wrapper. The internal diagnostics variant uses SDK platform 37. The installed bundle includes its runtime tools.
+The packaging script builds and signs the Android release with the persistent local signing identity or verifies an explicit `DROIDALLY_COMPANION_APK`. It builds the Swift app, DEX icon helper, pinned ADB runtime, and both scrcpy host clients. It copies the pinned upstream server JAR and relocates dynamic libraries in private staging before signing and assembling the DMG and ZIP. Packaging requires Android SDK platform 35, build-tools 35.0.0 and JDK 17. Building the public companion from source also requires SDK platform 36 and uses the checked-in Gradle wrapper. The internal diagnostics variant uses SDK platform 37. The installed bundle includes its runtime tools.
 
 For local QA, point `DROIDALLY_OUTPUT_DIR` at a fresh or empty directory to
 get `DroidAlly.app`, the DMG and ZIP, checksums, and evidence together in that
@@ -189,13 +189,40 @@ The helper retains at most eight immutable runtime generations. Upgrades preserv
 
 See [THIRD_PARTY.md](THIRD_PARTY.md). The release includes GPL-enabled FFmpeg libraries used by the separate upstream scrcpy executable. This local artifact is not a notarized public release. Public redistribution requires preserving notices and fulfilling corresponding-source obligations for every bundled library; do not describe a set of download links alone as complete GPL compliance.
 
-The audio client builds pinned scrcpy commit
-`a60891aea193d92e7e5c3942700eca63f9d19a5f` from its Git archive, with the tracked
-`scripts/patches/audio-output-ready.patch`. The patch adds positive output
-readiness and fenced supervised transport identity/cleanup; the video Player is
-unchanged. Build cache is `.build/audio-client`; package versions and bundled
-notices bind the source and patch. Developer overrides use
-`DROIDALLY_AUDIO_CLIENT`. Installed applications use only bundled tools.
+Both host clients build from scrcpy commit
+`a60891aea193d92e7e5c3942700eca63f9d19a5f`. The fallback Player uses
+`scripts/patches/fallback-wheel-position.patch` to use the pointer coordinates
+recorded with the wheel event. The server JAR remains pinned to the upstream
+5.0.1 release. Use `scripts/build-scrcpy-client.sh fallback <output-directory>`
+to build or inspect the client from the checkout. `SCRCPY_PATH` is a local
+development override. The Developer ID lane builds the tracked fallback.
+
+The separate audio client uses `scripts/patches/audio-output-ready.patch` for
+positive output readiness and supervised transport cleanup. Run
+`scripts/build-audio-client.sh` to build it into `.build/audio-client`.
+Developer overrides use `DROIDALLY_AUDIO_CLIENT`. Installed applications use
+the bundled tools.
+
+For an offline fallback rebuild from the corresponding-source archive, run
+these commands from its `DroidAlly/` directory after preparing the enclosed
+runtime dependencies with their recorded recipes.
+
+```sh
+fallback_build=$(mktemp -d "${TMPDIR:-/tmp}/droidally-fallback.XXXXXX")
+fallback_patch="$PWD/scripts/patches/fallback-wheel-position.patch"
+tar -xf ../scrcpy-5.0.1.tar -C "$fallback_build"
+(cd "$fallback_build/scrcpy-5.0.1" && /usr/bin/patch -p1 -F 0 < "$fallback_patch")
+export PATH="/opt/homebrew/bin:$PATH" MACOSX_DEPLOYMENT_TARGET=26.0
+meson setup "$fallback_build/build" "$fallback_build/scrcpy-5.0.1" \
+    --buildtype=release -Dcompile_server=false -Dusb=true
+meson compile -C "$fallback_build/build"
+```
+
+The result is `$fallback_build/build/app/scrcpy`. The packaged fallback receipt
+at `Contents/Resources/licenses/scrcpy-host-build/build-provenance.json` binds
+the upstream commit, tracked recipe and patch, the compiled client before
+relocation, and the signed standalone and nested Player binaries. The source
+archive records the identical receipt and its hash in `BUILD_IDENTITIES.json`.
 
 
 ## Companion service and release source

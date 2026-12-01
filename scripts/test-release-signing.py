@@ -13,7 +13,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from release_artifacts import app_inventory, inventory_digest
+from release_artifacts import app_inventory, inventory_digest, normalize_app_permissions
 from release_packaging import finish, resume_inputs
 from release_signing import configuration, digest, main, notarize, preflight, run, sign, source_revision, verify
 
@@ -353,6 +353,7 @@ class PackagingResumeTests(unittest.TestCase):
         self.resource = self.app / 'Contents' / 'Resources' / 'receipt.txt'
         self.resource.parent.mkdir()
         self.resource.write_bytes(b'original')
+        normalize_app_permissions(self.app)
         self.app_upload = self.stage / 'notarization.zip'
         run(['/usr/bin/ditto', '-c', '-k', '--sequesterRsrc', '--keepParent', self.app, self.app_upload])
         self.ticket = self.app / 'Contents' / 'CodeResources'

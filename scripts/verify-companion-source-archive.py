@@ -14,6 +14,9 @@ import subprocess
 import tarfile
 import tempfile
 
+from scrcpy_fallback_provenance import (FALLBACK_ARCHIVE_DIRECTORY, FALLBACK_ARCHIVE_FILES, FALLBACK_NOTICE_DIRECTORY,
+                                        FALLBACK_PATCH, SCRCPY_COMMIT, git_file_sha256, validate_signed_fallback)
+
 parser = argparse.ArgumentParser()
 parser.add_argument('--archive', type=Path, required=True)
 parser.add_argument('--app', type=Path, required=True)
@@ -22,7 +25,6 @@ parser.add_argument('--output', type=Path, required=True)
 args = parser.parse_args()
 root = Path(__file__).resolve().parents[1]
 prefix = 'DroidAlly-Corresponding-Source/'
-scrcpy_commit = 'a60891aea193d92e7e5c3942700eca63f9d19a5f'
 
 
 def require(condition, message):
@@ -210,10 +212,27 @@ with tarfile.open(args.archive) as archive:
     for item in provenance['notices']:
         require(hash_member('adb-source-runtime/' + item['path']) == item['sha256'], 'ADB notice changed')
         require(digest(notices / Path(item['path']).name) == item['sha256'], 'App ADB notice differs')
-    require(identities['scrcpy_commit'] == scrcpy_commit
+    require(identities['scrcpy_commit'] == SCRCPY_COMMIT
             and hash_member('scrcpy-5.0.1.tar') == identities['scrcpy_source_sha256']
-            and git_archive_sha256(root / 'Vendor/scrcpy', 'scrcpy-5.0.1/', scrcpy_commit) == identities['scrcpy_source_sha256'],
+            and git_archive_sha256(root / 'Vendor/scrcpy', 'scrcpy-5.0.1/', SCRCPY_COMMIT) == identities['scrcpy_source_sha256'],
             'Source archive differs from the pinned scrcpy commit')
+    fallback_provenance = validate_signed_fallback(
+        resources, required=FALLBACK_PATCH in tracked_names, source_sha256=lambda path: hash_member('DroidAlly/' + path),
+        upstream_license_sha256=git_file_sha256(root / 'Vendor/scrcpy', SCRCPY_COMMIT, 'LICENSE'))
+    fallback_prefix = FALLBACK_ARCHIVE_DIRECTORY + '/'
+    fallback_names = {name.removeprefix(fallback_prefix) for name in files if name.startswith(fallback_prefix)}
+    fallback_identity = 'scrcpy_fallback_provenance_sha256'
+    if fallback_provenance is None:
+        require(not fallback_names and fallback_identity not in identities, 'Source archive claims fallback provenance missing from the app')
+    else:
+        fallback_digest = hashlib.sha256(fallback_provenance).hexdigest()
+        require(fallback_names == set(FALLBACK_ARCHIVE_FILES), 'Source archive lacks the exact fallback receipt and notices')
+        require(identities.get(fallback_identity) == fallback_digest
+                and read(fallback_prefix + 'build-provenance.json') == fallback_provenance,
+                'Archived fallback provenance differs from the signed app')
+        for notice in FALLBACK_ARCHIVE_FILES[1:]:
+            require(read(fallback_prefix + notice) == (resources / FALLBACK_NOTICE_DIRECTORY / notice).read_bytes(),
+                    'Archived fallback notice differs from the signed app: ' + notice)
     audio_patch = 'audio-output-ready.patch'
     require(hash_member('DroidAlly/scripts/patches/' + audio_patch)
             == digest(resources / 'licenses/droidally-audio-client' / audio_patch), 'Packaged audio client patch differs from the committed source')
@@ -224,6 +243,8 @@ result = {'status': 'passed', 'scope': 'Independent source/archive/app byte-bind
           'signed_formula_recipe_identities_verified': sealed_recipe_count,
           'adb_runtime_manifest_sha256': identities['adb_runtime_manifest_sha256'], 'adb_notices': len(provenance['notices']),
           'links_or_special_entries': 0, 'deep_strict_app_signature_verified': True}
+if fallback_provenance is not None:
+    result[fallback_identity] = fallback_digest
 args.output.parent.mkdir(parents=True, exist_ok=True)
 args.output.write_text(json.dumps(result, indent=2) + '\n')
 print(json.dumps(result, indent=2))

@@ -34,15 +34,7 @@ COMPANION_APK="${DROIDALLY_COMPANION_APK:-}"
 SOURCE_DEPS="${DROIDALLY_CORRESPONDING_SOURCES:-$PWD/.build/corresponding-source}"
 if [ "$SIGNING_MODE" = developer-id ]; then
     [ -z "${SCRCPY_PATH:-}" ] || {
-        echo 'Developer ID packaging uses the reviewed Homebrew scrcpy client. Unset SCRCPY_PATH to continue.' >&2
-        exit 1
-    }
-    RELEASE_SCRCPY_KEG=/opt/homebrew/Cellar/scrcpy/5.0.1
-    # Reviewed Apple Silicon macOS 26 bottle, before relocation and bundle signing.
-    RELEASE_SCRCPY_SHA256=88daccaf8d9068cc4b16bef59e656d0a6f4128472d8ba576262fa5f9d8a2ea88
-    RELEASE_SCRCPY_RECIPE_SHA256=9440b4860385d4b2052fe1d88bf09312968d42a3bbbff1596607359aecffbe33
-    [ -x "$RELEASE_SCRCPY_KEG/bin/scrcpy" ] && [ -f "$RELEASE_SCRCPY_KEG/.brew/scrcpy.rb" ] || {
-        echo "Developer ID packaging requires the reviewed scrcpy 5.0.1 Homebrew bottle at $RELEASE_SCRCPY_KEG." >&2
+        echo 'Developer ID packaging builds the pinned fallback client. Unset SCRCPY_PATH to continue.' >&2
         exit 1
     }
     SOURCE_COMMIT="$("$PACKAGE_PYTHON" scripts/release_signing.py source-revision)"
@@ -104,25 +96,20 @@ if [ "$SIGNING_MODE" = developer-id ]; then
     "$PACKAGE_PYTHON" scripts/release_signing.py prepare-adb --source "$(dirname "$ADB")" --destination "$SIGNED_ADB_ROOT/adb-runtime"
     ADB="$SIGNED_ADB_ROOT/adb-runtime/adb"
 fi
-if [ "$SIGNING_MODE" = developer-id ]; then
-    SCRCPY="$BUILD_STAGE/scrcpy"
-    SCRCPY_RECIPE="$BUILD_STAGE/scrcpy.rb"
-    cp "$RELEASE_SCRCPY_KEG/bin/scrcpy" "$SCRCPY"
-    cp "$RELEASE_SCRCPY_KEG/.brew/scrcpy.rb" "$SCRCPY_RECIPE"
-    if [ "$(shasum -a 256 "$SCRCPY" | awk '{print $1}')" != "$RELEASE_SCRCPY_SHA256" ] ||
-        [ "$(shasum -a 256 "$SCRCPY_RECIPE" | awk '{print $1}')" != "$RELEASE_SCRCPY_RECIPE_SHA256" ]; then
-        echo 'Developer ID packaging requires the reviewed Apple Silicon macOS 26 scrcpy 5.0.1 binary and Homebrew recipe. Restore that bottle or review the new inputs before updating their hashes.' >&2
-        exit 1
-    fi
-else
-    SCRCPY="${SCRCPY_PATH:-$(command -v scrcpy)}"
-fi
 SERVER="${SCRCPY_SERVER_PATH:-/opt/homebrew/share/scrcpy/scrcpy-server}"
 [ -x "$ADB" ] || { echo "Missing adb: $ADB" >&2; exit 1; }
 [ -f "$SERVER" ] || { echo "Missing scrcpy server: $SERVER" >&2; exit 1; }
+SCRCPY="${SCRCPY_PATH:-}"
+FALLBACK_BUILD=""
+if [ -z "$SCRCPY" ]; then
+    FALLBACK_BUILD="$BUILD_STAGE/fallback-client"
+    scripts/build-scrcpy-client.sh fallback "$FALLBACK_BUILD"
+    SCRCPY="$FALLBACK_BUILD/scrcpy"
+fi
 SCRCPY_VERSION="$("$SCRCPY" --version | head -n 1)"
 [[ "$SCRCPY_VERSION" == "scrcpy 5.0.1 "* ]] || { echo "Pinned scrcpy 5.0.1 required, got $SCRCPY_VERSION" >&2; exit 1; }
-scripts/build-audio-client.sh
+AUDIO_BUILD="$BUILD_STAGE/audio-client"
+scripts/build-scrcpy-client.sh audio "$AUDIO_BUILD"
 swift build -c release
 scripts/build-icon-helper.sh
 RUNTIME_STAGE=$(mktemp -d "$PWD/.build/droidally-runtime.XXXXXX")
@@ -139,7 +126,7 @@ cp "$COMPANION_APK" "$APP/Contents/Resources/Companion/DroidAllyCompanion.apk"
 shasum -a 256 "$COMPANION_APK" | awk '{print $1 "  DroidAllyCompanion.apk"}' > "$APP/Contents/Resources/Companion/APK-SHA256.txt"
 "$PACKAGE_PYTHON" scripts/stage-adb-runtime.py --adb "$ADB" --destination "$RUNTIME/bin" --notices-destination "$APP/Contents/Resources/licenses/adb-source-runtime"
 cp "$SCRCPY" "$RUNTIME/bin/scrcpy"
-cp .build/audio-client/DroidAllyAudioClient "$RUNTIME/bin/"
+cp "$AUDIO_BUILD/DroidAllyAudioClient" "$RUNTIME/bin/"
 STAGED_SCRCPY_SERVER="$RUNTIME/share/scrcpy/scrcpy-server"
 cp "$SERVER" "$STAGED_SCRCPY_SERVER"
 # Published asset from https://github.com/Genymobile/scrcpy/releases/tag/v5.0.1
@@ -150,14 +137,25 @@ SCRCPY_SERVER_SHA256="$(shasum -a 256 "$STAGED_SCRCPY_SERVER" | awk '{print $1}'
 }
 mkdir -p "$RUNTIME/share/droidally"
 mkdir -p "$APP/Contents/Resources/licenses/droidally-audio-client"
-cp scripts/patches/audio-output-ready.patch "$APP/Contents/Resources/licenses/droidally-audio-client/"
-cp Vendor/scrcpy/LICENSE "$APP/Contents/Resources/licenses/droidally-audio-client/"
+cp "$AUDIO_BUILD/audio-output-ready.patch" "$AUDIO_BUILD/LICENSE" "$APP/Contents/Resources/licenses/droidally-audio-client/"
 printf 'Modified pinned scrcpy 5.0.1 source a60891aea193d92e7e5c3942700eca63f9d19a5f: output readiness, supervised audio identity, unique staged server path and non-rebinding forward lifecycle. Build: scripts/build-audio-client.sh in SloopWorks/DroidBridge.\n' > "$APP/Contents/Resources/licenses/droidally-audio-client/NOTICE.txt"
-if [ "$SIGNING_MODE" = developer-id ]; then
+if [ -n "$FALLBACK_BUILD" ]; then
     SCRCPY_BUILD_INPUTS="$APP/Contents/Resources/licenses/scrcpy-host-build"
     mkdir -p "$SCRCPY_BUILD_INPUTS"
-    cp "$SCRCPY_RECIPE" "$SCRCPY_BUILD_INPUTS/"
-    printf '%s  scrcpy (before relocation and signing)\n%s  scrcpy.rb\n' "$RELEASE_SCRCPY_SHA256" "$RELEASE_SCRCPY_RECIPE_SHA256" > "$SCRCPY_BUILD_INPUTS/SHA256SUMS.txt"
+    cp "$FALLBACK_BUILD/build-provenance.json" "$FALLBACK_BUILD/build-scrcpy-client.sh" \
+        "$FALLBACK_BUILD/fallback-wheel-position.patch" "$FALLBACK_BUILD/LICENSE" "$SCRCPY_BUILD_INPUTS/"
+    printf '%s\n' 'DroidAlly modifies scrcpy 5.0.1 app/src/input_manager.c to use the wheel event’s recorded pointer position. Build from the pinned upstream revision with scripts/build-scrcpy-client.sh and scripts/patches/fallback-wheel-position.patch.' > "$SCRCPY_BUILD_INPUTS/NOTICE.txt"
+    "$PACKAGE_PYTHON" - "$SCRCPY_BUILD_INPUTS/build-provenance.json" "$RUNTIME/bin/scrcpy" <<'PYHASH'
+import json
+from pathlib import Path
+import sys
+sys.path.insert(0, 'scripts')
+from release_signing import digest
+
+provenance, client = map(Path, sys.argv[1:])
+if digest(client) != json.loads(provenance.read_text())['built_binary_sha256']:
+    raise SystemExit('The staged scrcpy binary differs from the pinned fallback build.')
+PYHASH
 fi
 cp .build/icon-helper/icon-helper.jar "$RUNTIME/share/droidally/icon-helper.jar"
 "$PACKAGE_PYTHON" scripts/bundle-dylibs.py "$RUNTIME"
@@ -208,6 +206,22 @@ PLAYERPLIST
 "$PACKAGE_PYTHON" scripts/release_artifacts.py normalize-app-permissions --app "$APP"
 sign_code "$PLAYER"
 "$PACKAGE_PYTHON" scripts/verify-package.py "$PLAYER" --player-only --output "$BUILD_STAGE/player-verification.json"
+if [ -n "$FALLBACK_BUILD" ]; then
+    "$PACKAGE_PYTHON" - "$APP/Contents/Resources" <<'PYBIND'
+import json
+from pathlib import Path
+import sys
+sys.path.insert(0, 'scripts')
+from release_signing import digest
+
+resources = Path(sys.argv[1])
+provenance = resources / 'licenses/scrcpy-host-build/build-provenance.json'
+data = json.loads(provenance.read_text())
+binaries = ('Runtime/bin/scrcpy', 'Runtime/Player.app/Contents/MacOS/scrcpy')
+data['bundled_binaries'] = {name: digest(resources / name) for name in binaries}
+provenance.write_text(json.dumps(data, indent=2) + '\n')
+PYBIND
+fi
 mv "$APP" "$COHORT/DroidAlly.app"
 APP="$COHORT/DroidAlly.app"
 sign_code "$APP" --entitlements "$PWD/Resources/Release.entitlements"

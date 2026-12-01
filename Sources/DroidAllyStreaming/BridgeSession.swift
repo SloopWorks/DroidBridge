@@ -56,6 +56,7 @@ public final class BridgeSession {
     public var onState: ((SessionState,String?) -> Void)?
     public var onMetrics: ((SessionMetrics) -> Void)?
     public private(set) var state: SessionState = .stopped
+    public private(set) var externalWindowClosedNormally = false
     public private(set) var recoveryReason: SessionRecoveryReason?
     public private(set) var appMovedToDisplay: Int32?
     public private(set) var metrics = SessionMetrics()
@@ -71,6 +72,7 @@ public final class BridgeSession {
     private var canonicalAliasLease: CanonicalAliasLease?
     #if DEBUG
     var testingAliasAdmission: (@MainActor () async throws -> CanonicalAliasLease?)?
+    var testingFallbackPortDirectory: URL?
     #endif
     private var logHandle: FileHandle?
     private var transport: NativeTransport?
@@ -199,9 +201,8 @@ public final class BridgeSession {
             else { try await startNative(token:token) }
         } catch {
             if generation == token {
-                stop(reason: "startup_failure", releasingInput: false)
-                recoveryReason = (error as? SessionConnectionError)?.recoveryReason
-                transition(.failed,error.localizedDescription)
+                end(reason: "startup_failure", finalState: .failed, message: error.localizedDescription,
+                    recovery: (error as? SessionConnectionError)?.recoveryReason)
             }
             else if state == .failed, let startupTerminalMessage { throw BridgeError.message(startupTerminalMessage) }
             throw error
@@ -244,12 +245,12 @@ public final class BridgeSession {
                     ? "Native session process ended before the first decoded video frame (\(reason)). See \(self.logURL.path)"
                     : beforeReady ? "Fallback session process ended before Android confirmed the application display (\(reason)). See \(self.logURL.path)" : "Session process exited (\(reason)). See \(self.logURL.path)"
                 if beforeReady { self.startupTerminalMessage = message }
-                self.stop(reason: "session_process_exit", releasingInput: false)
                 let clean = code == 0 && terminated.terminationReason == .exit && !beforeReady && self.descriptor.configuration.backend == .scrcpy
                 // An upstream SDL window closing normally is an explicit end.
                 // Unexpected child exits are finite recovery candidates.
-                self.recoveryReason = clean ? nil : .processExited
-                self.transition(clean ? .stopped : .failed,clean ? nil : message)
+                self.externalWindowClosedNormally = clean
+                self.end(reason: "session_process_exit", finalState: clean ? .stopped : .failed,
+                         message: clean ? nil : message, recovery: clean ? nil : .processExited)
             }
         }
         try process.run(); self.process = process
@@ -263,7 +264,7 @@ public final class BridgeSession {
         // Pinned 5.0.1 forbids --window-width/height with --flex-display.
         // Its initial content points come from new-display dimensions instead.
         if let frame=placement {config.width=Int(frame.width)/2*2;config.height=Int(frame.height)/2*2}
-        let lease = try ScrcpyPortLease.acquire(); externalPortLease = lease
+        let lease = try acquireFallbackPort(); externalPortLease = lease
         var args = ["--serial",descriptor.device.serial,"--no-audio","--window-title=DroidAlly · \(descriptor.application.name)","--max-fps=\(config.maximumFramesPerSecond)","--video-codec=h264","--no-power-on"]
         if config.mirrorDeviceScreen { args.append("--display-id=0") }
         else { args += ["--keep-active", "--display-ime-policy=hide", "--new-display=\(config.width)x\(config.height)/\(config.density)", "--flex-display", "--start-app=\(descriptor.application.packageName)"] }
@@ -295,6 +296,13 @@ public final class BridgeSession {
         try check(token)
         if readiness == .sleeping { throw SessionConnectionError.sleeping }
         throw BridgeError.message("Android did not confirm the fallback application and video renderer within 15 seconds. See \(logURL.path)")
+    }
+
+    private func acquireFallbackPort() throws -> ScrcpyPortLease {
+        #if DEBUG
+        if let testingFallbackPortDirectory { return try ScrcpyPortLease.acquire(directory: testingFallbackPortDirectory) }
+        #endif
+        return try ScrcpyPortLease.acquire()
     }
 
     private struct NativeDisplayAdmission {
@@ -488,9 +496,8 @@ public final class BridgeSession {
             guard let self,self.generation == token else { return }
             let diagnostic = self.transport?.startupDiagnostic ?? "video diagnostics unavailable"
             if self.state == .starting { self.startupTerminalMessage = "\(error.localizedDescription) (\(diagnostic))" }
-            self.stop(reason: "transport_failure", releasingInput: false)
-            self.recoveryReason = (error as? SessionConnectionError)?.recoveryReason
-            self.transition(.failed,"\(error.localizedDescription) (\(diagnostic))")
+            self.end(reason: "transport_failure", finalState: .failed, message: "\(error.localizedDescription) (\(diagnostic))",
+                     recovery: (error as? SessionConnectionError)?.recoveryReason)
         } }
         reportStartupProgress(c.mirrorDeviceScreen ? "Waiting for Android video…" : "Waiting for \(descriptor.application.name) to appear…")
         try await transport.start(port:port,package:c.mirrorDeviceScreen ? nil : descriptor.application.packageName)
@@ -604,7 +611,8 @@ public final class BridgeSession {
         end(reason: reason, finalState: .stopped, releasingInput: releasingInput)
     }
 
-    private func end(reason: String, finalState: SessionState, message: String? = nil, releasingInput: Bool = false) {
+    private func end(reason: String, finalState: SessionState, message: String? = nil,
+                     recovery: SessionRecoveryReason? = nil, releasingInput: Bool = false) {
         // Closing an intent is terminal. A reconnect creates a new BridgeSession;
         // a previously queued start must never resurrect a closed window.
         admissionOpen = false
@@ -630,6 +638,7 @@ public final class BridgeSession {
         forward = nil; remotePath = nil; receiptURL = nil
         cleanup(forward: cleanupForward, remote: cleanupRemote, receipt: cleanupReceipt,
                 process: cleanupProcess, portLease: portLease, aliasLease: aliasLease, inputDrain: inputDrain)
+        recoveryReason = recovery
         transition(finalState, message)
     }
 }

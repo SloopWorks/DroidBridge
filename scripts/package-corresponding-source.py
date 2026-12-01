@@ -11,6 +11,9 @@ import subprocess
 import tarfile
 import tempfile
 
+from scrcpy_fallback_provenance import (FALLBACK_ARCHIVE_DIRECTORY, FALLBACK_ARCHIVE_FILES, FALLBACK_NOTICE_DIRECTORY,
+                                        FALLBACK_PATCH, SCRCPY_COMMIT, git_file_sha256, validate_signed_fallback)
+
 if not __debug__:
     raise SystemExit('Corresponding-source validation requires Python assertions; remove -O/PYTHONOPTIMIZE.')
 
@@ -32,12 +35,17 @@ def digest(path):
         for block in iter(lambda:file.read(1048576),b''):value.update(block)
     return value.hexdigest()
 commit=run(['git','rev-parse',args.commit+'^{commit}'])
+resources=args.app/'Contents/Resources'
 app_info=plistlib.loads((args.app/'Contents/Info.plist').read_bytes())
 signature=subprocess.check_output(['/usr/bin/codesign','-d','--verbose=4',str(args.app.resolve())],stderr=subprocess.STDOUT,text=True)
 if 'Authority=Developer ID Application:' in signature:
     assert app_info.get('DroidAllySourceCommit')==commit,'Signed app source identity differs from requested source archive'
 elif app_info.get('DroidAllySourceCommit'):
     assert app_info['DroidAllySourceCommit']==commit,'App source identity differs from requested source archive'
+fallback_required=bool(run(['git','ls-tree',commit,'--',FALLBACK_PATCH]))
+fallback_provenance=validate_signed_fallback(
+    resources, required=fallback_required, source_sha256=lambda path: git_file_sha256(root,commit,path),
+    upstream_license_sha256=git_file_sha256(root/'Vendor/scrcpy',SCRCPY_COMMIT,'LICENSE'))
 manifest=json.loads((args.dependencies/'MANIFEST.json').read_text())
 assert len(manifest)>=1,'No verified dependency source'
 origins=json.loads((args.app/'Contents/Resources/Runtime/dependencies.json').read_text())
@@ -113,16 +121,37 @@ with tempfile.TemporaryDirectory(prefix='droidally-source-', dir=build_directory
         target.parent.mkdir(parents=True,exist_ok=True)
         shutil.copy2(adb_root/relative,target)
     shutil.copytree(adb_root/'notices',adb_source/'notices')
-    scrcpy_commit='a60891aea193d92e7e5c3942700eca63f9d19a5f'
     scrcpy=package/'scrcpy-5.0.1.tar'
-    with scrcpy.open('wb') as out:subprocess.run(['git','-C',str(root/'Vendor/scrcpy'),'archive','--format=tar','--prefix=scrcpy-5.0.1/',scrcpy_commit],stdout=out,check=True)
-    build_info={'droidally_commit':commit,'scrcpy_commit':scrcpy_commit,'scrcpy_source_sha256':digest(scrcpy),'runtime_manifest_sha256':digest(args.dependencies/'MANIFEST.json'),'adb_source_provenance_sha256':digest(adb_provenance),'adb_runtime_manifest_sha256':digest(adb_manifest),'xcode':run(['xcodebuild','-version']),'swift':run(['swift','--version']),'homebrew':run(['brew','--version'])}
+    with scrcpy.open('wb') as out:subprocess.run(['git','-C',str(root/'Vendor/scrcpy'),'archive','--format=tar','--prefix=scrcpy-5.0.1/',SCRCPY_COMMIT],stdout=out,check=True)
+    build_info={'droidally_commit':commit,'scrcpy_commit':SCRCPY_COMMIT,'scrcpy_source_sha256':digest(scrcpy),'runtime_manifest_sha256':digest(args.dependencies/'MANIFEST.json'),'adb_source_provenance_sha256':digest(adb_provenance),'adb_runtime_manifest_sha256':digest(adb_manifest),'xcode':run(['xcodebuild','-version']),'swift':run(['swift','--version']),'homebrew':run(['brew','--version'])}
+    if fallback_provenance is not None:
+        fallback_source=package/FALLBACK_ARCHIVE_DIRECTORY
+        fallback_source.mkdir()
+        (fallback_source/'build-provenance.json').write_bytes(fallback_provenance)
+        for notice in FALLBACK_ARCHIVE_FILES[1:]:
+            shutil.copy2(resources/FALLBACK_NOTICE_DIRECTORY/notice,fallback_source/notice)
+        build_info['scrcpy_fallback_provenance_sha256']=hashlib.sha256(fallback_provenance).hexdigest()
     (package/'BUILD_IDENTITIES.json').write_text(json.dumps(build_info,indent=2)+'\n')
+    fallback_instructions = r'''The fallback client in this cohort uses the tracked wheel-position patch.
+From the archived DroidAlly/ directory, build against the supplied scrcpy source:
+    fallback_build=$(mktemp -d "${TMPDIR:-/tmp}/droidally-fallback.XXXXXX")
+    fallback_patch="$PWD/scripts/patches/fallback-wheel-position.patch"
+    tar -xf ../scrcpy-5.0.1.tar -C "$fallback_build"
+    (cd "$fallback_build/scrcpy-5.0.1" && /usr/bin/patch -p1 -F 0 < "$fallback_patch")
+    export PATH="/opt/homebrew/bin:$PATH" MACOSX_DEPLOYMENT_TARGET=26.0
+    meson setup "$fallback_build/build" "$fallback_build/scrcpy-5.0.1" \
+        --buildtype=release -Dcompile_server=false -Dusb=true
+    meson compile -C "$fallback_build/build"
+The resulting client is at "$fallback_build/build/app/scrcpy". The
+scrcpy-fallback/ directory contains the signed build provenance, Apache-2.0
+license and modification notice copied from the app.
+''' if fallback_provenance is not None else '''This historical cohort uses the upstream fallback video client.
+'''
     (package/'README.txt').write_text('''DroidAlly corresponding source inputs
 
 DroidAlly/ contains the exact committed candidate identified in BUILD_IDENTITIES.json,
-including build/install scripts, original helper sources, Android sources and the
-tracked audio client patch. Verification media are excluded; they are not source.
+including build/install scripts, original helper sources, Android sources and
+the tracked client patches. Verification media are excluded.
 
 runtime-sources/ contains byte-verified upstream source archives (or exact Git
 revision archive), the installed Homebrew Ruby recipes, installation/build receipts
@@ -130,10 +159,12 @@ and source hashes for the dynamically bundled runtime. Preserve upstream license
 inside each archive. Formula recipes contain the build configuration and inreplace
 patches; no external patch may be omitted by the collector.
 
-scrcpy-5.0.1.tar is the pinned unmodified upstream source. The original video client
-uses it unchanged. For the audio client apply DroidAlly/scripts/patches/
-audio-output-ready.patch, then follow scripts/build-audio-client.sh. The packaging
-scripts describe binary relocation and ad-hoc signing, which change Mach-O bytes.
+scrcpy-5.0.1.tar is the pinned unmodified upstream source. For the audio client,
+follow DroidAlly/scripts/build-audio-client.sh, which applies the committed
+audio-output-ready.patch. The packaging scripts describe Mach-O relocation
+and signing.
+
+''' + fallback_instructions + '''
 
 Follow DroidAlly/BUILD.md for the host build and AndroidCompanion/README.md for
 the phone build. Build runtime dependencies with the enclosed exact Ruby recipes,

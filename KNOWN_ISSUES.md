@@ -24,9 +24,9 @@ records stay bound to their exact artifacts.
   hover. Real keyboard/video and earlier no-hover clicks have evidence, while
   later post-keyboard CUA pointer coordinates were inconclusive. The packaged
   Player replay confirmed click and drag routing after text input. It also found
-  that a queued wheel event can use the cursor’s newer position. A pinned-source
-  prototype sends the wheel event’s original position. Shipping integration,
-  foreground delivery, and the live Android response remain pending.
+  that a queued wheel event could use the cursor’s newer position. The default
+  build now uses the wheel event’s original position. Verification of the exact
+  installed Player, foreground delivery, and live Android response remain open.
 - **Performance:** previous quiet cold-preview/video cohorts failed the original
   targets. New local-window startup changes still require the coordinated quiet
   final cohort; no 100 ms preview guarantee is claimed. Profiles configure new
@@ -51,9 +51,10 @@ records stay bound to their exact artifacts.
   bundles have separate process/application identities and Android launcher icons.
   Unique names omit hashes; real label collisions get readable disambiguation.
   Monochrome wallpaper-themed icon tint is not reproduced.
-- Fallback uses upstream external SDL windows; closing a Player is a backend
-  exit, so its wrapper retains diagnostics. Use that diagnostic host's Close or
-  Quit to end it. A normally closed native wrapper session exits its wrapper.
+- Fallback uses upstream external SDL windows. Closing a ready Player ends the
+  session and lets its wrapper quit when idle. Unexpected exits still retain
+  diagnostics and recovery actions. A normally closed native wrapper session
+  exits its wrapper.
   Hover-only tooltips are unavailable on both backends.
 - Text injection has Android key-map/complex-composition limits. Explicit
   clipboard paste/handoff is available; continuous bidirectional synchronization

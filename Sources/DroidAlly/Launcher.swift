@@ -754,10 +754,15 @@ final class LauncherController: NSWindowController, NSWindowDelegate, NSTableVie
             guard let self, let session, self.sessions[descriptor.id] === session else { return }
             DesktopUsage.shared.updateForeground()
             if self.sessionStates[descriptor.id] == "disconnected" { return }
+            if state == .stopped, session.externalWindowClosedNormally, !self.quitting {
+                self.close(descriptor.id, reason: "external_window_close")
+                self.status.stringValue = "\(app.name) closed."
+                return
+            }
             let newSession = state == .running && self.sessionStates[descriptor.id] == "starting" && recoveryBudget == nil
             self.sessionStates[descriptor.id] = state.rawValue
             self.pollAudioControls(newSessionSerial: newSession ? device.serial : nil)
-            if state == .failed || state == .stopped { self.presentFailure(session, message: message) }
+            if state == .failed { self.presentFailure(session, message: message) }
             else { self.hosts[descriptor.id]?.video.statusMessage = nil; self.hosts[descriptor.id]?.video.canRetry = false }
             if let message, state != .failed && state != .stopped { self.status.stringValue = message }
             if state == .running {
@@ -779,7 +784,12 @@ final class LauncherController: NSWindowController, NSWindowDelegate, NSTableVie
             self.updateSessions()
         }
         updateSessions(); save()
-        do { try await session.start(); status.stringValue = "\(app.name) is running with \(configuration.backend == .native ? "native AppKit" : "scrcpy")." }
+        do {
+            try await session.start()
+            if sessions[descriptor.id] === session, session.state == .running, sessionStates[descriptor.id] == "running" {
+                status.stringValue = "\(app.name) is running with \(configuration.backend == .native ? "native AppKit" : "scrcpy")."
+            }
+        }
         catch { if sessions[descriptor.id] != nil, sessionStates[descriptor.id] != "disconnected" { sessionStates[descriptor.id] = "failed"; if session.state != .failed || sessionErrors[descriptor.id] == nil { presentFailure(session, message: error.localizedDescription) }; updateSessions() } }
         return session
     }
@@ -867,8 +877,6 @@ final class LauncherController: NSWindowController, NSWindowDelegate, NSTableVie
         if session.state == .failed, let recovery = session.recoveryReason {
             enqueueRecovery(session, reason: recovery)
         } else {
-            // stop() briefly emits stopped before a typed failure. Do not erase
-            // the successor's inherited budget at that intermediate callback.
             if session.state == .failed { reconnectRetries.removeValue(forKey: id); recoveryWaitingForWake.remove(id) }
             hosts[id]?.video.statusMessage = String(reason.prefix(240)) + "\nChoose Retry, or choose Show Logs in DroidAlly’s Sessions view."
             hosts[id]?.video.canRetry = canRetrySession(session)
