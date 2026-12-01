@@ -46,7 +46,7 @@ elif args[:2]==['shell','getprop']:
  if mode=='delayed-readiness':pathlib.Path(str(modepath)+'.readiness').touch();time.sleep(.5)
  print(1)
 elif args[:4]==['shell','cmd','package','path']:print('package:/system/framework/framework-res.apk')
-elif args[:4]==['shell','cmd','package','resolve-activity']:print('com.sloopworks.droidally.testapp/.MainActivity')
+elif args[:4]==['shell','cmd','package','query-activities']:print('com.sloopworks.droidally.testapp/.MainActivity')
 elif args[:2]==['forward','tcp:0']:
  ready=pathlib.Path(str(modepath)+'.port');ready.unlink(missing_ok=True)
  subprocess.Popen([sys.executable,str(pathlib.Path(__file__).resolve()),'serve',str(modepath)],stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,close_fds=True)

@@ -14,7 +14,7 @@ cat > "$QA_ROOT/adb" <<'ADB'
 case "$4" in
 getprop) if [ "$5" = ro.build.version.sdk ]; then echo 35; else echo 1; fi ;;
 cmd)
-  if [ "$6" = resolve-activity ]; then
+  if [ "$6" = query-activities ]; then
     touch "$DROIDALLY_QA_MARKER"
     sleep 0.6
     echo com.sloopworks.droidally.testapp/.MainActivity

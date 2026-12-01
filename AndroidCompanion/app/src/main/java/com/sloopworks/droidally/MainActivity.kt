@@ -14,6 +14,7 @@ import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.provider.Settings
 import android.text.Editable
 import android.text.TextWatcher
@@ -54,6 +55,17 @@ class MainActivity : Activity() {
     private var alive = true
     private var polling = false
     private var pairDialogId: String? = null
+    private var pairingDialog: AlertDialog? = null
+    private var homeServiceButton: MaterialButton? = null
+    private var homeConnectionAction: HomeConnectionAction? = null
+    private var homeConnectionObservation: HomeConnectionSnapshot? = null
+    private var followsHomeConnection = true
+    private var feedbackRevision = 0L
+    private val homeConnectionTimeout = Runnable {
+        if (!alive) return@Runnable
+        val action = homeConnectionAction ?: return@Runnable
+        settleHomeConnection(action, homeConnectionObservation, SystemClock.elapsedRealtime())?.let(::finishHomeConnectionAction)
+    }
     private var presentation = ""
     private var peer = JSONObject()
     private var trusts = JSONObject()
@@ -95,7 +107,6 @@ class MainActivity : Activity() {
         store = BridgeStore.get(this); tab = savedInstanceState?.getString("tab") ?: intent.getStringExtra("tab").takeIf { it in listOf("Home", "Apps", "Sharing", "Settings") } ?: "Home"; query = savedInstanceState?.getString("query") ?: ""
         shell(); showTab()
         if (intent.action == Intent.ACTION_SEND || intent.action == Intent.ACTION_SEND_MULTIPLE) pendingShare = intent
-        work.execute { runCatching { store.refreshCatalog() }; handler.post { snapshot() } }
     }
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent); setIntent(intent)
@@ -105,9 +116,14 @@ class MainActivity : Activity() {
         if (intent.action in listOf(Intent.ACTION_SEND, Intent.ACTION_SEND_MULTIPLE)) pendingShare = intent
         snapshot()
     }
-    override fun onResume() { super.onResume(); handler.post(refresh); presentation = "" }
+    override fun onResume() {
+        super.onResume()
+        store.requestCatalogRefresh()
+        handler.post(refresh)
+        presentation = ""
+    }
     override fun onPause() { handler.removeCallbacks(refresh); super.onPause() }
-    override fun onDestroy() { alive = false; activeDialog?.dismiss(); activeDialog = null; releaseRequest?.cancel(); releaseWork.shutdownNow(); preparation?.cancel(true); work.shutdownNow(); imageWork.shutdownNow(); fileWork.shutdownNow(); super.onDestroy() }
+    override fun onDestroy() { alive = false; handler.removeCallbacks(homeConnectionTimeout); pairingDialog?.dismiss(); activeDialog?.dismiss(); activeDialog = null; releaseRequest?.cancel(); releaseWork.shutdownNow(); preparation?.cancel(true); work.shutdownNow(); imageWork.shutdownNow(); fileWork.shutdownNow(); super.onDestroy() }
     override fun onSaveInstanceState(outState: Bundle) { outState.putString("tab", tab); outState.putString("query", query); super.onSaveInstanceState(outState) }
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
     private fun text(value: String, size: Float = 16f, bold: Boolean = false) = TextView(this).apply {
@@ -210,7 +226,7 @@ class MainActivity : Activity() {
             navigationUpdating = true; nav.selectedItemId = id; navigationUpdating = false
             for (i in 0 until nav.menu.size()) nav.menu.getItem(i).contentDescription = "${nav.menu.getItem(i).title}${if (nav.menu.getItem(i).itemId == id) ", selected" else ""}"
         } }
-        host.removeAllViews(); adapter = null; scroll = null; outcomeList = null; sharingFeed = null
+        host.removeAllViews(); adapter = null; scroll = null; outcomeList = null; sharingFeed = null; homeServiceButton = null
         if (tab == "Apps") { content = host; apps(); return }
         content = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         scroll = ScrollView(this).apply { isFillViewport = true; addView(content) }; host.addView(scroll, LinearLayout.LayoutParams(-1, -1))
@@ -223,7 +239,47 @@ class MainActivity : Activity() {
         val position = scroll?.scrollY ?: 0
         showTab(); scroll?.post { scroll?.scrollTo(0, position) }
     }
-    private fun announce(value: String) { if (feedback.text.toString() != value) { feedback.text = value; feedback.contentDescription = "$value. Tap to read the full action status." } }
+    private fun renderFeedback(value: String) {
+        if (feedback.text.toString() != value) {
+            feedback.text = value
+            feedback.contentDescription = "$value. Tap to read the full action status."
+        }
+    }
+    private fun announce(value: String) {
+        clearHomeConnectionAction(followsConnection = false)
+        renderFeedback(value)
+    }
+    private fun clearHomeConnectionAction(followsConnection: Boolean) {
+        feedbackRevision++
+        followsHomeConnection = followsConnection
+        homeConnectionAction = null
+        homeConnectionObservation = null
+        handler.removeCallbacks(homeConnectionTimeout)
+        homeServiceButton?.isEnabled = true
+    }
+    private fun beginHomeConnectionAction(action: HomeConnectionAction) {
+        clearHomeConnectionAction(followsConnection = false)
+        homeConnectionAction = action
+        homeServiceButton?.isEnabled = !action.changesService
+        renderFeedback(action.progress)
+        handler.postDelayed(homeConnectionTimeout, (action.deadlineMs - SystemClock.elapsedRealtime()).coerceAtLeast(0))
+    }
+    private fun finishHomeConnectionAction(result: HomeFeedbackResult) {
+        clearHomeConnectionAction(result.followsConnection)
+        renderFeedback(result.message)
+    }
+    private fun updateHomeConnectionFeedback(revision: Long) {
+        if (revision != feedbackRevision) return
+        val action = homeConnectionAction
+        if (action == null && !followsHomeConnection) return
+        val observation = HomeConnectionSnapshot(store.running, selected, name(), peer.optBoolean("connected"),
+            trusts.keys().asSequence().toSet(), BridgeService.startupFailure)
+        if (action == null) renderFeedback(observation.summary())
+        else {
+            homeConnectionObservation = observation
+            settleHomeConnection(action, observation, SystemClock.elapsedRealtime())?.let(::finishHomeConnectionAction)
+        }
+    }
     private fun name() = selected?.let { trusts.optJSONObject(it)?.optString("name") }?.takeIf { it.isNotBlank() } ?: "a trusted Mac"
     private fun chooseReceiver() {
         val ids = trusts.keys().asSequence().toList()
@@ -235,10 +291,10 @@ class MainActivity : Activity() {
     }
     private fun snapshot() {
         if (!alive || polling) return; polling = true
+        val revisionAtRequest = feedbackRevision
         work.execute {
             val result = runCatching {
-                val revision = store.catalogRevisionLocal()
-                val changedCatalog = if (revision != catalogVersion) store.catalogLocal() else null
+                val (revision, changedCatalog) = store.catalogLocal(since = catalogVersion)
                 // Read the revision before rows: a concurrent save must trigger the next refresh,
                 // rather than tagging older rows with a successor revision.
                 val savedRevision = runCatching { store.libraryRevision() }.getOrDefault("unavailable")
@@ -256,13 +312,7 @@ class MainActivity : Activity() {
                     snippets = v[9] as JSONArray; presets = v[10] as JSONArray; libraryUnavailable = v[11] as Boolean; libraryRevision = v[12] as String
                     catalogVersion = v[8] as String; receivedTexts = v[6] as JSONArray; health = v[7] as JSONObject
                     selected = peer.optString("trust_id").takeIf { it.isNotBlank() && it != "null" }
-                    if (feedback.text.toString() == "Start the connection service, then pair your Mac.") announce(when {
-                        !store.running && trusts.length() > 0 -> "Connection is off. Your paired Macs are saved."
-                        !store.running -> "Start the connection service, then pair your Mac."
-                        selected == null -> "Service is on. Pair a Mac to begin."
-                        peer.optBoolean("connected") -> "Ready for actions on ${name()}."
-                        else -> "Waiting for ${name()}. Check Connection setup if needed."
-                    })
+                    updateHomeConnectionFeedback(revisionAtRequest)
                     receiver.text = if (selected == null) "Choose a trusted Mac" else "Using: ${name()} · ${if (peer.optBoolean("connected")) "Connected" else "Not connected"}"
                     val stablePeer = JSONObject(peer.toString()).apply { remove("last_seen_at"); remove("last_seen_elapsed") }
                     val publicTrust = trusts.keys().asSequence().map { it + trusts.getJSONObject(it).optString("name") + trusts.getJSONObject(it).optBoolean("notifications") }.toList()
@@ -285,7 +335,10 @@ class MainActivity : Activity() {
                     }
                     (v[5] as? JSONObject)?.let { approveDialog(it) }
                     pendingShare?.let { pendingShare = null; reviewShare(it) }
-                }.onFailure { announce("Connection status could not refresh. Existing Mac app windows are independent. Retry from Home.") }
+                }.onFailure {
+                    if (revisionAtRequest == feedbackRevision && followsHomeConnection)
+                        renderFeedback("Connection status could not refresh. Existing Mac app windows are independent. Retry from Home.")
+                }
             }
         }
     }
@@ -293,8 +346,26 @@ class MainActivity : Activity() {
         if (pairDialogId == pair.getString("pairing_id")) return; pairDialogId = pair.getString("pairing_id")
         AlertDialog.Builder(this).setTitle("Trust ${pair.getString("mac_name")}?")
             .setMessage("This Mac can read your app catalog and control its DroidAlly sessions. Sharing permissions remain separate.\n\nComparison code: ${pair.optString("comparison_code", "Unavailable — do not approve")}. Check the same code on the Mac.")
-            .setPositiveButton("Trust Mac") { _, _ -> work.execute { val r = runCatching { store.approvePair(pair.getString("pairing_id")) }; handler.post { announce(if (r.isSuccess) "Mac approved. Waiting for pairing to finish." else "Pairing expired or failed. Start a new attempt."); snapshot() } } }
+            .setPositiveButton("Trust Mac") { _, _ -> approveMac(pair.getString("pairing_id")) }
             .setNegativeButton("Deny") { _, _ -> store.denyPair(); announce("Pairing denied") }.setOnCancelListener { store.denyPair() }.showAccessible()
+    }
+    private fun approveMac(pairingId: String) {
+        val action = HomeConnectionAction.Approve(SystemClock.elapsedRealtime())
+        beginHomeConnectionAction(action)
+        work.execute {
+            val result = runCatching {
+                check(SystemClock.elapsedRealtime() < action.deadlineMs)
+                store.approvePair(pairingId)
+            }
+            handler.post {
+                if (!alive || homeConnectionAction !== action) return@post
+                result.onSuccess { approval ->
+                    pairingDialog?.dismiss()
+                    beginHomeConnectionAction(HomeConnectionAction.Pair(approval.trustId, approval.macName, approval.expiresAtMs))
+                }.onFailure { announce("Pairing expired or failed. Start a new attempt.") }
+                snapshot()
+            }
+        }
     }
     private fun send(kind: String, payload: JSONObject, description: String, recipient: String? = selected) {
         if (kind in listOf("clipboard_text", "share_text", "share_url") && !store.setting("clipboard_enabled")) { announce("Explicit text sharing is off. Enable it in Settings → Sharing permissions before sending."); return }
@@ -317,12 +388,17 @@ class MainActivity : Activity() {
     private fun home() {
         val status = when { !store.running -> "Connection service off"; selected == null -> "Service on · Pair a Mac"; peer.optBoolean("connected") -> "Connected to ${name()}"; else -> "Waiting for ${name()}" }
         card(status, store.lastError ?: "Keep DroidAlly available to your trusted Mac. Android debugging authorization and companion pairing are separate.") {
-            addView(button(if (store.running) "Stop connection service" else "Start connection service", primary = !store.running) {
-                if (store.running) AlertDialog.Builder(this@MainActivity).setTitle("Stop companion connection?").setMessage("Companion commands and transfers stop. Existing app video has its own connection.").setPositiveButton("Stop service") { _, _ -> stopService(Intent(this@MainActivity, BridgeService::class.java)); announce("Stopping service…"); handler.postDelayed({ snapshot() }, 500) }.setNegativeButton("Cancel", null).showAccessible()
+            val serviceButton = button(if (store.running) "Stop connection service" else "Start connection service", primary = !store.running) {
+                if (store.running) AlertDialog.Builder(this@MainActivity).setTitle("Stop companion connection?").setMessage("Companion commands and transfers stop. Existing app video has its own connection.").setPositiveButton("Stop service") { _, _ -> stopConnection() }.setNegativeButton("Cancel", null).showAccessible()
                 else if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) AlertDialog.Builder(this@MainActivity).setTitle("Connection notification").setMessage("Android shows a notification while the connection service runs. This permission does not share your notifications.").setPositiveButton("Continue") { _, _ -> requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 100); startConnection() }.setNegativeButton("Cancel", null).showAccessible()
                 else startConnection()
+            }.apply { isEnabled = homeConnectionAction?.changesService != true }
+            homeServiceButton = serviceButton
+            addView(serviceButton)
+            addView(button("Connection setup") { setup() }); addView(button("Pair a new Mac") { pair() }); addView(button("Refresh status") {
+                if (homeConnectionAction == null) beginHomeConnectionAction(HomeConnectionAction.Refresh(SystemClock.elapsedRealtime()))
+                snapshot()
             })
-            addView(button("Connection setup") { setup() }); addView(button("Pair a new Mac") { pair() }); addView(button("Refresh status") { snapshot(); announce("Refreshing connection status…") })
         }
         card("Quick actions", "Your selected Mac and saved favorites, one tap away.") {
             addView(button("Open quick actions", primary = true) { QuickAccess.open(this@MainActivity) })
@@ -346,7 +422,20 @@ class MainActivity : Activity() {
         card("Phone display", "Display power does not lock or unlock the phone. Mac app windows can continue on supported devices.") { addView(action("Turn phone display off", "set_screen_power", JSONObject().put("off", true))); addView(action("Turn phone display on", "set_screen_power", JSONObject().put("off", false))) }
         operations()
     }
-    private fun startConnection() { runCatching { startForegroundService(Intent(this, BridgeService::class.java)); announce("Starting connection service…"); handler.postDelayed({ snapshot() }, 500) }.onFailure { announce("Connection service could not start. Check Diagnostics.") } }
+    private fun startConnection() {
+        if (homeConnectionAction?.changesService == true) return
+        beginHomeConnectionAction(HomeConnectionAction.Start(SystemClock.elapsedRealtime()))
+        runCatching { startForegroundService(Intent(this, BridgeService::class.java)) }
+            .onSuccess { snapshot() }
+            .onFailure { announce("Connection service could not start. Check Diagnostics or tap Start connection service to retry.") }
+    }
+    private fun stopConnection() {
+        if (homeConnectionAction?.changesService == true) return
+        beginHomeConnectionAction(HomeConnectionAction.Stop(SystemClock.elapsedRealtime()))
+        runCatching { stopService(Intent(this, BridgeService::class.java)) }
+            .onSuccess { snapshot() }
+            .onFailure { announce("Connection service could not stop. Check its status and try Stop connection service again.") }
+    }
     private fun setup() {
         AlertDialog.Builder(this).setTitle("Connect phone and Mac")
             .setMessage("""
@@ -373,6 +462,7 @@ class MainActivity : Activity() {
     }
     private fun pair() {
         if (!store.running) { announce("Start the connection service first"); return }
+        clearHomeConnectionAction(followsConnection = true)
         store.startPairing(); val deadline = android.os.SystemClock.elapsedRealtime() + 120000
         val uri = store.pairingUri()
         val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(16), dp(12), dp(16), dp(12)) }
@@ -384,7 +474,13 @@ class MainActivity : Activity() {
         box.addView(button("Copy pairing link") { getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("DroidAlly pairing", uri).apply { description.extras = android.os.PersistableBundle().apply { putBoolean("android.content.extra.IS_SENSITIVE", true) } }); announce("Temporary pairing link copied") })
         val dialog = AlertDialog.Builder(this).setTitle("Pair a trusted Mac").setView(ScrollView(this).apply { addView(box) }).setNegativeButton("Cancel pairing") { _, _ -> store.denyPair() }.create()
         val timer = object : Runnable { override fun run() { val seconds = ((deadline - android.os.SystemClock.elapsedRealtime()) / 1000).coerceAtLeast(0); countdown.text = if (seconds > 0) "Expires in $seconds seconds" else "Pairing expired. Start again."; if (seconds > 0 && dialog.isShowing) handler.postDelayed(this, 1000) } }
-        dialog.setOnCancelListener { store.denyPair() }; dialog.setOnDismissListener { handler.removeCallbacks(timer) }; dialog.showAccessible(); handler.post(timer)
+        dialog.setOnCancelListener { store.denyPair() }
+        dialog.setOnDismissListener {
+            if (pairingDialog === dialog) pairingDialog = null
+            handler.removeCallbacks(timer)
+        }
+        pairingDialog = dialog
+        dialog.showAccessible(); handler.post(timer)
     }
     private fun apps() {
         content.addView(title("Apps on your Mac"))
@@ -797,7 +893,14 @@ class MainActivity : Activity() {
                     handler.post {
                         if (!alive) return@post
                         preparing = false; preparation = null
-                        announce(if (result.isSuccess) "Files staged for $receiverName. Delivery is not confirmed yet." else "Preparation stopped. Check transfer state before retrying.")
+                        val message = if (result.isSuccess) {
+                            "Files staged for $receiverName. Delivery is not confirmed yet."
+                        } else when ((result.exceptionOrNull() as? BridgeFailure)?.code) {
+                            "transfer_byte_capacity" -> "This phone’s transfer storage is full. Cancel a transfer or remove an inbox copy you’ve already saved, then try again."
+                            "transfer_capacity", "staging_reader_capacity" -> "Wait for a current transfer to finish or cancel it, then try again."
+                            else -> "Preparation stopped. Check transfer state before retrying."
+                        }
+                        announce(message)
                         snapshot(); updateVisible()
                     }
                 }

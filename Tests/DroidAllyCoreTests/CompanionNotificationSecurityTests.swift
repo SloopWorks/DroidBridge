@@ -19,12 +19,12 @@ private actor NotificationPollerGate {
 
 /// Real pinned HTTPS and production broker admission; no devices, banners or OS permission APIs.
 final class CompanionNotificationSecurityTests: XCTestCase {
-    private func fixture(blockedPath: String = "", gate: NotificationAdmissionProbe? = nil, pollerGate: NotificationPollerGate? = nil, inboxOrigin: String = "none", notificationScopeV2: Bool = true, retentionHistory: Bool = false,
+    private func fixture(blockedPath: String = "", gate: NotificationAdmissionProbe? = nil, pollerGate: NotificationPollerGate? = nil, inboxOrigin: String = "none", notificationScopeV2: Bool = true, notificationPolicyV1: Bool = true, retentionHistory: Bool = false,
                          _ action: (CompanionBrokerEngine, CompanionBrokerOwner, BrokerAdmissionTLSPeer) async throws -> Void) async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("notification-security-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
         defer { try? FileManager.default.removeItem(at: root) }
-        let peer = try BrokerAdmissionTLSPeer(blockedPath: blockedPath, notificationScopeV2: notificationScopeV2)
+        let peer = try BrokerAdmissionTLSPeer(blockedPath: blockedPath, notificationScopeV2: notificationScopeV2, notificationPolicyV1: notificationPolicyV1)
         defer { peer.releaseBlocked(); peer.close(); try? CompanionCredentialStore.remove(deviceID: peer.deviceID) }
         try CompanionCredentialStore.save(.init(deviceID: peer.deviceID, trustID: peer.trustID, credential: String(repeating: "A", count: 43), serverPin: peer.serverPin))
         var inbox: [[String: Any]] = []
@@ -54,7 +54,8 @@ final class CompanionNotificationSecurityTests: XCTestCase {
         catch { await broker.shutdown(); throw error }
     }
     private func preference(_ peer: BrokerAdmissionTLSPeer, expected: String?) -> [String: CompanionJSON] {
-        var value: [String: CompanionJSON] = ["device_id": .string(peer.deviceID), "payload": .object(["enabled": .bool(true), "packages": .array([])])]
+        let revision = CompanionNotificationPolicy.revision(trustID: peer.trustID, enabled: false, packages: [])
+        var value: [String: CompanionJSON] = ["device_id": .string(peer.deviceID), "payload": .object(["enabled": .bool(true), "packages": .array([]), "expected_revision": .string(revision)])]
         if let expected { value["expected_trust_id"] = .string(expected) }
         return value
     }
@@ -81,6 +82,62 @@ final class CompanionNotificationSecurityTests: XCTestCase {
             let command = try XCTUnwrap(peer.commandBodies.last)
             XCTAssertEqual(command["kind"] as? String, "notification_preferences")
             XCTAssertEqual((command["payload"] as? [String: Any])?["expected_trust_id"] as? String, peer.trustID)
+            let saved = try CompanionNotificationPolicy(snapshot: XCTUnwrap(result.data["result"]?.object), deviceID: peer.deviceID, trustID: peer.trustID)
+            XCTAssertTrue(saved.enabled)
+        }
+    }
+    func testSavedPolicyReadsCurrentExactTrustAndNeverMutates() async throws {
+        try await fixture { broker, owner, peer in
+            let request = CompanionBrokerRequest(operation: "notification_policy_get", payload: ["device_id": .string(peer.deviceID), "expected_trust_id": .string(peer.trustID)], nonce: "security-test")
+            let before = await broker.exchange(request, owner: owner)
+            XCTAssertNil(before.error)
+            XCTAssertEqual(before.data["enabled"]?.bool, false)
+            try peer.setNotificationPolicy(enabled: true, packages: ["dev.example.allowed"])
+            let updated = await broker.exchange(request, owner: owner)
+            XCTAssertNil(updated.error)
+            let policy = try CompanionNotificationPolicy(snapshot: updated.data, deviceID: peer.deviceID, trustID: peer.trustID)
+            XCTAssertTrue(policy.permitsBanner(from: "dev.example.allowed"))
+            XCTAssertFalse(policy.permitsBanner(from: "dev.example.blocked"))
+            XCTAssertEqual(peer.requestedPaths.filter { $0 == "/v1/notification-policy" }.count, 2)
+            XCTAssertTrue(peer.commandBodies.isEmpty)
+            try peer.setNotificationPolicy(enabled: true, packages: [], assertedTrust: UUID().uuidString.lowercased())
+            let wrongTrust = await broker.exchange(request, owner: owner)
+            XCTAssertEqual(wrongTrust.error?.code, "trust_changed")
+        }
+    }
+    func testLegacyScopeCanHandleNotificationActionsButCannotEditUnknownPolicy() async throws {
+        try await fixture(inboxOrigin: "current", notificationPolicyV1: false) { broker, owner, peer in
+            let get = await broker.exchange(.init(operation: "notification_policy_get", payload: ["device_id": .string(peer.deviceID), "expected_trust_id": .string(peer.trustID)], nonce: "security-test"), owner: owner)
+            let write = await broker.exchange(.init(operation: "notification_preferences", payload: self.preference(peer, expected: peer.trustID), nonce: "security-test"), owner: owner)
+            XCTAssertEqual(get.error?.code, "companion_update_required")
+            XCTAssertEqual(write.error?.code, "companion_update_required")
+            XCTAssertFalse(peer.requestedPaths.contains("/v1/notification-policy"))
+            XCTAssertTrue(peer.commandBodies.isEmpty)
+            let dismiss = await broker.exchange(.init(operation: "notification_dismiss", payload: ["device_id": .string(peer.deviceID), "expected_trust_id": .string(peer.trustID), "payload": .object(["notification_key": .string("synthetic-key"), "action_id": .string("synthetic-action")])], nonce: "security-test"), owner: owner)
+            XCTAssertNil(dismiss.error)
+        }
+    }
+    func testDifferentSavedRevisionOrReceiptNeverReportsAnAppliedPolicy() async throws {
+        try await fixture { broker, owner, peer in
+            let changed = CompanionBrokerRequest(operation: "notification_preferences", payload: self.preference(peer, expected: peer.trustID), nonce: "security-test")
+            try peer.setNotificationPolicy(enabled: false, packages: ["dev.example.updated"])
+            let stale = await broker.exchange(changed, owner: owner)
+            XCTAssertEqual(stale.error?.code, "notification_policy_changed")
+            XCTAssertNil(stale.data["result"])
+            try peer.setNotificationPolicy(enabled: false, packages: [])
+            try peer.corruptNotificationReceipt()
+            let commit = await broker.exchange(.init(operation: "notification_preferences", payload: changed.payload, nonce: "security-test"), owner: owner)
+            XCTAssertEqual(commit.error?.code, "notification_outcome_unknown")
+            XCTAssertNil(commit.data["result"])
+            XCTAssertFalse(peer.requestedPaths.contains("/v1/notification-policy"))
+        }
+    }
+    func testFreshHelloMustStillSupportNotificationPolicyBeforeWrite() async throws {
+        try await fixture { broker, owner, peer in
+            try peer.removeNotificationPolicyCapability()
+            let result = await broker.exchange(.init(operation: "notification_preferences", payload: self.preference(peer, expected: peer.trustID), nonce: "security-test"), owner: owner)
+            XCTAssertEqual(result.error?.code, "companion_update_required")
+            XCTAssertTrue(peer.commandBodies.isEmpty)
         }
     }
     func testHistoricalNotificationActionsAreRefusedBeforeWire() async throws {

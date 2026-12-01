@@ -30,15 +30,19 @@ version/build and SHA-256 checksum beside the download.
 
 ## Before upgrading
 
-Quit the main app, generated Android app launchers and audio hosts. Replace the
-main application, open it once and let managed launcher maintenance finish.
-Update manually created launchers with Create / Update Mac App. Keep your saved
-files and settings; do not delete application support data as an update step.
+For updates within DroidAlly, quit the main app, generated Android app
+launchers and audio hosts. Replace the Mac app, open it once and let managed
+launcher maintenance finish. Update manually created launchers with
+**Create / Update Mac App**. Keep application support data in place. Android
+updates with the same package and signer use Android's normal update path.
+If the Mac reports unreadable trust after a signing change, follow its
+pairing recovery instructions.
 
-Moving from an ad-hoc development build can require explicit Forget/re-pair if
-the old Keychain trust is inaccessible. Report the verified migration behavior
-for this candidate here before publication. Same-signer companion updates use
-Android's normal update path; uninstalling or clearing data changes its identity.
+DroidBridge development builds use separate app identities. Save received
+files and copy text or snippets you want to keep while the old pairing still
+works. Stop the old Android connection service before starting DroidAlly's.
+Pair DroidAlly, reapply settings and recreate launchers. Keep the old apps and
+data until you have verified the new connection. [Migration steps](../BUILD.md#moving-from-droidbridge-development-builds)
 
 ## Beta limitations
 

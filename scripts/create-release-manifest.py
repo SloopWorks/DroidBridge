@@ -1,13 +1,15 @@
 #!/usr/bin/env python3
 """Bind installer metadata to verified bytes; never infer notarization from text."""
 import argparse
+import hashlib
 import json
 from pathlib import Path
 import plistlib
 import re
 import subprocess
 
-from release_signing import digest, run, source_revision, verify
+from release_artifacts import RELEASE_VERSION_PATTERN, verify_archives
+from release_signing import RELEASE_TEAM_ID, run, source_revision, verify
 
 if not __debug__:
     raise SystemExit('Release validation requires an unoptimized Python interpreter; remove -O/PYTHONOPTIMIZE.')
@@ -17,31 +19,28 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--app', type=Path, required=True)
     parser.add_argument('--dmg', type=Path, required=True)
+    parser.add_argument('--zip', type=Path, required=True)
     parser.add_argument('--output', type=Path, required=True)
+    parser.add_argument('--evidence', type=Path)
     parser.add_argument('--require-notarized', action='store_true')
     parser.add_argument('--team-id')
     args = parser.parse_args()
-    run(['/usr/bin/codesign', '--verify', '--deep', '--strict', args.app])
-    signature = run(['/usr/bin/codesign', '-d', '--verbose=4', args.app])
     info = plistlib.loads((args.app / 'Contents/Info.plist').read_bytes())
     version, build = info['CFBundleShortVersionString'], info['CFBundleVersion']
-    if not re.fullmatch(r'\d+\.\d+\.\d+', version) or not re.fullmatch(r'[1-9][0-9]*', build):
+    if not re.fullmatch(RELEASE_VERSION_PATTERN, version) or not re.fullmatch(r'[1-9][0-9]*', build):
         raise ValueError('Invalid app version/build')
-    if info['LSMinimumSystemVersion'] != '26.0' or args.dmg.name != f'DroidAlly-{version}-arm64.dmg':
+    prefix = f'DroidAlly-{version}-arm64'
+    if (info['LSMinimumSystemVersion'] != '26.0' or info['CFBundleIdentifier'] != 'com.sloopworks.droidally' or
+            info['CFBundleExecutable'] != 'DroidAlly' or args.dmg.name != prefix + '.dmg' or
+            args.zip.name != prefix + '.zip'):
         raise ValueError('Installer platform/name does not match the app')
-    size = args.dmg.stat().st_size
-    if not 0 < size <= 268435456:
-        raise ValueError('Installer exceeds its delivery size budget')
     signing = 'ad_hoc_not_notarized'
     extra = {}
     if args.require_notarized:
-        if not args.team_id:
-            raise ValueError('Notarized delivery requires an expected team')
-        verify(args.app, args.team_id)
+        if args.team_id != RELEASE_TEAM_ID:
+            raise ValueError(f'Notarized delivery requires --team-id {RELEASE_TEAM_ID}')
         verify(args.dmg, args.team_id, hardened=False)
-        for path in (args.app, args.dmg):
-            run(['/usr/bin/xcrun', 'stapler', 'validate', path])
-        run(['/usr/sbin/spctl', '--assess', '--type', 'execute', args.app])
+        run(['/usr/bin/xcrun', 'stapler', 'validate', args.dmg])
         run(['/usr/sbin/spctl', '--assess', '--type', 'open', '--context', 'context:primary-signature', args.dmg])
         root = Path(__file__).resolve().parents[1]
         commit = source_revision(root)
@@ -49,19 +48,37 @@ def main():
             raise ValueError('App source identity differs from the current committed candidate')
         signing = 'developer_id_notarized'
         extra = {'schema_version': 2, 'team_id': args.team_id, 'source_commit': commit, 'source_dirty': False}
-    elif 'Signature=adhoc' not in signature:
-        raise ValueError('Developer ID artifacts need --require-notarized and --team-id; cannot mislabel signing')
+
+    def verify_app(app):
+        if args.require_notarized:
+            verify(app, args.team_id)
+            run(['/usr/bin/xcrun', 'stapler', 'validate', app])
+            run(['/usr/sbin/spctl', '--assess', '--type', 'execute', app])
+        else:
+            run(['/usr/bin/codesign', '--verify', '--deep', '--strict', app])
+            signature = run(['/usr/bin/codesign', '-d', '--verbose=4', app])
+            if 'Signature=adhoc' not in signature:
+                raise ValueError('Developer ID artifacts need --require-notarized and --team-id')
+
+    if run(['/usr/bin/lipo', '-archs', args.app / 'Contents/MacOS/DroidAlly']).strip() != 'arm64':
+        raise ValueError('Installer expected an arm64 application executable')
+    receipts = verify_archives(args.app, args.dmg, args.zip, verify_app)
     metadata = {'version': version, 'build': build, 'architecture': 'arm64', 'minimum_macos': '26.0',
-        'size_bytes': size, 'sha256': digest(args.dmg), 'signing': signing,
+        'size_bytes': args.dmg.stat().st_size, 'sha256': receipts['dmg_sha256'], 'signing': signing,
         'download_url': f'https://github.com/SloopWorks/DroidBridge/releases/download/v{version}/DroidAlly-{version}-arm64.dmg',
         'release_url': f'https://github.com/SloopWorks/DroidBridge/releases/tag/v{version}', **extra}
     args.output.parent.mkdir(parents=True, exist_ok=True)
-    args.output.write_text(json.dumps(metadata, indent=2) + '\n')
-    print(f'Bound {version} build {build} metadata ({signing}); publication/download acceptance remains separate.')
+    manifest = (json.dumps(metadata, indent=2) + '\n').encode('utf-8')
+    args.output.write_bytes(manifest)
+    if args.evidence:
+        args.evidence.write_text(json.dumps({'version': version, 'build': build, 'signing': signing,
+                                            'manifest_sha256': hashlib.sha256(manifest).hexdigest(),
+                                            **extra, **receipts}, indent=2) + '\n')
+    print(f'Verified the mounted DMG and extracted ZIP against version {version} build {build} ({signing}).')
 
 
 if __name__ == '__main__':
     try:
         main()
-    except (ValueError, subprocess.CalledProcessError, subprocess.TimeoutExpired) as error:
+    except (OSError, ValueError, subprocess.CalledProcessError, subprocess.TimeoutExpired) as error:
         raise SystemExit(str(error))

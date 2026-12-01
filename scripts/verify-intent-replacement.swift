@@ -5,6 +5,7 @@ import DroidAllyStreaming
 @main struct VerifyIntentReplacement {
  @MainActor static func main() {
   let app=NSApplication.shared
+  app.setActivationPolicy(.prohibited)
   Task { @MainActor in
    do {try await run();print("PASS: explicit Close and task cancellation during delayed readiness cannot lose or resurrect replacement/restore intents");exit(0)}
    catch {fputs("FAIL: \(error)\n",stderr);exit(1)}
@@ -12,6 +13,9 @@ import DroidAllyStreaming
   app.run()
  }
  @MainActor static func run() async throws {
+  guard CompanionQAScope.current != nil, NSApplication.shared.activationPolicy() == .prohibited else {
+   throw BridgeError.message("Intent verification requires an unshown private QA scope")
+  }
   let launcher=LauncherController()
   let device=AndroidDevice(serial:"qa-no-device",model:"Delayed fixture")
   let application=AndroidApplication(packageName:"dev.example.test",name:"Intent")
@@ -41,6 +45,7 @@ import DroidAllyStreaming
   if let task=launcher.restoreTask {await task.value}
   guard launcher.pending.map(\.id)==[saved.id],launcher.sessions.isEmpty else {throw BridgeError.message("Cancelled restore lost saved intent")}
   launcher.save()
+  await launcher.waitForSessionJournal()
   let bytes=try Data(contentsOf:launcher.persistenceURL),persisted=try JSONDecoder().decode([SessionDescriptor].self,from:bytes)
   guard persisted.map(\.id)==[saved.id],persisted.first?.configuration.showSystemDecorations==false else {throw BridgeError.message("Pending saved intent was not durably preserved")}
   await launcher.shutdownAndWait();launcher.window?.close()

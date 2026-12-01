@@ -5,17 +5,32 @@ import Security
 /// Small same-user control messages. Screen frames, PCM and phone credentials never cross this API.
 public enum CompanionBrokerIPC {
     public static var serviceName: String { "com.sloopworks.droidally.broker" + (CompanionQAScope.current.map { ".qa." + $0.serviceSuffix } ?? "") }
+    public static var launchAgentURL: URL {
+        let directory = CompanionQAScope.current?.launchAgentDirectory
+            ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/LaunchAgents", isDirectory: true)
+        return directory.appendingPathComponent(serviceName + ".plist")
+    }
     public static let maximumBytes = 262_144
     public static var directory: URL { if let scope = CompanionQAScope.current { return scope.brokerDirectory }; return FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/DroidAlly/CompanionBroker", isDirectory: true) }
     public static var nonceURL: URL { directory.appendingPathComponent("ipc-nonce") }
     public static func prepareDirectory(_ url: URL = directory) throws {
         var st = stat()
-        if lstat(url.path, &st) == 0 {
-            guard st.st_uid == geteuid(), (st.st_mode & S_IFMT) == S_IFDIR, st.st_mode & 0o077 == 0 else { throw CompanionBoundaryError("unsafe_ipc_directory", "Companion storage must be a private directory owned by this user.") }
-        } else {
-            try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-            guard lstat(url.path, &st) == 0, st.st_uid == geteuid(), (st.st_mode & S_IFMT) == S_IFDIR, st.st_mode & 0o077 == 0 else { throw CompanionBoundaryError("unsafe_ipc_directory", "Companion storage is unavailable.") }
+        if lstat(url.path, &st) != 0 {
+            try makeDirectory(url)
+            guard lstat(url.path, &st) == 0 else { throw CompanionBoundaryError("unsafe_ipc_directory", "Companion storage is unavailable.") }
         }
+        guard st.st_uid == geteuid(), (st.st_mode & S_IFMT) == S_IFDIR, st.st_mode & 0o077 == 0 else { throw CompanionBoundaryError("unsafe_ipc_directory", "Companion storage must be a private directory owned by this user.") }
+    }
+    private static func makeDirectory(_ url: URL) throws {
+        // Set permissions during creation so another process never validates a
+        // newly published directory before its mode is applied.
+        let path = url.path
+        if mkdir(path, 0o700) == 0 || errno == EEXIST { return }
+        let error = errno
+        let parent = url.deletingLastPathComponent()
+        guard error == ENOENT, parent.path != path else { throw CompanionBoundaryError("unsafe_ipc_directory", "Companion storage is unavailable.") }
+        try makeDirectory(parent)
+        guard mkdir(path, 0o700) == 0 || errno == EEXIST else { throw CompanionBoundaryError("unsafe_ipc_directory", "Companion storage is unavailable.") }
     }
     public static func nonce(create: Bool = false) throws -> String {
         try prepareDirectory()

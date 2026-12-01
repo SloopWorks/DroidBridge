@@ -57,7 +57,11 @@ final class CompanionBrokerSchedulerTests:XCTestCase {
         for _ in 0..<64 {queued.append(Task{try await scheduler.acquire(bulk:false,group:"phone")})}
         for _ in 0..<500 {if await scheduler.waitingCount==64 {break};try await Task.sleep(nanoseconds:1_000_000)}
         let depth=await scheduler.waitingCount;XCTAssertEqual(depth,64)
-        do {try await scheduler.acquire(bulk:false,group:"other");XCTFail("65th queue slot admitted")}catch{XCTAssertEqual((error as? CompanionBoundaryError)?.code,"broker_busy")}
+        do {try await scheduler.acquire(bulk:false,group:"phone");XCTFail("65th queue slot admitted")}catch{XCTAssertEqual((error as? CompanionBoundaryError)?.code,"broker_busy")}
+        try await scheduler.acquire(bulk:false,group:"other")
+        let depthWithOtherPhone = await scheduler.waitingCount
+        XCTAssertEqual(depthWithOtherPhone,64,"An unrelated free lane does not join the full waiting queue")
+        await scheduler.release(bulk:false,group:"other")
         queued.forEach{$0.cancel()}
         for task in queued {do{try await task.value;XCTFail("Cancelled waiter resumed success")}catch{XCTAssertTrue(error is CancellationError)}}
         let drained=await scheduler.waitingCount;XCTAssertEqual(drained,0)

@@ -12,6 +12,12 @@ actor BrokerScheduler {
     private var controlWaiters:[Waiter]=[],bulkWaiters:[Waiter]=[]
     func acquire(bulk isBulk:Bool,group:String="default",limit:Int=2) async throws {
         try Task.checkCancellation()
+        // Queue capacity limits waiting work. It must not deny an immediately
+        // available lane when every queued control belongs to a busy phone.
+        if !isBulk, controls < 4, !controlGroups.contains(group),
+           !controlWaiters.contains(where: { !controlGroups.contains($0.group) }) {
+            controls += 1; controlGroups.insert(group); return
+        }
         guard controlWaiters.count+bulkWaiters.count<64 else {throw CompanionBoundaryError("broker_busy","Companion request queue is full.",retryable:true)}
         let id=UUID()
         let granted:Bool
@@ -22,7 +28,6 @@ actor BrokerScheduler {
                 await withCheckedContinuation {bulkWaiters.append(.init(id:id,group:group,limit:limit,continuation:$0));drain()}
             },onCancel:{Task{await self.cancel(id)}})
         } else {
-            if controlWaiters.isEmpty && controls<4 && !controlGroups.contains(group) {controls+=1;controlGroups.insert(group);return}
             granted=await withTaskCancellationHandler(operation:{
                 await withCheckedContinuation {controlWaiters.append(.init(id:id,group:group,limit:1,continuation:$0));drain()}
             },onCancel:{Task{await self.cancel(id)}})

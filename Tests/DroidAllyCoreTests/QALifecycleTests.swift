@@ -68,7 +68,7 @@ final class QALifecycleTests: XCTestCase {
 extension QALifecycleTests {
     @MainActor
     func testStopAndWaitIncludesLateForwardAllocation() async throws {
-        let result = try await lateForwardFixture(replacement: nil)
+        let result = try await lateForwardFixture(replacement: nil, cancelStartup: true)
         XCTAssertTrue(result.receipt.contains("removed:tcp:54321"), "Awaitable stop must include exact cleanup from late forward completion")
         XCTAssertFalse(result.mappingExists)
     }
@@ -81,7 +81,7 @@ extension QALifecycleTests {
         }
     }
     @MainActor
-    private func lateForwardFixture(replacement: String?) async throws -> (receipt: String, mappingExists: Bool) {
+    private func lateForwardFixture(replacement: String?, cancelStartup: Bool = false) async throws -> (receipt: String, mappingExists: Bool) {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("droidally-qa-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }
@@ -122,6 +122,7 @@ extension QALifecycleTests {
         let startup = Task { try await session.start() }
         for _ in 0..<100 { if FileManager.default.fileExists(atPath: marker.path) { break }; try await Task.sleep(nanoseconds: 10_000_000) }
         XCTAssertTrue(FileManager.default.fileExists(atPath: marker.path), "Stop must happen while the forward command is in flight")
+        if cancelStartup { startup.cancel() }
         await session.stopAndWait()
         do { try await startup.value; XCTFail("Stopped startup cannot succeed") } catch {}
         XCTAssertEqual(session.state, .stopped)

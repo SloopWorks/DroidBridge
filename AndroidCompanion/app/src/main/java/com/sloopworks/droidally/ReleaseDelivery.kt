@@ -17,17 +17,28 @@ class ReleaseDelivery : AutoCloseable {
         }
     }
     companion object {
-        const val VERSION = "0.2.0"
         const val RELEASE_TEAM = "2XAXFD3872"
-        const val MANIFEST = "https://github.com/SloopWorks/DroidBridge/releases/download/v$VERSION/release-manifest.json"
-        fun parse(bytes: ByteArray): Metadata {
+        private const val RELEASES = "https://github.com/SloopWorks/DroidBridge/releases"
+        const val MANIFEST = "$RELEASES/latest/download/release-manifest.json"
+        private val versionPattern = Regex("(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)")
+        internal fun manifestTagVersion(url: URL): String? {
+            val prefix = "$RELEASES/download/v"
+            val suffix = "/release-manifest.json"
+            val value = url.toExternalForm()
+            if (!value.startsWith(prefix) || !value.endsWith(suffix)) return null
+            return value.removePrefix(prefix).removeSuffix(suffix).takeIf(versionPattern::matches)
+        }
+        fun parse(bytes: ByteArray, expectedVersion: String? = null): Metadata {
             require(bytes.size <= 16384) { "Release metadata exceeds its size limit" }
             val utf8 = Charsets.UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(bytes)).toString()
             ProtocolRules.validateJSON(utf8)
             val json = JSONObject(utf8)
             val size = json.get("size_bytes")
             require(size is Number && size.toDouble().isFinite() && size.toDouble() == size.toLong().toDouble() && size.toLong() in 1..268435456)
-            require(json.getString("version") == VERSION && json.getString("architecture") == "arm64" && json.getString("minimum_macos") == "26.0")
+            require(json.keys().asSequence().map { json.get(it) }.none { it is JSONObject || it is org.json.JSONArray })
+            val version = json.getString("version")
+            require(versionPattern.matches(version) && (expectedVersion == null || expectedVersion == version) &&
+                json.getString("architecture") == "arm64" && json.getString("minimum_macos") == "26.0")
             val sha = json.getString("sha256"); require(sha.matches(Regex("[a-f0-9]{64}")))
             val signing = json.getString("signing")
             when (signing) {
@@ -44,20 +55,25 @@ class ReleaseDelivery : AutoCloseable {
                 }
                 else -> require(false) { "Unknown installer signing policy" }
             }
-            val download = "https://github.com/SloopWorks/DroidBridge/releases/download/v$VERSION/DroidAlly-$VERSION-arm64.dmg"
-            val release = "https://github.com/SloopWorks/DroidBridge/releases/tag/v$VERSION"
+            val download = "$RELEASES/download/v$version/DroidAlly-$version-arm64.dmg"
+            val release = "$RELEASES/tag/v$version"
             require(json.getString("download_url") == download && json.getString("release_url") == release)
-            return Metadata(VERSION, size.toLong(), sha, download, release, signing)
+            return Metadata(version, size.toLong(), sha, download, release, signing)
         }
-        private fun allowed(url: URL): Boolean = url.protocol == "https" && url.userInfo == null && (url.port == -1 || url.port == 443) &&
-            url.host in setOf("github.com", "release-assets.githubusercontent.com", "objects.githubusercontent.com")
+        private fun allowed(url: URL, selectedVersion: String?): Boolean {
+            if (url.protocol != "https" || url.userInfo != null || url.port !in listOf(-1, 443)) return false
+            if (url.toExternalForm() == MANIFEST) return selectedVersion == null
+            manifestTagVersion(url)?.let { return selectedVersion == null || selectedVersion == it }
+            return selectedVersion != null && url.host in setOf("release-assets.githubusercontent.com", "objects.githubusercontent.com")
+        }
     }
     fun fetch(): Metadata {
         val deadline = SystemClock.elapsedRealtime() + 10000
         var target = URL(MANIFEST)
+        var selectedVersion: String? = null
         repeat(6) { redirects ->
             check(!closed && !Thread.currentThread().isInterrupted) { "Release lookup cancelled" }
-            require(allowed(target))
+            require(allowed(target, selectedVersion))
             val remaining = (deadline - SystemClock.elapsedRealtime()).coerceAtMost(5000).toInt(); check(remaining > 0)
             val opened = target.openConnection() as HttpsURLConnection
             connection = opened
@@ -72,7 +88,9 @@ class ReleaseDelivery : AutoCloseable {
                 if (status in setOf(301, 302, 303, 307, 308)) {
                     require(redirects < 5)
                     target = URL(target, opened.getHeaderField("Location") ?: error("Missing release redirect"))
-                    require(allowed(target)); return@repeat
+                    require(allowed(target, selectedVersion))
+                    manifestTagVersion(target)?.let { selectedVersion = it }
+                    return@repeat
                 }
                 require(status == 200) { "This release's installer is not available yet" }
                 require(opened.contentLengthLong <= 16384)
@@ -85,7 +103,7 @@ class ReleaseDelivery : AutoCloseable {
                         require(output.size() + count <= 16384); output.write(buffer, 0, count)
                     }
                 }
-                return parse(output.toByteArray())
+                return parse(output.toByteArray(), expectedVersion = selectedVersion)
             } finally { opened.disconnect(); if (connection === opened) connection = null }
         }
         error("Too many release redirects")

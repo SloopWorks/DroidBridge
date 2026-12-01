@@ -17,6 +17,11 @@ import DroidAllyCore
     }
     static func main() async {
         let args = CommandLine.arguments
+        do { _ = try CompanionQAScope.parse(arguments: args) }
+        catch {
+            fputs("Invalid isolated companion QA scope: \(error.localizedDescription)\n", stderr)
+            exit(64)
+        }
         if args.contains("--help") { print("Usage: DroidAllyAvailability [--once] [--adb PATH] [--private-root PATH] [--active-root PATH] [--preferences PATH] [--log PATH] [--interval SECONDS]"); return }
         if args.contains("--version") { print("DroidAllyAvailability 0.1.8"); return }
         if args.contains("--policy-protocol") { print("1"); return }

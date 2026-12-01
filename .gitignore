@@ -2,6 +2,7 @@
 .DS_Store
 Vendor/
 dist/
+/.dist.droidally-package-*/
 *.dmg
 verification/**/*.mp4
 verification/android/testapp/

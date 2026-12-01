@@ -171,8 +171,8 @@ struct AudioPresentation: Equatable {
 extension LauncherController {
     /// A menu follows the focused native session, then a wrapper's immutable
     /// identity. Sidebar actions always use the explicitly selected device.
-    func audioMenuDevice() -> AndroidDevice? {
-        if let focused = hosts.values.first(where: { $0.window === NSApp.keyWindow }) {
+    func deviceForControlsMenu() -> AndroidDevice? {
+        if let keyWindow = NSApp.keyWindow, let focused = hosts.values.first(where: { $0.window === keyWindow }) {
             return focused.session.descriptor.device
         }
         if isWrapper, let serial = preferredSerial {
@@ -204,36 +204,57 @@ extension LauncherController {
     }
 
     @objc func audioRouteChanged(_ sender: NSPopUpButton) {
-        guard let device = selectedDevice,
-              let value = sender.selectedItem?.representedObject as? String,
+        guard let value = sender.selectedItem?.representedObject as? String,
               let route = DeviceAudioRoute(rawValue: value) else { return }
-        setAudioRoute(route, device: device)
+        setAudioRoute(route, presentedSerial: launcherUI?.displayedAudioSerial, device: selectedDevice)
     }
 
-    func setAudioRoute(_ route: DeviceAudioRoute, device: AndroidDevice) {
-        guard !quitting else { return }
+    func setAudioRoute(_ route: DeviceAudioRoute, presentedSerial: String?, device: AndroidDevice?) {
+        guard !quitting, let device, presentedSerial == device.serial else {
+            updateAudioPresentation()
+            return
+        }
+        if route != .phone, let blocker = liveDeviceControlBlocker(for: device) {
+            status.stringValue = blocker
+            updateAudioPresentation()
+            return
+        }
         do { try audioControls.setRoute(route, serial: device.serial) }
         catch { status.stringValue = "Audio settings could not be saved. \(error.localizedDescription)" }
         updateAudioPresentation()
     }
 
-    @objc func retrySelectedAudio() { if let device = selectedDevice { audioControls.retry(serial: device.serial) } }
-    @objc func usePhoneAudio() { if let device = selectedDevice { setAudioRoute(.phone, device: device) } }
+    func retryAudio(presentedSerial: String?, device: AndroidDevice?) {
+        guard let device, presentedSerial == device.serial,
+              liveDeviceControlBlocker(for: device) == nil,
+              audioControls.presentation(for: device.serial).canRetry else { return }
+        audioControls.retry(serial: device.serial)
+    }
+
+    @objc func retrySelectedAudio() {
+        retryAudio(presentedSerial: launcherUI?.displayedAudioSerial, device: selectedDevice)
+    }
+
+    @objc func usePhoneAudio() {
+        setAudioRoute(.phone, presentedSerial: launcherUI?.displayedAudioSerial, device: selectedDevice)
+    }
 
     func updateAudioPresentation() {
-        guard launcherUI != nil else { return }
-        guard !quitting else { return }
+        guard let launcherUI, !quitting else { return }
         let device = selectedDevice, presentation = audioControls.presentation(for: device?.serial)
-        let connected = device.map { $0.state == "device" && readySerials.contains($0.serial) } ?? false
+        let blocker = liveDeviceControlBlocker(for: device)
+        launcherUI.displayedAudioSerial = device?.serial
         for item in audioRoutePicker.itemArray {
             item.state = (item.representedObject as? String) == presentation.route.rawValue ? .on : .off
-            item.isEnabled = device != nil && (connected || (item.representedObject as? String) == DeviceAudioRoute.phone.rawValue)
+            item.isEnabled = device != nil && (blocker == nil || (item.representedObject as? String) == DeviceAudioRoute.phone.rawValue)
         }
         if let item = audioRoutePicker.itemArray.first(where: { ($0.representedObject as? String) == presentation.route.rawValue }) { audioRoutePicker.select(item) }
         audioRoutePicker.isEnabled = device != nil
         audioStatus.stringValue = presentation.title + "\n" + presentation.message
+        if device != nil, let blocker { audioStatus.stringValue += "\n" + blocker }
         audioStatus.toolTip = audioStatus.stringValue
-        audioRetry.isEnabled = presentation.canRetry && device != nil
+        audioRetry.isEnabled = presentation.canRetry && blocker == nil
+        audioRetry.toolTip = blocker
         audioUsePhone.isEnabled = presentation.canUsePhone && device != nil
         audioRetry.isHidden = presentation.phase != .failed
         audioUsePhone.isHidden = presentation.phase != .failed

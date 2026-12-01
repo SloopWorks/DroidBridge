@@ -23,7 +23,7 @@ object PinnedTestClient {
         }
         return SSLContext.getInstance("TLS").apply { init(null, arrayOf(manager), SecureRandom()) }
     }
-    fun open(path: String, pin: String = BridgeTlsIdentity.serverPin()): HttpsURLConnection = (URL("https://127.0.0.1:37841$path").openConnection() as HttpsURLConnection).apply {
+    fun open(path: String, pin: String = BridgeTlsIdentity.serverPin(), port: Int = BridgeTlsIdentity.companionPort): HttpsURLConnection = (URL("https://127.0.0.1:$port$path").openConnection() as HttpsURLConnection).apply {
         sslSocketFactory = context(pin).socketFactory
         hostnameVerifier = javax.net.ssl.HostnameVerifier { host, _ -> host == "127.0.0.1" }
     }

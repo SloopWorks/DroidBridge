@@ -85,7 +85,7 @@ public struct ManagedAppIssue: Codable, Sendable {
     public let message: String
     public let retryAfter: Date
 }
-public struct ManagedAppRegistrationAction: Codable, Sendable, Equatable {
+public struct ManagedAppRegistrationAction: Codable, Sendable, Hashable {
     public let id: UUID
     public let bundleURL: URL
     public let register: Bool
@@ -109,6 +109,7 @@ public final class ManagedAppCatalog: @unchecked Sendable {
     }
     private var cachedManifest: Manifest?
     private var cachedFingerprint: ManifestFingerprint?
+    private var cachedRegistrationActions: Set<ManagedAppRegistrationAction>?
     private var exportSnapshot = CompanionExportPolicy.Snapshot.unrestricted
     private var exportFingerprint: ManifestFingerprint?
 
@@ -327,9 +328,18 @@ public final class ManagedAppCatalog: @unchecked Sendable {
     }
 
     public static func deviceHash(_ serial: String) -> String { SHA256.hash(data: Data(serial.utf8)).prefix(12).map { String(format: "%02x", $0) }.joined() }
-    public static func bundleIdentifier(serial: String, packageName: String) -> String { "com.sloopworks.droidally.managed.d\(deviceHash(serial)).\(packageName)" }
+    public static func bundleIdentifier(serial: String, packageName: String) -> String {
+        bundleIdentifier(deviceHash: deviceHash(serial), packageName: packageName)
+    }
+    private static func bundleIdentifier(deviceHash: String, packageName: String) -> String {
+        "com.sloopworks.droidally.managed.d\(deviceHash).\(packageName)"
+    }
 
     public func records() throws -> [ManagedAppRecord] { try locked { manifest in manifest.records.values.sorted { $0.key < $1.key } } }
+
+    func deviceSerials() throws -> [String] {
+        try locked { manifest in Set(manifest.records.values.lazy.map(\.deviceSerial)).sorted() }
+    }
 
     /// Upgrade retained generations, including versions predating UUID isolation.
     /// Serialize with publication; never touch current, staged or running apps.
@@ -501,78 +511,159 @@ public final class ManagedAppCatalog: @unchecked Sendable {
     /// Positive ADB authorization is the only availability admission. Unknown,
     /// absent, unauthorized and feature-disabled cohorts remain private/noindex.
     public func reconcile(availableSerials: Set<String>, enabled: Bool) throws -> [ManagedAppRegistrationAction] {
+        try reconcileAvailability(availableSerials: availableSerials, enabled: enabled).actions
+    }
+
+    struct AvailabilityReconciliation {
+        let actions: [ManagedAppRegistrationAction]
+        let pendingTransitions: Int
+        let transitions: Int
+        let issues: [ManagedAppIssue]
+        let issueCount: Int
+    }
+
+    /// A single journal snapshot reports both the work and how much remains.
+    /// The monitor checks each external effect again immediately before dispatch.
+    func reconcileAvailability(availableSerials: Set<String>, enabled: Bool) throws -> AvailabilityReconciliation {
         try locked { manifest in
             guard availableSerials.count <= 10_000 else { throw ManagedAppCatalogError.invalid("availability cohort limit") }
             for serial in availableSerials { try AndroidDiscovery.validateSerial(serial) }
             let admittedSerials = enabled ? availableSerials : []
             let policyChanged = manifest.policyEnabled != enabled || manifest.availableSerials != admittedSerials
+            let reducesAdmission = manifest.policyEnabled && (!enabled || !manifest.availableSerials.isSubset(of: admittedSerials))
             manifest.policyEnabled = enabled; manifest.availableSerials = admittedSerials
+            let originalActionCount = manifest.actions.count
             manifest.actions.removeAll { action in
                 guard action.register else { return false }
                 guard let record = manifest.records[action.key] else { return true }
-                return !enabled || !availableSerials.contains(record.deviceSerial) || !exportSnapshot.allows(serial: record.deviceSerial, packageName: record.packageName) || record.generation != action.generation || record.availability != .active || record.location != .active || manifest.publications[action.key] != nil
+                return !admittedSerials.contains(record.deviceSerial) || !exportSnapshot.allows(serial: record.deviceSerial, packageName: record.packageName) || record.generation != action.generation || record.availability != .active || record.location != .active || manifest.publications[action.key] != nil
             }
-            // A malformed/missing owned row may refuse its move, but cannot
-            // roll back a newer cohort-wide deny decision for unrelated rows.
-            if policyChanged { try save(manifest) }
+            // Persist a newly denied cohort even if a later row refuses its
+            // move. An additive policy can wait for the same journal as its rows.
+            if reducesAdmission { try save(manifest) }
+            var journalChanged = !reducesAdmission && (policyChanged || originalActionCount != manifest.actions.count)
             let now = Date()
-            for key in manifest.publications.keys.sorted().filter({ (manifest.issues[$0]?.retryAfter ?? .distantPast) <= now }).prefix(2) {
-                do { try finishPublication(key,manifest:&manifest); manifest.issues.removeValue(forKey:key) }
-                catch { noteIssue(key,error:error,manifest:&manifest) }
-            }
-            var moves: [(ManagedAppRecord,URL,URL)] = []
             var transitions = 0
-            for key in manifest.records.keys.sorted() {
-                guard transitions < 64 else { break }
-                guard manifest.publications[key] == nil, (manifest.issues[key]?.retryAfter ?? .distantPast) <= now else { continue }
-                var record = manifest.records[key]!
+            for key in manifest.publications.keys.filter({ (manifest.issues[$0]?.retryAfter ?? .distantPast) <= now }).sorted().prefix(2) {
                 do {
-                    let desired: ManagedAppAvailability = enabled && availableSerials.contains(record.deviceSerial) && exportSnapshot.allows(serial: record.deviceSerial, packageName: record.packageName) ? .active : .inactive
-                    if !fm.fileExists(atPath:record.bundleURL.path) {
+                    try finishPublication(key, manifest: &manifest)
+                    if manifest.publications[key] == nil { transitions += 1 }
+                } catch {
+                    noteIssue(key, error: error, manifest: &manifest)
+                    journalChanged = true
+                    transitions += 1
+                }
+            }
+            var pending = manifest.publications.keys.filter { (manifest.issues[$0]?.retryAfter ?? .distantPast) <= now }.count
+            var inventory = BundleInventory()
+            var candidates: [(record: ManagedAppRecord, desired: ManagedAppAvailability, present: Bool)] = []
+            let unregisters = Dictionary(grouping: manifest.actions.lazy.filter { !$0.register }, by: \.key)
+            for record in manifest.records.values {
+                guard manifest.publications[record.key] == nil, (manifest.issues[record.key]?.retryAfter ?? .distantPast) <= now else { continue }
+                let desired = desiredAvailability(record, manifest: manifest)
+                let present = inventory.contains(record, catalog: self)
+                if present && record.availability == desired && record.location == desired && manifest.issues[record.key] == nil { continue }
+                if present && desired == .inactive && record.availability == .inactive && record.location == .active,
+                   unregisters[record.key]?.contains(where: { $0.generation == record.generation && $0.bundleURL == record.activeBundleURL }) == true {
+                    pending += 1
+                    continue
+                }
+                candidates.append((record, desired, present))
+            }
+            let work = candidates.sorted { $0.record.key < $1.record.key }.prefix(64)
+            pending += candidates.count - work.count
+            var moves: [(record: ManagedAppRecord, source: URL, target: URL, leavesPending: Bool)] = []
+            for (candidate, desired, present) in work {
+                let key = candidate.key
+                var record = candidate
+                do {
+                    if !present {
+                        // A private/public move may have been interrupted after
+                        // the journal write. Restore the exact owned generation.
                         let other = record.location == .active ? record.inactiveBundleURL : record.activeBundleURL
                         guard fm.fileExists(atPath:other.path) else { throw ManagedAppCatalogError.invalid("Mac app bundle is missing. Use Add All Device Apps to repair it.") }
-                        try validateBundle(other,record:record)
-                        moves.append((record,other,record.bundleURL)); transitions += 1; continue
+                        if record.location == .active && record.availability == .active && desired == .active,
+                           !manifest.actions.contains(where: { $0.register && $0.key == key && $0.generation == record.generation && $0.bundleURL == record.activeBundleURL }) {
+                            try validateBundle(other, record: record)
+                            enqueue(register: true, record: record, manifest: &manifest)
+                            journalChanged = true
+                        }
+                        moves.append((record, other, record.bundleURL, record.availability != desired || record.location != desired))
+                        continue
                     }
-                    if desired == record.availability && desired == record.location { manifest.issues.removeValue(forKey:key); continue }
                     try validateBundle(record.bundleURL,record:record)
-                    record.availability = desired; manifest.records[key] = record; transitions += 1
+                    if record.availability == desired && record.location == desired {
+                        let other = desired == .active ? record.inactiveBundleURL : record.activeBundleURL
+                        guard !fm.fileExists(atPath: other.path) else {
+                            throw ManagedAppCatalogError.invalid("Mac app bundle has two occupied locations. Use Add All Device Apps to inspect it.")
+                        }
+                        if desired == .active { enqueue(register: true, record: record, manifest: &manifest) }
+                    }
+                    record.availability = desired
                     if desired == .active && record.location == .inactive {
-                        let source = record.bundleURL; record.location = .active; manifest.records[key] = record
-                        enqueue(register:true,record:record,manifest:&manifest); moves.append((record,source,record.activeBundleURL))
-                    } else if desired == .inactive && record.location == .active { enqueue(register:false,record:record,manifest:&manifest) }
-                    else if desired == .active && manifest.actions.contains(where: { $0.key == key && !$0.register }) { enqueue(register:true,record:record,manifest:&manifest) }
+                        let source = record.bundleURL; record.location = .active
+                        enqueue(register:true,record:record,manifest:&manifest)
+                        moves.append((record, source, record.activeBundleURL, false))
+                    } else if desired == .inactive && record.location == .active {
+                        enqueue(register:false,record:record,manifest:&manifest)
+                        pending += 1
+                    } else if desired == .active && unregisters[key] != nil {
+                        enqueue(register:true,record:record,manifest:&manifest)
+                    }
+                    manifest.records[key] = record
                     manifest.issues.removeValue(forKey:key)
-                } catch { transitions += 1; noteIssue(key,error:error,manifest:&manifest) }
+                } catch {
+                    noteIssue(key,error:error,manifest:&manifest)
+                    transitions += 1
+                }
+                journalChanged = true
             }
-            try save(manifest)
-            var moveFailed = false
-            for (record,source,target) in moves {
-                do { try relocate(record:record,source:source,target:target) }
-                catch { noteIssue(record.key,error:error,manifest:&manifest); moveFailed = true }
+            if journalChanged { try save(manifest) }
+            var repairStateChanged = false
+            for (record, source, target, leavesPending) in moves {
+                do {
+                    try relocate(record:record,source:source,target:target)
+                    if manifest.issues.removeValue(forKey: record.key) != nil { repairStateChanged = true }
+                    transitions += 1
+                    if leavesPending { pending += 1 }
+                } catch {
+                    noteIssue(record.key,error:error,manifest:&manifest)
+                    repairStateChanged = true
+                    transitions += 1
+                }
             }
-            if moveFailed { try save(manifest) }
-
-            return manifest.actions.sorted { !$0.register && $1.register }
+            if repairStateChanged { try save(manifest) }
+            let actions = manifest.actions.filter { !$0.register } + manifest.actions.filter(\.register)
+            let issues = manifest.issues.values.sorted { $0.key < $1.key }.prefix(7)
+            return AvailabilityReconciliation(actions: actions, pendingTransitions: pending, transitions: transitions,
+                                              issues: Array(issues), issueCount: manifest.issues.count)
         }
     }
+
+    private func desiredAvailability(_ record: ManagedAppRecord, manifest: Manifest) -> ManagedAppAvailability {
+        manifest.policyEnabled && manifest.availableSerials.contains(record.deviceSerial) &&
+        exportSnapshot.allows(serial: record.deviceSerial, packageName: record.packageName) ? .active : .inactive
+    }
+
     /// Remaining local moves/publications, in addition to returned LS receipts.
     /// Coordinators use this to continue finite batches without waiting a full poll.
     public func pendingTransitionCount() throws -> Int {
         try locked { manifest in
             let now = Date()
             var count = manifest.publications.keys.filter { (manifest.issues[$0]?.retryAfter ?? .distantPast) <= now }.count
+            var inventory = BundleInventory()
             for record in manifest.records.values {
                 guard (manifest.issues[record.key]?.retryAfter ?? .distantPast) <= now else { continue }
-                let desired: ManagedAppAvailability = manifest.policyEnabled && manifest.availableSerials.contains(record.deviceSerial) && exportSnapshot.allows(serial: record.deviceSerial, packageName: record.packageName) ? .active : .inactive
-                if record.availability != desired || record.location != desired || !fm.fileExists(atPath:record.bundleURL.path) { count += 1 }
+                let desired = desiredAvailability(record, manifest: manifest)
+                if record.availability != desired || record.location != desired || !inventory.contains(record, catalog: self) { count += 1 }
             }
             return count
         }
     }
     public func registrationIsCurrent(_ action: ManagedAppRegistrationAction) throws -> Bool {
         try locked { manifest in
-            guard manifest.actions.contains(action) else { return false }
+            if cachedRegistrationActions == nil { cachedRegistrationActions = Set(manifest.actions) }
+            guard cachedRegistrationActions?.contains(action) == true else { return false }
             if !action.register {
                 var metadata = stat()
                 if lstat(action.bundleURL.path,&metadata) != 0 {
@@ -603,11 +694,12 @@ public final class ManagedAppCatalog: @unchecked Sendable {
     public func completeRegistrations(_ actions: [ManagedAppRegistrationAction]) throws -> [UUID:Bool] {
         guard actions.count <= 64 else { throw ManagedAppCatalogError.invalid("registration completion batch limit") }
         return try locked { manifest in
+            let originalActions = manifest.actions
             var results: [UUID:Bool] = [:]
             var moves: [(ManagedAppRecord,URL,URL)] = []
             for action in actions {
                 let present = manifest.actions.contains(action)
-                manifest.actions.removeAll { $0.id == action.id && $0 == action }
+                if present { manifest.actions.removeAll { $0 == action } }
                 results[action.id] = present
                 if action.register {
                     guard let record = manifest.records[action.key] else { throw ManagedAppCatalogError.invalid("completed registration owner") }
@@ -631,16 +723,17 @@ public final class ManagedAppCatalog: @unchecked Sendable {
                     enqueue(register:true,record:current,manifest:&manifest)
                 }
             }
-            try save(manifest)
+            if !moves.isEmpty || originalActions != manifest.actions { try save(manifest) }
+            var issuesChanged = false
             for (record,source,target) in moves {
                 do { try relocate(record:record,source:source,target:target) }
-                catch { noteIssue(record.key,error:error,manifest:&manifest) }
+                catch { noteIssue(record.key,error:error,manifest:&manifest); issuesChanged = true }
             }
             for key in manifest.publications.keys.sorted().filter({ (manifest.issues[$0]?.retryAfter ?? .distantPast) <= Date() }).prefix(2) {
-                do { try finishPublication(key,manifest:&manifest); manifest.issues.removeValue(forKey:key) }
-                catch { noteIssue(key,error:error,manifest:&manifest) }
+                do { try finishPublication(key,manifest:&manifest) }
+                catch { noteIssue(key,error:error,manifest:&manifest); issuesChanged = true }
             }
-            if !manifest.issues.isEmpty { try save(manifest) }
+            if issuesChanged { try save(manifest) }
             return results
         }
     }
@@ -706,6 +799,58 @@ public final class ManagedAppCatalog: @unchecked Sendable {
         if fm.fileExists(atPath: source.path) { try validateBundle(source, record: record); try moveExclusive(source, target) }
         else { try validateBundle(target, record: record) }
     }
+
+    /// One bounded directory walk per device/location for steady rows. Directory
+    /// entries are hints only; moves and registrations still validate the exact
+    /// generation, reject symlinks and never replace a destination.
+    private struct BundleInventory {
+        private struct Bucket: Hashable {
+            let deviceHash: String
+            let location: ManagedAppAvailability
+        }
+        private enum Listing {
+            case directories(Set<String>)
+            case missing
+            case unavailable
+        }
+        private var listings: [Bucket: Listing] = [:]
+
+        mutating func contains(_ record: ManagedAppRecord, catalog: ManagedAppCatalog) -> Bool {
+            let bucket = Bucket(deviceHash: record.deviceHash, location: record.location)
+            let listing: Listing
+            if let existing = listings[bucket] { listing = existing }
+            else {
+                listing = Self.list(record.bundleURL.deletingLastPathComponent(), catalog: catalog)
+                listings[bucket] = listing
+            }
+            switch listing {
+            case .directories(let names) where names.contains(record.bundleFilename): return true
+            case .missing: return false
+            default: return catalog.fm.fileExists(atPath: record.bundleURL.path)
+            }
+        }
+
+        private static func list(_ directory: URL, catalog: ManagedAppCatalog) -> Listing {
+            do { try catalog.rejectSymlink(directory, below: catalog.root(containing: directory)) }
+            catch { return .unavailable }
+            let fd = open(directory.path, O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW)
+            guard fd >= 0 else { return errno == ENOENT ? .missing : .unavailable }
+            guard let stream = fdopendir(fd) else { close(fd); return .unavailable }
+            defer { closedir(stream) }
+            var names = Set<String>()
+            for _ in 0..<20_000 {
+                errno = 0
+                guard let entry = readdir(stream) else { return errno == 0 ? .directories(names) : .unavailable }
+                guard entry.pointee.d_type == UInt8(DT_DIR) else { continue }
+                let length = Int(entry.pointee.d_namlen)
+                withUnsafeBytes(of: &entry.pointee.d_name) { bytes in
+                    if let name = String(bytes: bytes.prefix(length), encoding: .utf8) { names.insert(name) }
+                }
+            }
+            return .unavailable
+        }
+    }
+
     private func moveExclusive(_ source: URL, _ destination: URL) throws {
         try rejectSymlink(source, below: root(containing: source)); try rejectSymlink(destination, below: root(containing: destination))
         try fm.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -805,23 +950,25 @@ public final class ManagedAppCatalog: @unchecked Sendable {
             manifest = try JSONDecoder().decode(Manifest.self, from: Data(contentsOf: url))
             guard [1, 2].contains(manifest.version), manifest.records.count <= 10_000, manifest.reservations.count <= 10_000, manifest.actions.count <= 30_000, manifest.publications.count <= 10_000, manifest.availableSerials.count <= 10_000, manifest.issues.count <= 10_000, manifest.missingHistory.count <= 10_000, manifest.retiredNames.count <= 10_000 else { throw ManagedAppCatalogError.invalid("manifest limits/version") }
             for serial in manifest.availableSerials { try AndroidDiscovery.validateSerial(serial) }
+            var checkedDeviceHashes: [String: String] = [:]
             for (id,record) in manifest.missingHistory {
                 guard id == record.generation.uuidString else { throw ManagedAppCatalogError.invalid("missing history identity") }
-                try validateRecord(record,key:record.key)
+                try validateRecord(record,key:record.key,deviceHashes:&checkedDeviceHashes)
             }
             for (id,record) in manifest.retiredNames {
                 guard id == record.generation.uuidString, manifest.records[record.key] != nil || manifest.publications[record.key] != nil else { throw ManagedAppCatalogError.invalid("retired name owner") }
-                try validateRecord(record,key:record.key)
+                try validateRecord(record,key:record.key,deviceHashes:&checkedDeviceHashes)
             }
             for (key,issue) in manifest.issues {
                 guard issue.key == key, issue.message.utf8.count <= 4096, manifest.records[key] != nil || manifest.publications[key] != nil else { throw ManagedAppCatalogError.invalid("issue owner/size") }
             }
-            for (key, record) in manifest.records { try validateRecord(record, key: key) }
+            for (key, record) in manifest.records { try validateRecord(record,key:key,deviceHashes:&checkedDeviceHashes) }
             for (key, reservation) in manifest.reservations { try validateReservation(reservation, key: key) }
             for (key, publication) in manifest.publications {
-                try validateReservation(publication.reservation, key: key); try validateRecord(publication.candidate, key: key)
+                try validateReservation(publication.reservation, key: key)
+                try validateRecord(publication.candidate,key:key,deviceHashes:&checkedDeviceHashes)
                 guard publication.candidate.generation == publication.reservation.id else { throw ManagedAppCatalogError.invalid("publication generation") }
-                if let previous = publication.previous { try validateRecord(previous, key: key) }
+                if let previous = publication.previous { try validateRecord(previous,key:key,deviceHashes:&checkedDeviceHashes) }
             }
             for action in manifest.actions {
                 guard let record = manifest.records[action.key] ?? manifest.publications[action.key]?.candidate else { throw ManagedAppCatalogError.invalid("unknown action owner") }
@@ -831,13 +978,12 @@ public final class ManagedAppCatalog: @unchecked Sendable {
                 let retiredMatch = retired?.key == action.key && retired?.activeBundleURL.path == action.bundleURL.path
                 guard action.bundleURL.isFileURL, action.bundleURL.path == record.activeBundleURL.path || action.bundleURL.path == publication?.candidate.activeBundleURL.path || (!action.register && action.bundleURL.path == manual?.path) || retiredMatch else { throw ManagedAppCatalogError.invalid("action path") }
             }
-            cachedManifest = manifest; cachedFingerprint = fingerprint
+            cachedManifest = manifest; cachedFingerprint = fingerprint; cachedRegistrationActions = nil
             }
-        } else { cachedManifest = nil; cachedFingerprint = nil }
+        } else { cachedManifest = nil; cachedFingerprint = nil; cachedRegistrationActions = nil }
         return try operation(&manifest)
     }
     private func validateFilename(_ filename: String, package: String, name: String) throws {
-        let suffix = "-" + SHA256.hash(data:Data(package.utf8)).prefix(8).map { String(format:"%02x",$0) }.joined() + ".app"
         var clean = filename == Self.bundleFilename(package,name:name)
         if !clean {
             let qualifier = Self.filenameStem(package,limit:80)
@@ -850,14 +996,28 @@ public final class ManagedAppCatalog: @unchecked Sendable {
                 }
             }
         }
-        guard (filename.hasSuffix(suffix) || clean), filename.utf8.count <= 220, !filename.hasPrefix("."), !filename.contains("/"), !filename.contains(":"), !filename.unicodeScalars.contains(where:{CharacterSet.controlCharacters.contains($0)}) else { throw ManagedAppCatalogError.invalid("friendly filename binding") }
+        if !clean {
+            let suffix = "-" + SHA256.hash(data:Data(package.utf8)).prefix(8).map { String(format:"%02x",$0) }.joined() + ".app"
+            clean = filename.hasSuffix(suffix)
+        }
+        guard clean, filename.utf8.count <= 220, !filename.hasPrefix("."), !filename.contains("/"), !filename.contains(":"), !filename.unicodeScalars.contains(where:{CharacterSet.controlCharacters.contains($0)}) else { throw ManagedAppCatalogError.invalid("friendly filename binding") }
     }
-    private func validateRecord(_ record: ManagedAppRecord, key: String) throws {
-        try AndroidDiscovery.validateSerial(record.deviceSerial); try AndroidDiscovery.validatePackage(record.packageName)
+    private func validateRecord(_ record: ManagedAppRecord, key: String, deviceHashes: inout [String: String]) throws {
+        let hash: String
+        if let checked = deviceHashes[record.deviceSerial] { hash = checked }
+        else {
+            try AndroidDiscovery.validateSerial(record.deviceSerial)
+            hash = Self.deviceHash(record.deviceSerial)
+            deviceHashes[record.deviceSerial] = hash
+        }
+        try AndroidDiscovery.validatePackage(record.packageName)
         try validateFilename(record.bundleFilename, package:record.packageName,name:record.name)
-        guard key == record.key, record.deviceHash == Self.deviceHash(record.deviceSerial), key == record.deviceHash + ":" + record.packageName,
-              record.bundleIdentifier == Self.bundleIdentifier(serial: record.deviceSerial, packageName: record.packageName),
-              record.activeBundleURL.path == activeURL(record.deviceHash, record.bundleFilename).path, record.inactiveBundleURL.path == inactiveURL(record.deviceHash, record.bundleFilename).path, record.name.utf8.count <= 1024 else { throw ManagedAppCatalogError.invalid("manifest record identity") }
+        guard key == record.key, record.deviceHash == hash, key == hash + ":" + record.packageName,
+              record.bundleIdentifier == Self.bundleIdentifier(deviceHash: hash, packageName: record.packageName),
+              record.activeBundleURL.isFileURL, record.inactiveBundleURL.isFileURL,
+              record.activeBundleURL.path == activeURL(hash, record.bundleFilename).path,
+              record.inactiveBundleURL.path == inactiveURL(hash, record.bundleFilename).path,
+              record.name.utf8.count <= 1024 else { throw ManagedAppCatalogError.invalid("manifest record identity") }
     }
     private func validateReservation(_ reservation: ManagedAppReservation, key: String) throws {
         try AndroidDiscovery.validateSerial(reservation.device.serial); try AndroidDiscovery.validatePackage(reservation.application.packageName)
@@ -921,7 +1081,9 @@ public final class ManagedAppCatalog: @unchecked Sendable {
     }
     private func digest(_ data: Data) -> String { SHA256.hash(data:data).map { String(format:"%02x",$0) }.joined() }
     private func save(_ manifest: Manifest) throws {
-        let bytes = try JSONEncoder().encode(manifest)
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = .withoutEscapingSlashes
+        let bytes = try encoder.encode(manifest)
         guard bytes.count <= 8 * 1024 * 1024 else { throw ManagedAppCatalogError.invalid("manifest capacity") }
         let url = paths.privateRoot.appendingPathComponent("catalog.json")
         try bytes.write(to: url, options: .atomic)
@@ -931,6 +1093,6 @@ public final class ManagedAppCatalog: @unchecked Sendable {
         else { throw ManagedAppCatalogError.invalid("manifest sync open") }
         var metadata = stat()
         guard lstat(url.path,&metadata) == 0 else { throw ManagedAppCatalogError.invalid("manifest cache metadata") }
-        cachedManifest = manifest; cachedFingerprint = ManifestFingerprint(metadata)
+        cachedManifest = manifest; cachedFingerprint = ManifestFingerprint(metadata); cachedRegistrationActions = nil
     }
 }

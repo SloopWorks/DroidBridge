@@ -11,6 +11,7 @@ import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
+import java.net.URL
 
 @RunWith(AndroidJUnit4::class)
 class ReleaseDeliveryDeviceTest {
@@ -24,6 +25,20 @@ class ReleaseDeliveryDeviceTest {
         for ((key, value) in listOf("version" to "0.3.0", "architecture" to "x86_64", "minimum_macos" to "13.0", "signing" to "notarized", "sha256" to "A".repeat(64), "size_bytes" to 0, "size_bytes" to 268435457, "size_bytes" to 1.5, "download_url" to "https://github.com/attacker/DroidAlly/file.dmg")) {
             rejected(manifest().put(key, value).toString().toByteArray())
         }
+    }
+    @Test fun newLatestVersionIsBoundToItsRepositoryAndRedirectTag() {
+        val base = "https://github.com/SloopWorks/DroidBridge/releases"
+        val version = "1.14.2"
+        val bytes = manifest().put("version", version).put("download_url", "$base/download/v$version/DroidAlly-$version-arm64.dmg")
+            .put("release_url", "$base/tag/v$version").toString().toByteArray()
+        assertEquals("$base/latest/download/release-manifest.json", ReleaseDelivery.MANIFEST)
+        val tag = ReleaseDelivery.manifestTagVersion(URL("$base/download/v$version/release-manifest.json"))
+        assertEquals(version, tag)
+        assertEquals(version, ReleaseDelivery.parse(bytes, expectedVersion = tag).version)
+        assertThrows(IllegalArgumentException::class.java) { ReleaseDelivery.parse(bytes, expectedVersion = "1.14.1") }
+        assertNull(ReleaseDelivery.manifestTagVersion(URL("$base/download/v01.14.2/release-manifest.json")))
+        assertNull(ReleaseDelivery.manifestTagVersion(URL("$base/download/v$version/release-manifest.json?next=1")))
+        assertNull(ReleaseDelivery.manifestTagVersion(URL("https://github.com/another-org/DroidAlly/releases/download/v$version/release-manifest.json")))
     }
     @Test fun duplicateDeepAndMalformedUTF8MetadataReject() {
         rejected("{\"version\":\"0.2.0\",\"version\":\"0.2.0\"}".toByteArray())

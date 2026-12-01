@@ -61,13 +61,24 @@ public enum CompanionWirelessADB {
     /// second address when the network permits connection discovery.
     public static func pairForDiscovery(adb: String, endpoint: CompanionWirelessEndpoint, code: String) async throws -> CompanionWirelessPairing? {
         let output = try await pair(adb: adb, endpoint: endpoint, code: code)
-        guard let instance = try? pairedInstance(output: output, endpoint: endpoint) else { return nil }
+        guard let instance = try confirmedPairingInstance(output: output, endpoint: endpoint) else { return nil }
         return CompanionWirelessPairing(serviceInstance: instance, message: "Android paired with this Mac.", pairingHost: endpoint.host,
                                         connectBefore: ProcessInfo.processInfo.systemUptime + 30)
     }
     public static func connect(adb: String, endpoint: CompanionWirelessEndpoint, timeout: TimeInterval = 25) async throws -> String {
         let result = try await run(adb: adb, arguments: ["connect", endpoint.argument], input: nil, secret: nil, timeout: timeout)
         return String(result.prefix(1000))
+    }
+
+    /// Manual setup authorizes the entered address via ADB. Unlike saved
+    /// reconnect, it does not assert that the address belongs to a saved phone.
+    public static func connectManually(adb: String, endpoint: CompanionWirelessEndpoint) async throws -> String {
+        let (transport, opened) = try await connectReadyTransport(adb: adb, endpoint: endpoint, deadline: nil)
+        if Task.isCancelled {
+            await disconnectIfStillOwned(adb: adb, serial: endpoint.argument, transport: transport, opened: opened, deadline: nil)
+            throw CancellationError()
+        }
+        return endpoint.argument
     }
 
     public static func validateServiceInstance(_ instance: String) throws {
@@ -92,13 +103,27 @@ public enum CompanionWirelessADB {
     }
 
     static func pairedInstance(output: String, endpoint: CompanionWirelessEndpoint) throws -> String {
-        let prefix = "Successfully paired to \(endpoint.argument) [guid="
+        guard let instance = try confirmedPairingInstance(output: output, endpoint: endpoint) else {
+            throw BridgeError.message("Android confirmed pairing without a Wi-Fi discovery identity. Use Manual Setup to enter its connection address.")
+        }
+        return instance
+    }
+
+    /// An exact success without a GUID supports a manual connection. Anything
+    /// else must leave pairing unconfirmed, even when ADB exited with status 0.
+    private static func confirmedPairingInstance(output: String, endpoint: CompanionWirelessEndpoint) throws -> String? {
+        let prefix = "Successfully paired to "
         let candidates = output.components(separatedBy: .newlines).compactMap { line -> String? in
             let response = line.hasPrefix("Enter pairing code: ") ? String(line.dropFirst("Enter pairing code: ".count)) : line
-            guard response.hasPrefix(prefix), response.hasSuffix("]") else { return nil }
-            return String(response.dropFirst(prefix.count).dropLast())
+            guard response.hasPrefix(prefix) else { return nil }
+            return String(response.dropFirst(prefix.count))
         }
-        guard candidates.count == 1, let instance = candidates.first else { throw BridgeError.message("ADB did not confirm pairing. Keep Wireless debugging open and try a new QR code.") }
+        let nextStep = "Pairing remains unconfirmed. Open Wireless debugging on Android and try again with a fresh pairing code or QR code."
+        guard candidates.count == 1, let receipt = candidates.first else { throw BridgeError.message(nextStep) }
+        if receipt == endpoint.argument { return nil }
+        let identityPrefix = "\(endpoint.argument) [guid="
+        guard receipt.hasPrefix(identityPrefix), receipt.hasSuffix("]") else { throw BridgeError.message(nextStep) }
+        let instance = String(receipt.dropFirst(identityPrefix.count).dropLast())
         try validateServiceInstance(instance)
         return instance
     }
@@ -145,31 +170,40 @@ public enum CompanionWirelessADB {
         try validateServiceInstance(serviceInstance)
         if let expectedFingerprint { try validateFingerprint(expectedFingerprint) }
         let serial = endpoint.argument
+        let (transport, opened) = try await connectReadyTransport(adb: adb, endpoint: endpoint, deadline: deadline)
+        let identity = try? await verifiedFingerprint(adb: adb, transport: transport, serviceInstance: serviceInstance, deadline: deadline)
+        guard !Task.isCancelled, let identity, expectedFingerprint == nil || identity == expectedFingerprint else {
+            await disconnectIfStillOwned(adb: adb, serial: serial, transport: transport, opened: opened, deadline: deadline)
+            try Task.checkCancellation()
+            throw BridgeError.message("The Wi-Fi connection did not identify itself as this paired phone. Check Wireless debugging, then retry.")
+        }
+        return CompanionWirelessConnection(serial: serial, message: "Connected to Android over Wi-Fi.", fingerprint: identity)
+    }
+
+    private static func disconnectIfStillOwned(adb: String, serial: String, transport: UInt64, opened: Bool, deadline: TimeInterval?) async {
+        guard opened else { return }
+        // Await bounded cleanup even when the operation is cancelled or verification ran out of time.
+        // Stock ADB disconnect takes a serial, so recheck the exact ready transport immediately first.
+        await Task.detached {
+            guard (try? await readyTransport(adb: adb, serial: serial, timeout: deadline == nil ? 3 : 1)) == transport else { return }
+            _ = try? await run(adb: adb, arguments: ["disconnect", serial], input: nil, secret: nil, timeout: deadline == nil ? 2 : 1)
+        }.value
+    }
+
+    private static func connectReadyTransport(adb: String, endpoint: CompanionWirelessEndpoint, deadline: TimeInterval?) async throws -> (transport: UInt64, opened: Bool) {
+        let serial = endpoint.argument
         let output = try await connect(adb: adb, endpoint: endpoint, timeout: stepTimeout(deadline == nil ? 12 : 3, before: deadline))
         let lines = output.components(separatedBy: .newlines)
         let opened = lines.contains("connected to \(serial)")
         let reused = lines.contains("already connected to \(serial)")
         guard opened != reused else {
-            throw BridgeError.message("ADB did not confirm a connection to the selected Wi-Fi address.")
+            throw BridgeError.message("Couldn’t connect to this Wi-Fi address. Verify the address and port on Android’s main Wireless debugging screen, then try again.")
         }
-        // A connect reply alone is not an authenticated, available transport.
-        // Check exactly one ready entry and bind the read-only probe to its ID.
         guard let transport = try await readyTransport(adb: adb, serial: serial, timeout: stepTimeout(deadline == nil ? 3 : 1, before: deadline)) else {
-            throw BridgeError.message("ADB hasn’t made the Wi-Fi connection available. Keep Wireless debugging on and try again.")
+            throw BridgeError.message("The Wi-Fi connection isn’t ready. Keep Wireless debugging on, approve any debugging prompt, then try again.")
         }
-        let identity = try? await verifiedFingerprint(adb: adb, transport: transport, serviceInstance: serviceInstance, deadline: deadline)
-        try Task.checkCancellation()
-        guard let identity, expectedFingerprint == nil || identity == expectedFingerprint else {
-            // Only unwind a newly opened exact transport if it is still the
-            // same one we probed. Preserve pre-existing/shared transports.
-            // Allow short cleanup even if the verification budget just expired.
-            if opened, (try? await readyTransport(adb: adb, serial: serial, timeout: deadline == nil ? 3 : 1)) == transport {
-                _ = try? await run(adb: adb, arguments: ["disconnect", serial], input: nil, secret: nil, timeout: deadline == nil ? 2 : 1)
-            }
-            throw BridgeError.message("The Wi-Fi connection did not identify itself as this paired phone. Check Wireless debugging, then retry.")
-        }
-        try Task.checkCancellation()
-        return CompanionWirelessConnection(serial: serial, message: "Connected to Android over Wi-Fi.", fingerprint: identity)
+        // Leave cancellation to the caller once it has the ID required to unwind a newly opened connection.
+        return (transport, opened)
     }
 
     public static func verifyConnected(adb: String, serial: String, serviceInstance: String, fingerprint: String) async throws -> Bool {

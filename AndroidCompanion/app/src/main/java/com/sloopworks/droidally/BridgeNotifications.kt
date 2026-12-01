@@ -15,31 +15,48 @@ class BridgeNotifications : NotificationListenerService() {
     override fun onListenerConnected() {
         listener = this
         synchronized(replyLock) { replies.clear() }
-        BridgeStore.get(this).clearNotificationExposure()
-        activeNotifications?.take(256)?.forEach { onNotificationPosted(it) }
-    }
-    override fun onNotificationPosted(notification: StatusBarNotification) {
         val store = BridgeStore.get(this)
+        store.clearNotificationExposure()
+        replayActiveNotifications(store) { activeNotifications }
+    }
+
+    internal fun replayActiveNotifications(store: BridgeStore, active: () -> Array<StatusBarNotification>?) {
+        val packages = store.notificationReplayPackages()
+        if (packages?.isEmpty() == true) return
+        var published = 0
+        for (notification in active().orEmpty()) {
+            if (packages != null && notification.packageName !in packages) continue
+            if (publish(store, notification) && ++published == MAX_EXPOSURES) break
+        }
+    }
+
+    override fun onNotificationPosted(notification: StatusBarNotification) {
+        publish(BridgeStore.get(this), notification)
+    }
+
+    private fun publish(store: BridgeStore, notification: StatusBarNotification): Boolean {
+        val source = notification.packageName
         val key = ProtocolRules.hash(notification.key.toByteArray())
         forgetAction(key) // Any replacement invalidates the previous action generation.
-        if (!store.setting("notifications_enabled") || notification.packageName == packageName || !ProtocolRules.packageName(notification.packageName) || !eligible(notification) || !store.hasNotificationAudience(notification.packageName)) {
-            store.publishNotification(key, notification.packageName, null)
-            return
+        if (!store.setting("notifications_enabled") || source == store.context.packageName || !ProtocolRules.packageName(source) || !eligible(notification)) {
+            store.removeNotification(key)
+            return false
         }
-        val action = notification.notification.actions?.firstOrNull { it.remoteInputs?.any { input -> input.allowFreeFormInput } == true }
-        val actionId = UUID.randomUUID().toString()
-        val evicted = synchronized(replyLock) {
-            replies[key] = Reply(notification.key, notification.postTime, action, actionId)
-            if (replies.size > 256) replies.keys.first().also { replies.remove(it) } else null
+        return store.publishNotification(key, source) {
+            val action = notification.notification.actions?.firstOrNull { it.remoteInputs?.any { input -> input.allowFreeFormInput } == true }
+            val actionId = UUID.randomUUID().toString()
+            val evicted = synchronized(replyLock) {
+                replies[key] = Reply(notification.key, notification.postTime, action, actionId)
+                if (replies.size > MAX_EXPOSURES) replies.keys.first().also { replies.remove(it) } else null
+            }
+            // Store may revoke actions. Release replyLock before entering it.
+            evicted?.let { store.removeNotification(it) }
+            val extras = notification.notification.extras
+            JSONObject().put("notification_key", key).put("package_name", source)
+                .put("title", extras.getCharSequence("android.title")?.toString()?.take(256) ?: "")
+                .put("text", extras.getCharSequence("android.text")?.toString()?.take(4096) ?: "")
+                .put("can_reply", action != null).put("action_id", actionId)
         }
-        // Never acquire Store while holding replyLock. Store may revoke actions.
-        evicted?.let { store.removeNotification(it) }
-        val extras = notification.notification.extras
-        val payload = JSONObject().put("notification_key", key).put("package_name", notification.packageName)
-            .put("title", extras.getCharSequence("android.title")?.toString()?.take(256) ?: "")
-            .put("text", extras.getCharSequence("android.text")?.toString()?.take(4096) ?: "")
-            .put("can_reply", action != null).put("action_id", actionId)
-        store.publishNotification(key, notification.packageName, payload)
     }
     override fun onNotificationRemoved(notification: StatusBarNotification) {
         val key = ProtocolRules.hash(notification.key.toByteArray())
@@ -52,6 +69,7 @@ class BridgeNotifications : NotificationListenerService() {
         BridgeStore.get(this).clearNotificationExposure()
     }
     companion object {
+        internal const val MAX_EXPOSURES = 256
         private val replyLock = Any()
         private val replies = LinkedHashMap<String, Reply>()
         @Volatile private var listener: BridgeNotifications? = null

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Build original deterministic input APKs. Performs no ADB/device operations."""
 from pathlib import Path
+import argparse
 import hashlib
 import json
 import os
@@ -20,6 +21,9 @@ def run(*argv):
     subprocess.run([str(a) for a in argv], env=env, check=True, capture_output=True)
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--preview', action='store_true', help='also build the disposable preview fixture')
+    args = parser.parse_args()
     OUT.mkdir(parents=True, exist_ok=True)
     key = OUT/'debug.jks'
     if not key.exists():
@@ -29,6 +33,8 @@ def main():
         ('InputAlpha-v2', 'com.sloopworks.droidally.inputalpha', 'Input Alpha Updated', 'Alpha', '2', '20,150,70', '#149646', 'M32,8L58,54L6,54Z'),
         ('InputBeta-v1', 'com.sloopworks.droidally.inputbeta', 'Input Beta', 'Beta', '1', '190,40,60', '#BE283C', 'M32,8A24,24 0,1 1,31.99,8Z'),
     ]
+    if args.preview:
+        variants.append(('PreviewReady-v1', 'com.sloopworks.droidally.readinesspreview920', 'DroidAlly Preview Fixture', 'Preview', '1', '109,50,156', '#6D329C', 'M32,7L57,32L32,57L7,32Z'))
     results = []
     for name, package, label, short, version, rgb, color, shape in variants:
         target = OUT/name

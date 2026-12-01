@@ -4,8 +4,25 @@ import DroidAllyStreaming
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, NSMenuDelegate {
+    private struct AudioMenuRouteSelection {
+        let serial: String
+        let route: DeviceAudioRoute
+    }
+
     var launcher: LauncherController!
     let audioMenu = NSMenu(title:"Audio")
+    private let screenMenuStatus = NSMenuItem(title: "Connect and select an Android device.", action: nil, keyEquivalent: "")
+    lazy var devicesMenu: NSMenu = {
+        let menu = NSMenu(title: "Devices")
+        menu.delegate = self
+        menu.addItem(withTitle: "Connection and Pairing…", action: #selector(showCompanion), keyEquivalent: "").target = self
+        menu.addItem(withTitle: "Device Settings…", action: #selector(showDeviceSettings), keyEquivalent: "").target = self
+        menu.addItem(.separator())
+        menu.addItem(screenMenuStatus)
+        menu.addItem(withTitle: "Turn Phone Screen Off", action: #selector(turnPhoneScreenOff(_:)), keyEquivalent: "").target = self
+        menu.addItem(withTitle: "Turn Phone Screen On", action: #selector(turnPhoneScreenOn(_:)), keyEquivalent: "").target = self
+        return menu
+    }()
     func applicationWillFinishLaunching(_ notification: Notification) {
         // A wrapper needs only its local identity and one window. Present it
         // before menu construction and the rest of AppKit launch completion.
@@ -50,14 +67,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         for (index,section) in DesktopWorkspaceSection.primary.enumerated() {let item=viewMenu.addItem(withTitle:section.title,action:#selector(navigateWorkspace(_:)),keyEquivalent:String(index+1));item.target=self;item.representedObject=section.rawValue}
         viewMenu.addItem(.separator());viewMenu.addItem(withTitle:"Toggle Sidebar",action:#selector(NSSplitViewController.toggleSidebar(_:)),keyEquivalent:"s").keyEquivalentModifierMask=[.command,.control];menu.addItem(viewItem)
         let phoneItem=NSMenuItem();phoneItem.title="Devices"
-        let phoneMenu=NSMenu(title:"Devices")
-        phoneMenu.addItem(withTitle:"Connection and Pairing…",action:#selector(showCompanion),keyEquivalent:"").target=self
-        phoneMenu.addItem(withTitle:"Device Settings…",action:#selector(showDeviceSettings),keyEquivalent:"").target=self
-        phoneMenu.addItem(.separator())
-        phoneMenu.addItem(withTitle:"Turn Phone Screen Off",action:#selector(turnPhoneScreenOff),keyEquivalent:"").target=self
-        phoneMenu.addItem(withTitle:"Turn Phone Screen On",action:#selector(turnPhoneScreenOn),keyEquivalent:"").target=self
-        phoneMenu.addItem(.separator())
-        phoneItem.submenu=phoneMenu;menu.addItem(phoneItem)
+        phoneItem.submenu=devicesMenu;menu.addItem(phoneItem)
         let audioItem=NSMenuItem();audioItem.title="Audio";audioItem.submenu=audioMenu
         audioMenu.delegate=self;audioMenu.autoenablesItems=false;menu.addItem(audioItem)
         let appActions=NSMenuItem();appActions.title="Apps"
@@ -109,10 +119,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     func validateMenuItem(_ item:NSMenuItem)->Bool {
         if item.action == #selector(openQuickAccess) { return launcher?.quickAccess.enabled == true && launcher?.isWrapper == false }
         if item.action == #selector(findApp) {return launcher?.window?.isKeyWindow == true || (launcher?.sessions.isEmpty == true && launcher?.launchPreview == nil && launcher?.isWrapper == false)}
-        if item.action == #selector(launchSelectedApp) || item.action == #selector(createSelectedMacApp) {return launcher?.window?.isKeyWindow == true && launcher?.launcherUI?.currentSection == .apps && launcher?.canLaunchSelectedApp == true}
+        if item.action == #selector(launchSelectedApp) || item.action == #selector(createSelectedMacApp) {
+            guard let launcher, launcher.window?.isKeyWindow == true, launcher.launcherUI?.currentSection == .apps else { return false }
+            return item.action == #selector(launchSelectedApp) ? launcher.canLaunchSelectedApp : launcher.wrapperCreationBlocker == nil
+        }
         if item.action == #selector(addDeviceApps) {return launcher?.canOnboardSelectedDevice == true}
         if item.action == #selector(restoreSessions) {item.title=launcher?.selectedDevice == nil ? "Restore Sessions for All Devices" : "Restore Previous Sessions";return launcher?.restorableSessions.isEmpty == false && launcher?.restoreTask == nil}
-        if item.action == #selector(turnPhoneScreenOff) || item.action == #selector(turnPhoneScreenOn) {return launcher?.audioMenuDevice() != nil}
+        if isScreenMenuAction(item) {
+            guard let launcher, let device = launcher.deviceForControlsMenu() else { return false }
+            return item.representedObject as? String == device.serial && launcher.phoneScreenControlBlocker(for: device) == nil
+        }
         if item.action == #selector(navigateWorkspace(_:)),let raw=item.representedObject as? String {item.state=launcher?.launcherUI?.currentSection.rawValue == raw ? .on : .off;return launcher?.window?.isKeyWindow == true}
         if item.action == #selector(performTaskCommand(_:)),let raw=item.representedObject as? String,let command=CompanionTaskCommand(rawValue:raw) {return launcher?.window?.isKeyWindow == true && launcher?.companion.windowController?.canPerform(command) == true}
         return true
@@ -123,7 +139,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     @objc func showDeviceSettings() {launcher?.showWorkspace(.deviceSettings)}
     @objc func navigateWorkspace(_ item:NSMenuItem) {guard launcher?.window?.isKeyWindow == true,let raw=item.representedObject as? String,let section=DesktopWorkspaceSection(rawValue:raw) else {return};launcher?.showWorkspace(section)}
     @objc func launchSelectedApp() {guard launcher?.window?.isKeyWindow == true,launcher?.launcherUI?.currentSection == .apps,launcher?.canLaunchSelectedApp == true else {return};launcher?.launchAction()}
-    @objc func createSelectedMacApp() {guard launcher?.window?.isKeyWindow == true,launcher?.launcherUI?.currentSection == .apps,launcher?.canLaunchSelectedApp == true else {return};launcher?.createWrapper()}
+    @objc func createSelectedMacApp() {guard launcher?.window?.isKeyWindow == true,launcher?.launcherUI?.currentSection == .apps else {return};launcher?.createWrapper()}
     @objc func addDeviceApps() {launcher?.showWorkspace(.deviceSettings);launcher?.onboardDeviceApps()}
     @objc func restoreSessions() {launcher?.showWorkspace(.sessions);launcher?.restoreAction()}
     @objc func showDiagnostics() {launcher?.showWorkspace(.diagnostics)}
@@ -133,37 +149,68 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     @objc func showHelp() {DesktopSettingsWindowController.openResource("README",extension:"md")}
     @objc func showPrivacy() {DesktopSettingsWindowController.openResource("PRIVACY",extension:"md")}
     @objc func showNotices() {DesktopSettingsWindowController.openNotices()}
-    @objc func showSupport() {NSWorkspace.shared.open(URL(string:"https://github.com/SloopWorks/DroidBridge/issues")!)}
-    func menuNeedsUpdate(_ menu:NSMenu) {if menu === audioMenu {updateAudioMenu()}}
+    @objc func showSupport() {DesktopSettingsWindowController.openSupport()}
+    private func isScreenMenuAction(_ item: NSMenuItem) -> Bool {
+        item.action == #selector(turnPhoneScreenOff(_:)) || item.action == #selector(turnPhoneScreenOn(_:))
+    }
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        if menu === audioMenu { updateAudioMenu() }
+        if menu === devicesMenu, let launcher {
+            let device = launcher.deviceForControlsMenu()
+            let blocker = launcher.phoneScreenControlBlocker(for: device)
+            screenMenuStatus.title = blocker ?? "Phone screen for \(device?.model ?? "Android device")"
+            for item in menu.items where isScreenMenuAction(item) {
+                item.representedObject = device?.serial
+                item.toolTip = blocker
+            }
+        }
+    }
     func updateAudioMenu() {
         audioMenu.removeAllItems()
         guard let launcher else {return}
-        let device=launcher.audioMenuDevice(),state=launcher.audioControls.presentation(for:device?.serial)
+        let device = launcher.deviceForControlsMenu(), state = launcher.audioControls.presentation(for: device?.serial)
+        let blocker = launcher.liveDeviceControlBlocker(for: device)
         func note(_ text:String) {let item=NSMenuItem(title:String(text.prefix(180)),action:nil,keyEquivalent:"");item.isEnabled=false;item.toolTip=text;audioMenu.addItem(item)}
         note(device.map {"Audio for \($0.model)"} ?? "Select an Android device")
         note("Device-wide · includes other Android apps")
         audioMenu.addItem(.separator())
         for (name,route) in [("Mac",DeviceAudioRoute.mac),("Phone",.phone),("Mac + Phone",.macAndPhone)] {
             let item=NSMenuItem(title:name,action:#selector(selectAudioMenuRoute(_:)),keyEquivalent:"")
-            item.target=self;item.representedObject=route.rawValue;item.state=state.route == route ? .on : .off
-            item.isEnabled=device != nil && (route == .phone || device.map {launcher.readySerials.contains($0.serial)} == true)
+            item.target = self
+            item.representedObject = device.map { AudioMenuRouteSelection(serial: $0.serial, route: route) }
+            item.state = state.route == route ? .on : .off
+            item.isEnabled = device != nil && (route == .phone || blocker == nil)
             audioMenu.addItem(item)
         }
         audioMenu.addItem(.separator());note(state.title);note(state.message)
+        if device != nil, let blocker { note(blocker) }
         if state.phase == .ready {note("Output initialized; sound depends on the Android app and Mac volume.")}
         if state.phase == .failed {
-            let retry=NSMenuItem(title:"Retry Audio",action:#selector(retryMenuAudio),keyEquivalent:"");retry.target=self;retry.isEnabled=state.canRetry && device != nil;audioMenu.addItem(retry)
-            let phone=NSMenuItem(title:"Use Phone",action:#selector(usePhoneMenuAudio),keyEquivalent:"");phone.target=self;phone.isEnabled=state.canUsePhone && device != nil;audioMenu.addItem(phone)
+            let retry = NSMenuItem(title: "Retry Audio", action: #selector(retryMenuAudio(_:)), keyEquivalent: "")
+            retry.target = self
+            retry.representedObject = device?.serial
+            retry.isEnabled = state.canRetry && blocker == nil
+            audioMenu.addItem(retry)
+            let phone = NSMenuItem(title: "Use Phone", action: #selector(selectAudioMenuRoute(_:)), keyEquivalent: "")
+            phone.target = self
+            phone.representedObject = device.map { AudioMenuRouteSelection(serial: $0.serial, route: .phone) }
+            phone.isEnabled = state.canUsePhone && device != nil
+            audioMenu.addItem(phone)
         }
     }
-    @objc func selectAudioMenuRoute(_ sender:NSMenuItem) {
-        guard let launcher,let device=launcher.audioMenuDevice(),let raw=sender.representedObject as? String,let route=DeviceAudioRoute(rawValue:raw) else {return}
-        launcher.setAudioRoute(route,device:device)
+    @objc func selectAudioMenuRoute(_ sender: NSMenuItem) {
+        guard let launcher, let selection = sender.representedObject as? AudioMenuRouteSelection else { return }
+        launcher.setAudioRoute(selection.route, presentedSerial: selection.serial, device: launcher.deviceForControlsMenu())
     }
-    @objc func retryMenuAudio() {if let launcher,let device=launcher.audioMenuDevice() {launcher.audioControls.retry(serial:device.serial)}}
-    @objc func usePhoneMenuAudio() {if let launcher,let device=launcher.audioMenuDevice() {launcher.setAudioRoute(.phone,device:device)}}
-    @objc func turnPhoneScreenOff() {launcher?.turnPhoneScreenOff()}
-    @objc func turnPhoneScreenOn() {launcher?.turnPhoneScreenOn()}
+    @objc func retryMenuAudio(_ sender: NSMenuItem) {
+        launcher?.retryAudio(presentedSerial: sender.representedObject as? String, device: launcher.deviceForControlsMenu())
+    }
+    @objc func turnPhoneScreenOff(_ sender: NSMenuItem) {
+        launcher?.requestPhoneScreen(off: true, presentedSerial: sender.representedObject as? String, device: launcher.deviceForControlsMenu())
+    }
+    @objc func turnPhoneScreenOn(_ sender: NSMenuItem) {
+        launcher?.requestPhoneScreen(off: false, presentedSerial: sender.representedObject as? String, device: launcher.deviceForControlsMenu())
+    }
     @objc func openQuickAccess() { launcher?.quickAccess.open() }
     @objc func showLauncher() { launcher?.showWindow(nil); launcher?.window?.makeKeyAndOrderFront(nil);launcher?.refreshDevices(forceApps:true) }
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool { launcher?.reopen(); return false }
@@ -183,6 +230,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     }
 }
 MainActor.assumeIsolated {
+    CompanionPreviewObservation.registerAtEntryIfRequested()
     CompanionLaunchTrace.record("app_entry")
     let application = NSApplication.shared
     CompanionLaunchTrace.record("appkit_shared_ready")

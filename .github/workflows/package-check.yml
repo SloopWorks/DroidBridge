@@ -1,0 +1,86 @@
+name: Package check
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    runs-on: macos-26
+    timeout-minutes: 35
+    env:
+      DROIDALLY_BUILD_NUMBER: ${{ github.run_number }}
+      DROIDALLY_SIGNING_MODE: adhoc
+      DROIDALLY_USAGE_LANE: "off"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Prepare the public build tools
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = arm64
+          test -x "$JAVA_HOME_17_arm64/bin/java"
+          printf 'JAVA_HOME=%s\n' "$JAVA_HOME_17_arm64" >> "$GITHUB_ENV"
+          printf '%s\n' "$JAVA_HOME_17_arm64/bin" >> "$GITHUB_PATH"
+          brew install scrcpy meson ninja pkgconf cmake protobuf brotli lz4 zstd libusb
+          test -f "$ANDROID_HOME/platforms/android-35/android.jar"
+          test -f "$ANDROID_HOME/platforms/android-36/android.jar"
+          test -x "$ANDROID_HOME/build-tools/35.0.0/apksigner"
+          swift --version
+
+      - name: Run desktop, Android and release fixture tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          swift test
+          AndroidCompanion/build.sh -PsloopworksInternalTools=false :app:testReleaseUnitTest
+          python3 scripts/test-release-signing.py
+          python3 scripts/test-release-artifacts.py
+
+      - name: Assemble and verify the local QA archives
+        shell: bash
+        run: |
+          set -euo pipefail
+          export DROIDALLY_OUTPUT_DIR
+          DROIDALLY_OUTPUT_DIR="$(mktemp -d "$RUNNER_TEMP/droidally-cohort.XXXXXX")"
+          scripts/package.sh
+          (cd "$DROIDALLY_OUTPUT_DIR" && shasum -a 256 -c SHA256SUMS)
+          python3 - "$DROIDALLY_OUTPUT_DIR" "$RUNNER_TEMP" <<'PY'
+          import json
+          from pathlib import Path
+          import plistlib
+          import subprocess
+          import sys
+          import tempfile
+
+          sys.path.insert(0, "scripts")
+          from release_artifacts import APP_NAME, app_inventory, inventory_digest, mounted_app
+
+          cohort, runner_temp = map(Path, sys.argv[1:])
+          info = plistlib.loads((cohort / APP_NAME / "Contents/Info.plist").read_bytes())
+          version, build = info["CFBundleShortVersionString"], info["CFBundleVersion"]
+          evidence = cohort / f"release-evidence-{version}-{build}"
+          receipt = json.loads((evidence / "archive-verification.json").read_bytes())
+          dmg = cohort / f"DroidAlly-{version}-arm64.dmg"
+          if f"{receipt['dmg_sha256']}  {dmg.name}" not in (cohort / "SHA256SUMS").read_text().splitlines():
+              raise SystemExit("DMG receipt does not match the verified checksums")
+
+          report = evidence / "runtime-smoke.json"
+          if report.exists():
+              raise SystemExit("Expected a fresh runtime smoke report")
+          with tempfile.TemporaryDirectory(prefix="droidally-installed-", dir=runner_temp) as scratch:
+              installed = Path(scratch) / APP_NAME
+              with mounted_app(dmg) as app:
+                  subprocess.run(["/usr/bin/ditto", app, installed], check=True)
+              if inventory_digest(app_inventory(installed)) != receipt["app_inventory_sha256"]:
+                  raise SystemExit("Installed copy does not match the verified app inventory")
+              subprocess.run([sys.executable, "scripts/verify-package.py", installed, "--output", report], check=True)
+          if not report.is_file() or report.stat().st_size == 0:
+              raise SystemExit("Missing runtime smoke report")
+          PY

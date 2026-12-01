@@ -11,7 +11,7 @@ final class CompanionQAScopeTests: XCTestCase {
         let value = try XCTUnwrap(CompanionQAScope.parse(arguments: ["DroidAlly", "--companion-qa-root", root.path, "--serial", "emulator-5582"]))
         XCTAssertEqual(value.serial, "emulator-5582")
         XCTAssertEqual(value.filterDevices([AndroidDevice(serial: "emulator-5554", model: "User emulator"), AndroidDevice(serial: "emulator-5580", model: "Other QA"), AndroidDevice(serial: "emulator-5582", model: "Owned QA"), AndroidDevice(serial: "physical-pixel", model: "Phone")]).map(\.serial), ["emulator-5582"])
-        for path in [value.preferencesURL, value.audioDirectory, value.receiptDirectory, value.iconReceiptDirectory, value.logDirectory, value.sessionsURL, value.brokerDirectory, value.managedPaths.privateRoot, value.managedPaths.activeRoot] { XCTAssertTrue(path.path.hasPrefix(root.path + "/")) }
+        for path in [value.preferencesURL, value.audioDirectory, value.receiptDirectory, value.iconReceiptDirectory, value.logDirectory, value.sessionsURL, value.brokerDirectory, value.launchAgentDirectory, value.managedPaths.privateRoot, value.managedPaths.activeRoot] { XCTAssertTrue(path.path.hasPrefix(root.path + "/")) }
         XCTAssertEqual(value.serviceSuffix.count, 12)
         XCTAssertNil(try CompanionQAScope.parse(arguments: ["DroidAlly", "--serial", "emulator-5554"]))
     }

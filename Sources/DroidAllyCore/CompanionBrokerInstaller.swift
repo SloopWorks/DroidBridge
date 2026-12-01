@@ -28,8 +28,8 @@ public enum CompanionBrokerInstaller {
             let generation = try identity(executable: executable, adb: adbSource, suffix: runtime.identitySuffix)
             let generations = root.appendingPathComponent("generations", isDirectory: true)
             try CompanionBrokerIPC.prepareDirectory(generations)
-            let agents = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/LaunchAgents", isDirectory: true)
-            let plistURL = agents.appendingPathComponent("\(CompanionBrokerIPC.serviceName).plist")
+            let plistURL = CompanionBrokerIPC.launchAgentURL
+            let agents = plistURL.deletingLastPathComponent()
             let pinned = try configuredGeneration(plistURL: plistURL, parent: generations)
             let target = generations.appendingPathComponent(generation, isDirectory: true)
             if !FileManager.default.fileExists(atPath: target.path) {
@@ -72,7 +72,11 @@ public enum CompanionBrokerInstaller {
             }
             try CompanionBrokerIPC.prepareDirectory(target)
             try await validateGeneration(target, identity: generation)
-            try FileManager.default.createDirectory(at: agents, withIntermediateDirectories: true)
+            if CompanionQAScope.current != nil {
+                try CompanionBrokerIPC.prepareDirectory(agents)
+            } else {
+                try FileManager.default.createDirectory(at: agents, withIntermediateDirectories: true)
+            }
             var st = stat()
             guard lstat(agents.path, &st) == 0, st.st_uid == geteuid(), st.st_mode & S_IFMT == S_IFDIR else { throw CompanionBoundaryError("unsafe_launchagents", "The user LaunchAgents folder has unsafe ownership.") }
             var arguments = [target.appendingPathComponent("DroidAllyCompanionBroker").path]

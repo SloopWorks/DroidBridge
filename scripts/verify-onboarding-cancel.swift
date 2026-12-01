@@ -2,30 +2,72 @@ import AppKit
 import DroidAllyCore
 
 @main struct VerifyOnboardingCancel {
- @MainActor static func main() {
-  let app=NSApplication.shared
-  Task { @MainActor in
-   do {
-    let launcher=LauncherController()
-    let device=AndroidDevice(serial:"qa-no-device",model:"Synthetic readiness")
-    launcher.devices=[device];launcher.devicePicker.removeAllItems();launcher.devicePicker.addItem(withTitle:device.model);launcher.devicePicker.selectItem(at:0)
-    launcher.applications=[AndroidApplication(packageName:"dev.example.test",name:"Never admitted")];launcher.appsDeviceSerial=device.serial
-    // Enter through the real UI admission gate; this test interrupts the
-    // subsequent readiness recheck rather than testing a disabled button.
-    launcher.readySerials.insert(device.serial)
-    launcher.sharedPreferences.bulkWrapperOnboardingEnabled=true
-    launcher.onboardDeviceApps()
-    let marker=ProcessInfo.processInfo.environment["DROIDALLY_QA_MARKER"]!
-    for _ in 0..<200 {if FileManager.default.fileExists(atPath:marker){break};try await Task.sleep(for:.milliseconds(5))}
-    guard FileManager.default.fileExists(atPath:marker) else {throw BridgeError.message("Did not reach readiness await")}
-    launcher.cancelOnboarding()
-    if let task=launcher.onboardingAdmissionTask {await task.value}
-    guard !launcher.onboarding.isRunning,launcher.onboarding.capturedSerial == nil,launcher.onboarding.progress.total==0 else {throw BridgeError.message("Cancelled readiness admitted a new cohort")}
-    launcher.window?.close()
-    print("PASS: cancel during readiness never admits onboarding or installs an agent")
-    exit(0)
-   } catch {fputs("FAIL: \(error)\n",stderr);exit(1)}
-  }
-  app.run()
- }
+    @MainActor static func main() async {
+        do { try await verify() }
+        catch { fputs("FAIL: \(error.localizedDescription)\n", stderr); exit(1) }
+    }
+
+    @MainActor static func verify() async throws {
+        guard let scope = CompanionQAScope.current,
+              let marker = ProcessInfo.processInfo.environment["DROIDALLY_QA_MARKER"] else {
+            throw BridgeError.message("Expected a private fixture scope and synthetic probe marker.")
+        }
+        let application = NSApplication.shared
+        application.setActivationPolicy(.prohibited)
+        guard application.activationPolicy() == .prohibited else {
+            throw BridgeError.message("Fixture requires prohibited foreground activation.")
+        }
+        let launcher = LauncherController()
+        let device = AndroidDevice(serial: scope.serial, model: "Synthetic readiness")
+        launcher.devices = [device]
+        launcher.devicePicker.removeAllItems()
+        launcher.devicePicker.addItem(withTitle: device.model)
+        launcher.devicePicker.selectItem(at: 0)
+        launcher.applications = [AndroidApplication(packageName: "dev.example.test", name: "Never admitted")]
+        launcher.appsDeviceSerial = device.serial
+        launcher.readySerials.insert(device.serial)
+        launcher.sharedPreferences.bulkWrapperOnboardingEnabled = true
+        launcher.onboarding.recordMaintenanceMessage("Earlier onboarding detail")
+
+        launcher.onboardDeviceApps()
+        guard let task = launcher.onboardingAdmissionTask, launcher.onboardingCancel.isEnabled,
+              !launcher.onboardingButton.isEnabled else {
+            throw BridgeError.message("The action did not start the pre-admission readiness check.")
+        }
+        let deadline = ContinuousClock.now + .seconds(2)
+        while !FileManager.default.fileExists(atPath: marker) && ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        guard FileManager.default.fileExists(atPath: marker) else {
+            throw BridgeError.message("The synthetic boot probe did not start.")
+        }
+        launcher.cancelOnboarding()
+        let cancellationInProgress = launcher.onboardingStatus.stringValue
+        let cancelStillEnabled = launcher.onboardingCancel.isEnabled
+        await task.value
+        guard !launcher.onboarding.isRunning, launcher.onboarding.capturedSerial == nil,
+              !FileManager.default.fileExists(atPath: scope.launchAgentDirectory.path),
+              !FileManager.default.fileExists(atPath: scope.managedPaths.privateRoot.appendingPathComponent("onboarding-owner.json").path) else {
+            throw BridgeError.message("The cancelled attempt admitted a cohort or installed an agent.")
+        }
+        let progress = launcher.onboarding.progress
+        guard progress.cancelled, progress.total == 1, progress.completed == 0,
+              progress.created == 0, progress.failed == 0,
+              progress.message.contains("Choose Add All Device Apps to try again"),
+              launcher.onboardingStatus.stringValue == progress.summary,
+              launcher.onboardingStatus.toolTip == progress.summary,
+              launcher.onboarding.failures.isEmpty else {
+            throw BridgeError.message("Cancellation did not finish with the same retryable result in status and details: \(launcher.onboardingStatus.stringValue)")
+        }
+        guard cancellationInProgress == "Cancelling setup…", !cancelStillEnabled,
+              !launcher.onboardingPending, launcher.onboardingAdmissionTask == nil,
+              launcher.onboardingButton.isEnabled, !launcher.onboardingCancel.isEnabled else {
+            throw BridgeError.message("The cancellation controls did not settle into a retryable state.")
+        }
+        guard NSApp.activationPolicy() == .prohibited, NSApp.windows.allSatisfy({ !$0.isVisible }) else {
+            throw BridgeError.message("Fixture must leave the Mac foreground available.")
+        }
+        print("PASS pre-admission cancellation reaches a terminal result with a retry action and matching details.")
+        print("PASS the synthetic probe admitted no cohort, installed no agent, and displayed no windows.")
+    }
 }

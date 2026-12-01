@@ -11,8 +11,9 @@ import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 
 /** Pinned TLS on loopback: ADB transport alone does not authenticate a local Android listener. */
-class BridgeHttpServer(private val store: BridgeStore) : AutoCloseable {
-    private val server = BridgeTlsIdentity.serverSocket()
+class BridgeHttpServer internal constructor(private val store: BridgeStore, port: Int = BridgeTlsIdentity.companionPort) : AutoCloseable {
+    private val server = BridgeTlsIdentity.serverSocket(port)
+    internal val localPort: Int get() = server.localPort
     private val workers = ThreadPoolExecutor(4, 4, 0, TimeUnit.SECONDS, ArrayBlockingQueue(4))
     private val activeSockets = java.util.concurrent.ConcurrentHashMap.newKeySet<Socket>()
     private val writeDeadlines = java.util.concurrent.ScheduledThreadPoolExecutor(1).apply { removeOnCancelPolicy = true }
@@ -107,6 +108,7 @@ class BridgeHttpServer(private val store: BridgeStore) : AutoCloseable {
                 }
                 method == "GET" && path == "/v1/events" -> { if (!eventSlots.tryAcquire()) throw BridgeFailure(429, "poll_capacity"); try { store.events((query["after"] ?: "0").toLong(), (query["limit"] ?: "64").toInt(), (query["wait_ms"] ?: "25000").toLong(), query["epoch"], macId) } finally { eventSlots.release() } }
                 method == "GET" && path == "/v1/identity" -> JSONObject().put("device_id", store.deviceId).put("protocol", 1).put("trust_id", macId)
+                method == "GET" && path == "/v1/notification-policy" -> store.notificationPolicy(macId!!)
                 method == "GET" && path == "/v1/diagnostics" -> store.status().put("service_running", store.running).put("protocol", 1)
                 method == "POST" && path == "/v1/commands" -> store.command(json, macId!!)
                 method == "POST" && path.matches(Regex("/v1/commands/[a-fA-F0-9-]{36}/receipt")) -> store.commandReceipt(path.split('/')[3], json, macId!!)

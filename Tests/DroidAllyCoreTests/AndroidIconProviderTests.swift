@@ -61,6 +61,51 @@ final class AndroidIconProviderTests: XCTestCase {
         XCTAssertEqual(try String(contentsOf: log).split(separator: "\n").count, 7)
     }
 
+    func testCancelledIconWaitsForRemoteWriterAndCleansItsReceipt() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("droidally-cancelled-icon-\(UUID())")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let helper = root.appendingPathComponent("helper.jar")
+        let adb = root.appendingPathComponent("adb")
+        let receipts = root.appendingPathComponent("receipts")
+        let started = root.appendingPathComponent("write-started")
+        let finished = root.appendingPathComponent("write-finished")
+        let cleaned = root.appendingPathComponent("cleaned")
+        let unexpected = root.appendingPathComponent("unexpected")
+        let body = """
+        #!/bin/sh
+        if [ "$3" = push ]; then
+            /usr/bin/touch '\(started.path)'
+            /bin/sleep 0.2
+            /usr/bin/touch '\(finished.path)'
+        elif [ "$3" = shell ] && [ "$4" = rm ]; then
+            [ -f '\(finished.path)' ] || exit 8
+            /usr/bin/touch '\(cleaned.path)'
+        else
+            /usr/bin/touch '\(unexpected.path)'
+        fi
+        """
+        try Data().write(to: helper)
+        try body.write(to: adb, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: adb.path)
+        let request = Task {
+            let provider = AndroidIconProvider(toolchain: Toolchain(adb: adb.path), helperPath: helper.path, receiptDirectoryURL: receipts)
+            return try await provider.icon(device: AndroidDevice(serial: "qa-fixture", model: "Fixture"),
+                application: AndroidApplication(packageName: "com.sloopworks.droidally.iconfixture", name: "Fixture"))
+        }
+        let deadline = ContinuousClock.now + .seconds(2)
+        while !FileManager.default.fileExists(atPath: started.path), ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertTrue(FileManager.default.fileExists(atPath: started.path))
+        request.cancel()
+        do { _ = try await request.value; XCTFail("Cancelled icon request returned output") }
+        catch is CancellationError {}
+        XCTAssertTrue(FileManager.default.fileExists(atPath: cleaned.path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: unexpected.path))
+        XCTAssertTrue(try FileManager.default.contentsOfDirectory(atPath: receipts.path).isEmpty)
+    }
+
     func testRecoveryPreservesLiveOwnerAndRetriesOfflineExactPaths() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("droidally-icon-recovery-\(UUID())")
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)

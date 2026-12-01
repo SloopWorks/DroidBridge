@@ -98,6 +98,37 @@ final class CompanionWirelessADBTests: XCTestCase {
         XCTAssertFalse(absent)
     }
 
+    func testManualConnectRequiresExactConfirmationAndReadyTransport() async throws {
+        let endpoint = try CompanionWirelessEndpoint("127.0.0.1:37123")
+        let cases = [
+            ("connected to 127.0.0.1:37123", "127.0.0.1:37123 device transport_id:42", true),
+            ("already connected to 127.0.0.1:37123", "127.0.0.1:37123 device transport_id:42", true),
+            ("failed to connect", "127.0.0.1:37123 device transport_id:42", false),
+            ("connected to 127.0.0.1:37124", "127.0.0.1:37123 device transport_id:42", false),
+            ("connected to 127.0.0.1:37123", "127.0.0.1:37123 unauthorized transport_id:42", false),
+        ]
+        for (reply, transport, accepted) in cases {
+            let root = try fixture("""
+            #!/bin/sh
+            case "$*" in
+              'connect 127.0.0.1:37123') printf '%s\\n' '\(reply)' ;;
+              'devices -l') printf '%s\\n' 'phone-usb device transport_id:1' '\(transport)' ;;
+              *) exit 3 ;;
+            esac
+            """)
+            defer { try? FileManager.default.removeItem(at: root) }
+            let adb = root.appendingPathComponent("adb").path
+            do {
+                let serial = try await CompanionWirelessADB.connectManually(adb: adb, endpoint: endpoint)
+                XCTAssertTrue(accepted, reply + " / " + transport)
+                XCTAssertEqual(serial, endpoint.argument)
+            } catch {
+                XCTAssertFalse(accepted, error.localizedDescription)
+                XCTAssertTrue(error.localizedDescription.contains("try again"), error.localizedDescription)
+            }
+        }
+    }
+
     func testMismatchedFingerprintUnwindsOnlyNewlyOpenedEndpoint() async throws {
         for existing in [false, true] {
             let root = try fixture("""
@@ -121,6 +152,65 @@ final class CompanionWirelessADBTests: XCTestCase {
                 XCTAssertTrue(error.localizedDescription.contains("did not identify"))
                 XCTAssertEqual(FileManager.default.fileExists(atPath: root.appendingPathComponent("disconnected").path), !existing)
             }
+        }
+    }
+
+    func testCancellationOnlyUnwindsStillMatchingNewlyOpenedTransport() async throws {
+        let endpoint = try CompanionWirelessEndpoint("127.0.0.1:37123")
+        let original = "\(endpoint.argument) device transport_id:42"
+        let replacement = "\(endpoint.argument) device transport_id:43"
+        let cases: [(name: String, existing: Bool, readinessBlocked: Bool, cleanupRows: [String], disconnects: Bool)] = [
+            ("new transport still present", false, false, [original], true),
+            ("pre-existing transport", true, false, [original], false),
+            ("replaced transport", false, false, [replacement], false),
+            ("ambiguous transport", false, false, [original, replacement], false),
+            ("readiness never returned an ID", false, true, [original], false),
+        ]
+        for testCase in cases {
+            let root = try fixture("""
+            #!/bin/sh
+            root="${0%/*}"
+            printf '%s\\n' "$*" >> "$root/calls"
+            case "$*" in
+              'connect \(endpoint.argument)') printf '%s\\n' '\(testCase.existing ? "already " : "")connected to \(endpoint.argument)' ;;
+              'devices -l')
+                if test -f "$root/blocked"; then
+                  printf '%s\\n' '\(testCase.cleanupRows.joined(separator: "' '"))'
+                elif test '\(testCase.readinessBlocked)' = true; then
+                  : > "$root/blocked"
+                  exec /bin/sleep 10
+                else
+                  printf '%s\\n' '\(original)'
+                fi ;;
+              '-t 42 shell getprop persist.adb.wifi.guid')
+                : > "$root/blocked"
+                exec /bin/sleep 10 ;;
+              'disconnect \(endpoint.argument)') : ;;
+              *) exit 3 ;;
+            esac
+            """)
+            defer { try? FileManager.default.removeItem(at: root) }
+            let adb = root.appendingPathComponent("adb").path
+            let task = Task {
+                try await CompanionWirelessADB.connectPaired(adb: adb, endpoint: endpoint, serviceInstance: "adb-fixture-123ABC", expectedFingerprint: nil)
+            }
+            defer { task.cancel() }
+            let blocked = root.appendingPathComponent("blocked").path
+            let deadline = ProcessInfo.processInfo.systemUptime + 5
+            while !FileManager.default.fileExists(atPath: blocked), ProcessInfo.processInfo.systemUptime < deadline {
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            XCTAssertTrue(FileManager.default.fileExists(atPath: blocked), testCase.name)
+            task.cancel()
+            do {
+                _ = try await task.value
+                XCTFail("Cancelled setup must not succeed: \(testCase.name)")
+            } catch {
+                XCTAssertTrue(error is CancellationError, testCase.name)
+            }
+            let calls = try String(contentsOf: root.appendingPathComponent("calls"), encoding: .utf8).split(whereSeparator: \.isNewline)
+            XCTAssertEqual(calls.filter { $0.hasPrefix("disconnect") },
+                           testCase.disconnects ? ["disconnect \(endpoint.argument)"] : [], testCase.name)
         }
     }
 

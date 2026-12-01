@@ -8,7 +8,7 @@ rm -f "$EVIDENCE/resolver-results.json"
 QA_ROOT=$(mktemp -d /private/tmp/droidally-resolver.XXXXXX)
 chmod 700 "$QA_ROOT"
 trap 'rm -rf "$QA_ROOT"' EXIT
-printf '%s\n' 'COMMAND: swiftc shipping UI sources except main + existing Core/Streaming objects + metadata-only resolver fixture'
+printf '%s\n' 'COMMAND: swiftc shipping UI sources except main + existing Core/Streaming objects + private resolver and wrapper fixture'
 BIN=$(swift build --show-bin-path)
 UI_SOURCES=()
 while IFS= read -r SOURCE; do UI_SOURCES+=("$SOURCE"); done < <(rg --files Sources/DroidAlly | rg '\.swift$' | rg -v '/main\.swift$' | sort)

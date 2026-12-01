@@ -35,7 +35,7 @@ final class HiddenIMEArgumentTests:XCTestCase {
         with (root/'adb-commands.jsonl').open('a') as log: log.write(json.dumps(args)+'\\n')
         if 'getprop' in args:
             print((root/'sdk').read_text())
-        elif 'resolve-activity' in args:
+        elif 'query-activities' in args:
             print('com.sloopworks.droidally.testapp/.MainActivity')
         elif 'tcp:0' in args:
             print(\(port))
@@ -125,11 +125,19 @@ final class HiddenIMEArgumentTests:XCTestCase {
     @MainActor
     func testUnsupportedOrUnknownSDKFailsBeforeAppResolutionStagingOrChildLaunch() async throws {
         for backend in BackendKind.allCases {
-            for sdk in ["29","30","31","32","","unknown","35\nnot-ready"] {
+            for sdk in ["29","30","31","32","0","-1","","unknown","35\nnot-ready"] {
                 let fixture=try fixture(sdk:sdk)
                 let session=BridgeSession(descriptor:try descriptor(backend,decorations:false,restored:true),toolchain:fixture.tools)
                 do {try await session.start();XCTFail("Unsupported or ambiguous SDK must fail closed")} catch {
-                    XCTAssertTrue(error.localizedDescription.contains("Android 13 (API 33)"),error.localizedDescription)
+                    let guidance = error.localizedDescription
+                    if let level = Int(sdk), level > 0 {
+                        XCTAssertTrue(guidance.contains("Android 13 or later"), guidance)
+                        XCTAssertTrue(guidance.contains("reports Android API \(level)"), guidance)
+                        XCTAssertTrue(guidance.contains("Update Android or connect a supported device."), guidance)
+                    } else {
+                        XCTAssertTrue(guidance.contains("Cannot verify this device’s Android version") ||
+                                      guidance.contains("Cannot verify this device's Android version"), guidance)
+                    }
                 }
                 XCTAssertEqual(session.state,.failed)
                 await session.stopAndWait()

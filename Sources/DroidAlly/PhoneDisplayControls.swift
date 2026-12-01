@@ -9,10 +9,12 @@ import DroidAllyCore
     private var running:[String:AndroidDevice]=[:],known:[String:AndroidDevice]=[:]
     private var pendingOn:[String:Request]=[:],pendingOff:[String:Request]=[:]
     private var due:[String:Date]=[:],failures:[String:Int]=[:]
+    private var unsupported: [AndroidDevice: PhoneDisplayUnsupported] = [:]
     private var work:Task<Void,Never>?
     private var stopped=false
     var onMessage:((String)->Void)?
     init(toolchain:Toolchain) {power=PhoneDisplayPower(toolchain:toolchain)}
+    func issue(for device: AndroidDevice) -> PhoneDisplayUnsupported? { unsupported[device] }
     func request(device:AndroidDevice,off:Bool,immediate:Bool=true) throws {
         try AndroidDiscovery.validateSerial(device.serial)
         try DroidAllyPreferences.update {prefs in
@@ -28,6 +30,7 @@ import DroidAllyCore
     func poll(runningDevices:[AndroidDevice],knownDevices:[AndroidDevice]) {
         running=Dictionary(runningDevices.map{($0.serial,$0)},uniquingKeysWith:{first,_ in first})
         known=Dictionary(knownDevices.map{($0.serial,$0)},uniquingKeysWith:{first,_ in first})
+        unsupported = unsupported.filter { known[$0.key.serial] == $0.key }
         drain()
     }
     private func drain() {
@@ -36,10 +39,10 @@ import DroidAllyCore
         for serial in Array(pendingOff.keys) where !prefs.screenOffDeviceSerials.contains(serial) {pendingOff.removeValue(forKey:serial)}
         let live=Set(running.keys).union(pendingOn.keys).union(pendingOff.keys)
         due=due.filter{live.contains($0.key)};failures=failures.filter{live.contains($0.key)}
-        var off=running.filter{prefs.screenOffDeviceSerials.contains($0.key)}
-        for (serial,request) in pendingOff {off[serial]=request.device}
-        let onKeys=pendingOn.keys.filter{Date()>=(due[$0] ?? .distantPast)}.sorted()
-        let offKeys=off.keys.filter{Date()>=(due[$0] ?? .distantPast) && pendingOn[$0]==nil}.sorted()
+        let off = Set(running.keys.filter { prefs.screenOffDeviceSerials.contains($0) }).union(pendingOff.keys)
+        let ready = Set(known.values.lazy.filter { $0.state == "device" && self.unsupported[$0] == nil }.map(\.serial))
+        let onKeys=pendingOn.keys.filter{ready.contains($0) && Date()>=(due[$0] ?? .distantPast)}.sorted()
+        let offKeys=off.filter{ready.contains($0) && Date()>=(due[$0] ?? .distantPast) && pendingOn[$0]==nil}.sorted()
         let requests=(onKeys.map{($0,false)}+offKeys.map{($0,true)}).prefix(2)
         guard !requests.isEmpty else {return}
         let batch=Array(requests)
@@ -49,7 +52,7 @@ import DroidAllyCore
                 guard !stopped,!Task.isCancelled else {break}
                 guard let current=try? DroidAllyPreferences.load(),current.screenOffDeviceSerials.contains(serial)==offRequested else {continue}
                 let request=offRequested ? pendingOff[serial] : pendingOn[serial]
-                guard let device=known[serial] ?? request?.device ?? running[serial] else {continue}
+                guard let device=known[serial], device.state == "device", unsupported[device] == nil else {continue}
                 do {
                     let result=try await (offRequested ? power.setScreenOffIfRequested(device:device) : power.turnScreenOn(device:device))
                     if offRequested {
@@ -63,8 +66,15 @@ import DroidAllyCore
                         case .intentNoLongerRequested:break
                         }
                     }
+                } catch let issue as PhoneDisplayUnsupported {
+                    guard !stopped, known[serial] == device else { continue }
+                    unsupported[device] = issue
+                    if pendingOn[serial]?.device == device { pendingOn.removeValue(forKey: serial) }
+                    if pendingOff[serial]?.device == device { pendingOff.removeValue(forKey: serial) }
+                    onMessage?("\(device.model): \(issue.localizedDescription)")
                 } catch is CancellationError {break}
                   catch {
+                    guard !stopped, known[serial] == device else { continue }
                     // An ON action remains queued across transport/lock errors.
                     // A newer OFF preference supersedes it in drain().
                     if (try? DroidAllyPreferences.load().screenOffDeviceSerials.contains(serial))==false {
@@ -82,34 +92,77 @@ import DroidAllyCore
 }
 
 extension LauncherController {
-    func phoneDisplayDevice() ->AndroidDevice? {
-        if let focused=hosts.values.first(where:{$0.window === NSApp.keyWindow}) {return focused.session.descriptor.device}
-        if isWrapper,let serial=preferredSerial {
-            return devices.first{$0.serial==serial} ?? sessions.values.first{$0.descriptor.device.serial==serial}?.descriptor.device ?? AndroidDevice(serial:serial,model:"Android device")
+    func liveDeviceControlBlocker(for device: AndroidDevice?) -> String? {
+        guard !quitting else { return "DroidAlly is closing." }
+        guard let device else { return "Connect and select an Android device." }
+        guard let discovered = devices.first(where: { $0.serial == device.serial }) else {
+            return "Reconnect this device, then refresh devices."
         }
-        return selectedDevice
+        if discovered.state == "unauthorized" {
+            return "Unlock the phone and allow USB debugging, then refresh devices."
+        }
+        guard discovered.state == "device" else { return "Reconnect this device, then refresh devices." }
+        guard readySerials.contains(device.serial) else { return "Wait for Android to finish starting, then refresh devices." }
+        return nil
     }
     func pollPhoneDisplayControls() {
         guard !quitting else {return}
         let active=sessions.values.filter{$0.state == .running}.map{$0.descriptor.device}
         phoneDisplayControls.poll(runningDevices:active,knownDevices:devices)
-        let device=phoneDisplayDevice()
-        phoneScreenPreference.isEnabled=device != nil
-        phoneScreenPreference.state=device.map{((try? DroidAllyPreferences.load().screenOffDeviceSerials.contains($0.serial))==true) ? .on : .off} ?? .off
+        if launcherUI != nil, selectedDevice != nil, let preferences = try? DroidAllyPreferences.load() {
+            sharedPreferences.screenOffDeviceSerials = preferences.screenOffDeviceSerials
+        }
+        updatePhoneScreenPresentation()
     }
-    @objc func phoneScreenPreferenceChanged(_ sender:NSButton) {
-        guard let device=phoneDisplayDevice() else {return}
-        do {try phoneDisplayControls.request(device:device,off:sender.state == .on,immediate:sender.state == .off);pollPhoneDisplayControls()}
-        catch {status.stringValue=error.localizedDescription;pollPhoneDisplayControls()}
+
+    func updatePhoneScreenPresentation() {
+        guard let launcherUI else { return }
+        let device = selectedDevice
+        let blocker = phoneScreenControlBlocker(for: device)
+        launcherUI.displayedScreenSerial = device?.serial
+        phoneScreenPreference.state = device.map { sharedPreferences.screenOffDeviceSerials.contains($0.serial) } == true ? .on : .off
+        for button in [phoneScreenPreference, launcherUI.screenOff, launcherUI.screenOn] {
+            let help = blocker ?? (button === phoneScreenPreference
+                ? "Closing an app window leaves the phone screen off. Use Turn Phone Screen On to restore it."
+                : nil)
+            button.isEnabled = blocker == nil
+            button.toolTip = help
+            button.setAccessibilityHelp(help)
+        }
+        launcherUI.screenAvailability.stringValue = blocker ?? "Phone screen controls require Android 15 or later."
     }
-    @objc func turnPhoneScreenOff() {
-        guard let device=phoneDisplayDevice() else {status.stringValue="Select a connected Android device first.";return}
-        do {try phoneDisplayControls.request(device:device,off:true);pollPhoneDisplayControls()}
-        catch {status.stringValue=error.localizedDescription}
+
+    func phoneScreenControlBlocker(for device: AndroidDevice?) -> String? {
+        if let blocker = liveDeviceControlBlocker(for: device) { return blocker }
+        guard let device else { return nil }
+        if let api = knownAndroidAPI(for: device), api < PhoneDisplayPower.minimumAPI {
+            return PhoneDisplayUnsupported.androidVersion.localizedDescription
+        }
+        return phoneDisplayControls.issue(for: device)?.localizedDescription
     }
-    @objc func turnPhoneScreenOn() {
-        guard let device=phoneDisplayDevice() else {status.stringValue="Select a connected Android device first.";return}
-        do {try phoneDisplayControls.request(device:device,off:false);pollPhoneDisplayControls()}
-        catch {status.stringValue=error.localizedDescription}
+
+    @objc func phoneScreenPreferenceChanged(_ sender: NSButton) {
+        let off = sender.state == .on
+        requestPhoneScreen(off: off, immediate: !off, presentedSerial: launcherUI?.displayedScreenSerial, device: selectedDevice)
+    }
+
+    @objc func changePhoneScreen(_ sender: NSButton) {
+        guard let launcherUI else { return }
+        requestPhoneScreen(off: sender === launcherUI.screenOff, presentedSerial: launcherUI.displayedScreenSerial, device: selectedDevice)
+    }
+
+    func requestPhoneScreen(off: Bool, immediate: Bool = true, presentedSerial: String?, device: AndroidDevice?) {
+        if let blocker = phoneScreenControlBlocker(for: device) {
+            status.stringValue = blocker
+            updatePhoneScreenPresentation()
+            return
+        }
+        guard let device, presentedSerial == device.serial else {
+            status.stringValue = "The selected device changed. Choose the phone screen action again."
+            return
+        }
+        do { try phoneDisplayControls.request(device: device, off: off, immediate: immediate) }
+        catch { status.stringValue = "Could not save the phone screen setting. \(error.localizedDescription)" }
+        pollPhoneDisplayControls()
     }
 }

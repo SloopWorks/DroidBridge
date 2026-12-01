@@ -2,14 +2,16 @@ import java.util.Properties
 import java.io.File
 
 plugins { id("com.android.application"); id("org.jetbrains.kotlin.android"); id("org.jetbrains.kotlin.plugin.compose") }
-if (providers.gradleProperty("sloopworksInternalTools").orNull != "false") {
+val useInternalTools = providers.gradleProperty("sloopworksInternalTools").orNull != "false"
+if (useInternalTools) {
     apply(plugin = "works.sloop.shipyard.deploy")
 } else if (gradle.startParameter.taskNames.any { it.contains("development", ignoreCase = true) }) {
     throw GradleException("Development distribution requires sloopworksInternalTools=true")
 }
 android {
     namespace = "com.sloopworks.droidally"
-    compileSdk = 37
+    // Internal diagnostics AARs require API 37. The public graph supports API 36 on AGP 8.13.
+    compileSdk = if (useInternalTools) 37 else 36
     testBuildType = System.getenv("DROIDALLY_TEST_BUILD_TYPE") ?: "debug"
     defaultConfig {
         applicationId = "com.sloopworks.droidally"

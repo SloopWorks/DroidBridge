@@ -74,19 +74,26 @@ enum MacAppWrapper {
         try fm.createDirectory(at: root, withIntermediateDirectories: true, attributes: onDemand ? [.posixPermissions: 0o700] : nil)
         let launchLease = onDemand ? try await OnDemandAppLease.acquire(root: root) : nil
         defer { withExtendedLifetime(launchLease) {} }
-        let label = application.name.replacingOccurrences(of: "/", with: "-").replacingOccurrences(of: ":", with: "-")
-        var safeName = ""
-        for character in label { guard (safeName + String(character)).utf8.count <= 180 else { break }; safeName.append(character) }
-        guard !safeName.isEmpty else { throw BridgeError.message("The Android application name is empty.") }
+        guard !application.name.isEmpty else { throw BridgeError.message("The Android application name is empty.") }
         let identifier = managed?.bundleIdentifier ?? (onDemand ? onDemandIdentifier(device: device, application: application, backend: backend) : "com.sloopworks.droidally.wrapper.\(application.packageName)")
-        let proposed = managed?.stagedBundleURL ?? root.appendingPathComponent(onDemand ? ManagedAppCatalog.bundleFilename(application.packageName, name: application.name) : "\(safeName).app")
+        let proposed = managed?.stagedBundleURL ?? root.appendingPathComponent(ManagedAppCatalog.bundleFilename(application.packageName, name: application.name))
         let matching = try fm.contentsOfDirectory(at: root, includingPropertiesForKeys: nil).filter { candidate in
             guard candidate.pathExtension == "app", !candidate.lastPathComponent.hasPrefix("."),
                   let info = readPlist(candidate), info["CFBundleIdentifier"] as? String == identifier else { return false }
             return true
         }
         guard matching.count <= 1 else { throw BridgeError.message("More than one Mac wrapper exists for \(application.packageName). Keep one before updating it.") }
-        let destination = matching.first ?? proposed
+        var destination = matching.first ?? proposed
+        if matching.isEmpty, managed == nil, !onDemand,
+           (try? proposed.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink) == false,
+           let info = readPlist(proposed), info["DroidAllyWrapperFormat"] as? Int == 2,
+           let occupied = info["CFBundleIdentifier"] as? String,
+           occupied.hasPrefix("com.sloopworks.droidally.wrapper."), occupied != identifier {
+            let label = proposed.deletingPathExtension().lastPathComponent
+            let packageHint = application.packageName.suffix(56)
+            let hash = ManagedAppCatalog.deviceHash(application.packageName)
+            destination = root.appendingPathComponent("\(label) · \(packageHint)-\(hash).app")
+        }
         guard !running.contains(canonicalPath(destination)) else { throw BridgeError.message("Quit \(destination.deletingPathExtension().lastPathComponent) before updating its Mac app.") }
         var options = ["package": application.packageName, "name": application.name, "serial": device.serial, "backend": backend.rawValue]
         if let saved = preservingConfiguration {
@@ -103,7 +110,7 @@ enum MacAppWrapper {
         if fm.fileExists(atPath: destination.path) {
             let values = try destination.resourceValues(forKeys: [.isSymbolicLinkKey])
             guard values.isSymbolicLink != true, let info = readPlist(destination), info["CFBundleIdentifier"] as? String == identifier else {
-                throw BridgeError.message("\(destination.lastPathComponent) is not a matching DroidAlly wrapper; it will not be replaced.")
+                throw BridgeError.message("Move or rename \(destination.lastPathComponent) in Finder, then try again. DroidAlly left it in place.")
             }
             let config = try Data(contentsOf: destination.appendingPathComponent("Contents/Resources/launch.json"))
             let saved = try JSONDecoder().decode([String: String].self, from: config)
@@ -128,7 +135,8 @@ enum MacAppWrapper {
         try AppBinaryIdentity.personalize(contents.appendingPathComponent("MacOS/DroidAlly"), identifier: identifier)
         let hostResources = host.appendingPathComponent("Contents/Resources")
         try ManagedAppCloneCopy.copy(hostResources.appendingPathComponent("Runtime"), to: resources.appendingPathComponent("Runtime"))
-        for name in ["licenses", "THIRD_PARTY.md"] {
+        // Keep installed Help, Privacy Notice and their support documents with the wrapper.
+        for name in ["licenses", "THIRD_PARTY.md", "README.md", "PRIVACY.md", "BUILD.md", "SUPPORT.md"] {
             let source = hostResources.appendingPathComponent(name)
             if fm.fileExists(atPath: source.path) { try ManagedAppCloneCopy.copy(source, to: resources.appendingPathComponent(name)) }
         }
@@ -155,10 +163,9 @@ enum MacAppWrapper {
         try config.write(to: resources.appendingPathComponent("launch.json"))
         let name = options["name"] ?? application.name
         var plist: [String: Any] = ["CFBundleIdentifier": identifier, "CFBundleName": name, "CFBundleDisplayName": name, "CFBundleExecutable": "DroidAlly", "CFBundlePackageType": "APPL", "CFBundleShortVersionString": hostInfo["CFBundleShortVersionString"] as? String ?? "0.1.2", "CFBundleVersion": hostInfo["CFBundleVersion"] as? String ?? "3", "CFBundleIconFile": "AndroidApp.icns", "LSMinimumSystemVersion": "26.0", "NSHighResolutionCapable": true, "DroidAllyWrapperFormat": 2]
-        if hostInfo["DroidAllyUsageLane"] as? String == "production-v1",
-           let endpoint = hostInfo["DroidAllyUsageEndpoint"] as? String {
-            plist["DroidAllyUsageLane"] = "production-v1"
-            plist["DroidAllyUsageEndpoint"] = endpoint
+        if let endpoint = DesktopUsageRouting.productionEndpoint(in: hostInfo) {
+            plist[DesktopUsageRouting.laneKey] = DesktopUsageRouting.productionLane
+            plist[DesktopUsageRouting.endpointKey] = endpoint.absoluteString
         }
         if onDemand { plist["DroidAllyOnDemandFormat"] = 1 }
         plist["DroidAllyAppIdentityVersion"] = AppBinaryIdentity.format

@@ -12,6 +12,7 @@ import DroidAllyCore
     private var connectedAdmission = false
     private var task: Task<Void, Never>?
     var message = ""
+    private(set) var shortcutIssue: String?
     var isOpening: Bool { task != nil }
     private(set) var preferences = QuickOpenPreferences()
     private var saveTask: Task<Void, Never>?
@@ -58,6 +59,7 @@ import DroidAllyCore
         task?.cancel()
         pollTimer?.invalidate(); pollTimer = nil
         hotKey.disable()
+        shortcutIssue = nil
         connectedAdmission = false
         guard enabled, launcher?.isWrapper == false else { message = "Automatic opening is off. Your saved choice is kept."; return }
         pollTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
@@ -66,15 +68,18 @@ import DroidAllyCore
                 self.launcher?.refreshDevices()
             }
         }
-        if let error = hotKey.enable(handler: { [weak self] in self?.open() }) { message = error }
-        else if serial == nil { message = "Select a connected device in DroidAlly, then choose Use Selected Device." }
-        else { message = "Opens once when the saved device connects and is ready. ⇧⌘D also opens it while DroidAlly is running." }
+        shortcutIssue = hotKey.enable(handler: { [weak self] in self?.open() })
+        if serial == nil { message = "Select a connected device in DroidAlly, then choose Use Selected Device." }
+        else { message = "Opens once when the saved device connects and is ready." }
+        if shortcutIssue == nil { message += " ⇧⌘D opens Quick Access while DroidAlly is running." }
     }
     func saveSelection() {
         guard let launcher, !launcher.isWrapper, let device = launcher.selectedDevice else { message = "Select a connected device in DroidAlly first."; return }
         if target == .app {
             guard launcher.canLaunchSelectedApp, let app = launcher.selectedApp else { message = "Select an app in Apps, then choose it here."; return }
             preferences.package = app.packageName; preferences.appName = app.name
+        } else if serial != device.serial {
+            preferences.package = nil; preferences.appName = nil
         }
         editGeneration = UUID()
         preferences.serial = device.serial; preferences.deviceName = device.model.replacingOccurrences(of: "_", with: " ")

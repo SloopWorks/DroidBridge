@@ -25,6 +25,11 @@ struct ResolvedAppLaunch: Sendable {
 /// Filesystem/signature work stays off AppKit's actor. Existing manual wrappers
 /// retain their saved phone and backend; a different selection gets a private app.
 enum AppLaunchResolver {
+    enum MetadataOwner {
+        case currentUser
+        case installedHost
+    }
+
     static var cacheRoot: URL {
         (CompanionQAScope.current?.root ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/DroidAlly"))
             .appendingPathComponent("Launchers.noindex", isDirectory: true)
@@ -80,11 +85,16 @@ enum AppLaunchResolver {
                 return ResolvedAppLaunch(url: url, identifier: identifier, running: live)
             }
         }
+        guard !validated.isEmpty else { return nil }
+        try Task.checkCancellation()
+        // The running host may be installed for all users by an administrator.
+        let hostInfo = try dictionary(host.appendingPathComponent("Contents/Info.plist"), plist: true, owner: .installedHost)
+        let hostUsageEndpoint = DesktopUsageRouting.productionEndpoint(in: hostInfo)
         for (url, identifier, info) in validated {
             try Task.checkCancellation()
-            let hostInfo = try dictionary(host.appendingPathComponent("Contents/Info.plist"), plist: true)
             guard info["CFBundleVersion"] as? String == hostInfo["CFBundleVersion"] as? String,
-                  info["CFBundleShortVersionString"] as? String == hostInfo["CFBundleShortVersionString"] as? String else { continue }
+                  info["CFBundleShortVersionString"] as? String == hostInfo["CFBundleShortVersionString"] as? String,
+                  DesktopUsageRouting.productionEndpoint(in: info) == hostUsageEndpoint else { continue }
             let executable = url.appendingPathComponent("Contents/MacOS/DroidAlly")
             try rejectSymlinks(executable)
             guard info["DroidAllyAppIdentityVersion"] as? Int == AppBinaryIdentity.format,
@@ -95,11 +105,12 @@ enum AppLaunchResolver {
         return nil
     }
 
-    static func dictionary(_ url: URL, plist: Bool) throws -> [String: Any] {
+    static func dictionary(_ url: URL, plist: Bool, owner: MetadataOwner = .currentUser) throws -> [String: Any] {
         try rejectSymlinks(url)
         var metadata = stat()
         guard lstat(url.path, &metadata) == 0, metadata.st_mode & S_IFMT == S_IFREG,
-              metadata.st_uid == geteuid(), metadata.st_size > 0, metadata.st_size <= 65_536 else {
+              owner == .installedHost || metadata.st_uid == geteuid(),
+              metadata.st_size > 0, metadata.st_size <= 65_536 else {
             throw BridgeError.message("The Mac app's launch metadata is invalid.")
         }
         let data = try Data(contentsOf: url)

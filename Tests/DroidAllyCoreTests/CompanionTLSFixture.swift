@@ -57,8 +57,12 @@ final class CompanionTLSFixture: @unchecked Sendable {
                         length=next((int(line.split(b':',1)[1]) for line in headers.split(b'\r\n') if line.lower().startswith(b'content-length:')),0)
                         if len(body)>=length: break
                 if data:
-                    (root/'request.bin').write_bytes(data)
-                    (root/('request-'+str(index)+'.bin')).write_bytes(data)
+                    # The Swift reader polls for the published request path.
+                    # Publish only after the complete request has been written.
+                    for name in ('request.bin', 'request-'+str(index)+'.bin'):
+                        staging=root/(name+'.tmp')
+                        staging.write_bytes(data)
+                        staging.replace(root/name)
                     deadline=time.monotonic()+5
                     while not (root/('response-'+str(index)+'.bin')).exists() and time.monotonic()<deadline: time.sleep(.002)
                     if (root/('response-'+str(index)+'.bin')).exists(): stream.sendall((root/('response-'+str(index)+'.bin')).read_bytes())

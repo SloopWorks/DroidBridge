@@ -3,8 +3,9 @@ import Foundation
 /// User-requested installer metadata only. No phone content, credentials or
 /// device identifiers enter this public GitHub request.
 public struct CompanionReleaseMetadata: Codable, Sendable, Equatable {
-    public static let currentVersion = "0.2.0"
-    public static var manifestURL: URL { URL(string: "https://github.com/SloopWorks/DroidBridge/releases/download/v\(currentVersion)/release-manifest.json")! }
+    private static let releasesURL = "https://github.com/SloopWorks/DroidBridge/releases"
+    public static let releasesPageURL = URL(string: releasesURL)!
+    public static let manifestURL = URL(string: releasesURL + "/latest/download/release-manifest.json")!
     public let version: String
     public let architecture: String
     public let minimumMacOS: String
@@ -25,12 +26,24 @@ public struct CompanionReleaseMetadata: Codable, Sendable, Equatable {
         case minimumMacOS = "minimum_macos", sizeBytes = "size_bytes", downloadURL = "download_url", releaseURL = "release_url"
         case schemaVersion = "schema_version", teamID = "team_id", sourceCommit = "source_commit", sourceDirty = "source_dirty", build
     }
-    public func validate() throws {
-        guard version == Self.currentVersion, architecture == "arm64", minimumMacOS == "26.0",
+    private static func isVersion(_ value: String) -> Bool {
+        value.range(of: #"^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$"#,
+                    options: .regularExpression) == value.startIndex..<value.endIndex
+    }
+    static func manifestTagVersion(_ url: URL) -> String? {
+        let prefix = releasesURL + "/download/v", suffix = "/release-manifest.json"
+        let value = url.absoluteString
+        guard value.hasPrefix(prefix), value.hasSuffix(suffix) else { return nil }
+        let version = String(value.dropFirst(prefix.count).dropLast(suffix.count))
+        return isVersion(version) ? version : nil
+    }
+    public func validate(expectedVersion: String? = nil) throws {
+        guard Self.isVersion(version), expectedVersion == nil || version == expectedVersion,
+              architecture == "arm64", minimumMacOS == "26.0",
               sizeBytes > 0, sizeBytes <= 268_435_456,
               sha256.range(of: "^[a-f0-9]{64}$", options: .regularExpression) != nil,
-              downloadURL == "https://github.com/SloopWorks/DroidBridge/releases/download/v\(version)/DroidAlly-\(version)-arm64.dmg",
-              releaseURL == "https://github.com/SloopWorks/DroidBridge/releases/tag/v\(version)" else {
+              downloadURL == Self.releasesURL + "/download/v\(version)/DroidAlly-\(version)-arm64.dmg",
+              releaseURL == Self.releasesURL + "/tag/v\(version)" else {
             throw CompanionBoundaryError("invalid_release_metadata", "Official installer metadata did not match this release's version, platform or URL policy.")
         }
         switch signing {
@@ -49,12 +62,12 @@ public struct CompanionReleaseMetadata: Codable, Sendable, Equatable {
         }
     }
     public static func fetch() async throws -> Self {
-        let bytes = try await CompanionReleaseRequest.fetch(manifestURL)
-        return try decode(bytes)
+        let (bytes, version) = try await CompanionReleaseRequest.fetch(manifestURL)
+        return try decode(bytes, expectedVersion: version)
     }
     /// Release manifests are bounded, flat JSON objects. Reject duplicate keys
     /// before Foundation's decoder can silently choose one of their values.
-    public static func decode(_ bytes: Data) throws -> Self {
+    public static func decode(_ bytes: Data, expectedVersion: String? = nil) throws -> Self {
         guard bytes.count <= 16_384, String(data: bytes, encoding: .utf8) != nil else {
             throw CompanionBoundaryError("invalid_release_metadata", "Release metadata exceeds its byte limit or is not valid UTF-8.")
         }
@@ -87,29 +100,33 @@ public struct CompanionReleaseMetadata: Codable, Sendable, Equatable {
             index += 1
         }
         let metadata = try JSONDecoder().decode(Self.self, from: bytes)
-        try metadata.validate(); return metadata
+        try metadata.validate(expectedVersion: expectedVersion); return metadata
+    }
+    public var installationInstructions: String {
+        let trust = signing == "developer_id_notarized"
+            ? "The official release reports Developer ID signing and Apple notarization. macOS verifies the downloaded app when you open it. Use the checksum to verify the download."
+            : "This development release uses ad-hoc signing and has no Apple notarization. macOS may require explicit approval."
+        return "On an Apple silicon Mac with macOS 26 or later, verify SHA-256, open the disk image and copy DroidAlly to Applications. \(trust)"
     }
     public var brokerPayload: [String: CompanionJSON] {
-        let trust = signing == "developer_id_notarized"
-            ? "The official release reports Developer ID signing and Apple notarization. macOS verifies the downloaded app when you open it; a checksum verifies bytes, not developer identity."
-            : "This development release is ad-hoc signed and not notarized; macOS may require explicit approval."
         return ["version": .string(version), "architecture": .string(architecture), "minimum_macos": .string(minimumMacOS),
          "size_bytes": .number(Double(sizeBytes)), "sha256": .string(sha256), "signing": .string(signing),
          "download_url": .string(downloadURL), "release_url": .string(releaseURL),
-         "installation": .string("Download on your Apple Silicon Mac running macOS 26 or later. Verify SHA-256, open the DMG and copy DroidAlly to Applications. \(trust) The phone cannot install or approve Mac software. Nothing runs automatically.")]
+         "installation": .string(installationInstructions)]
     }
 }
 
 private final class CompanionReleaseRequest: NSObject, URLSessionDataDelegate, @unchecked Sendable {
     private let lock = NSLock()
-    private var continuation: CheckedContinuation<Data, Error>?
+    private var continuation: CheckedContinuation<(Data, String?), Error>?
     private var session: URLSession?
     private var cancelled = false
     private var bytes = Data()
     private var failure: Error?
     private var redirects = 0
+    private var selectedVersion: String?
     private let maximumBytes = 16_384
-    static func fetch(_ url: URL) async throws -> Data {
+    static func fetch(_ url: URL) async throws -> (Data, String?) {
         let operation = CompanionReleaseRequest()
         return try await withTaskCancellationHandler(operation: {
             try await withCheckedThrowingContinuation { continuation in
@@ -135,16 +152,19 @@ private final class CompanionReleaseRequest: NSObject, URLSessionDataDelegate, @
     }
     private func allowed(_ url: URL?) -> Bool {
         guard let url, url.scheme == "https", url.user == nil, url.password == nil, url.port == nil || url.port == 443 else { return false }
-        return ["github.com", "release-assets.githubusercontent.com", "objects.githubusercontent.com"].contains(url.host ?? "")
+        if url == CompanionReleaseMetadata.manifestURL { return selectedVersion == nil }
+        if let version = CompanionReleaseMetadata.manifestTagVersion(url) { return selectedVersion == nil || selectedVersion == version }
+        return selectedVersion != nil && ["release-assets.githubusercontent.com", "objects.githubusercontent.com"].contains(url.host ?? "")
     }
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
         redirects += 1
         guard redirects <= 5, allowed(request.url) else { failure = CompanionBoundaryError("unsafe_release_redirect", "The official release redirected outside its approved HTTPS download hosts."); completionHandler(nil); return }
+        if let url = request.url, let version = CompanionReleaseMetadata.manifestTagVersion(url) { selectedVersion = version }
         completionHandler(request)
     }
     func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse, completionHandler: @escaping (URLSession.ResponseDisposition) -> Void) {
         guard let http = response as? HTTPURLResponse, http.statusCode == 200, allowed(response.url), response.expectedContentLength <= Int64(maximumBytes) else {
-            failure = CompanionBoundaryError("release_metadata_unavailable", "This version's official installer metadata is unavailable. No download or installation was started.")
+            failure = CompanionBoundaryError("release_metadata_unavailable", "Official installer details are unavailable. Open Official Releases to check manually.")
             completionHandler(.cancel); return
         }
         completionHandler(.allow)
@@ -158,6 +178,6 @@ private final class CompanionReleaseRequest: NSObject, URLSessionDataDelegate, @
         session.finishTasksAndInvalidate()
         if cancelled { continuation?.resume(throwing: CancellationError()) }
         else if let error = failure ?? error { continuation?.resume(throwing: error) }
-        else { continuation?.resume(returning: bytes) }
+        else { continuation?.resume(returning: (bytes, selectedVersion)) }
     }
 }

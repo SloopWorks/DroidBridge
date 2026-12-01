@@ -31,9 +31,15 @@ public struct AndroidIconProvider {
         defer { try? FileManager.default.removeItem(at: local) }
         do {
             try Task.checkCancellation()
-            _ = try await ProcessRunner.run(toolchain.adb, arguments: ["-s", device.serial, "push", helper, remoteJar], timeout: 20)
+            // Remote writers must finish before an interrupted request can
+            // remove their exact paths. Await them outside caller cancellation.
+            _ = try await Task {
+                try await ProcessRunner.run(toolchain.adb, arguments: ["-s", device.serial, "push", helper, remoteJar], timeout: 20)
+            }.value
             try Task.checkCancellation()
-            _ = try await ProcessRunner.run(toolchain.adb, arguments: ["-s", device.serial, "shell", "CLASSPATH=\(remoteJar)", "app_process", "/", "com.sloopworks.droidally.icons.IconHelper", application.packageName, remotePNG], timeout: 25)
+            _ = try await Task {
+                try await ProcessRunner.run(toolchain.adb, arguments: ["-s", device.serial, "shell", "CLASSPATH=\(remoteJar)", "app_process", "/", "com.sloopworks.droidally.icons.IconHelper", application.packageName, remotePNG], timeout: 25)
+            }.value
             try Task.checkCancellation()
             _ = try await ProcessRunner.run(toolchain.adb, arguments: ["-s", device.serial, "pull", remotePNG, local.path], timeout: 20)
             let attributes = try FileManager.default.attributesOfItem(atPath: local.path)
@@ -184,7 +190,9 @@ public struct AndroidIconProvider {
     }
 
     private func cleanup(device: AndroidDevice, paths: [String]) async throws {
-        _ = try await ProcessRunner.run(toolchain.adb, arguments: ["-s", device.serial, "shell", "rm", "-f"] + paths, timeout: 5)
+        _ = try await Task {
+            try await ProcessRunner.run(toolchain.adb, arguments: ["-s", device.serial, "shell", "rm", "-f"] + paths, timeout: 5)
+        }.value
     }
 
     static func validatePNG(_ data: Data) throws {

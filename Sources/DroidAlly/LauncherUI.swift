@@ -12,7 +12,16 @@ import DroidAllyStreaming
     let selectedIcon=NSImageView(), sessionCount=NSTextField(labelWithString:"")
     let launch=NSButton(title:"Launch App",target:nil,action:nil)
     let create=NSButton(title:"Create / Update Mac App…",target:nil,action:nil)
+    private let createStatus = LauncherUI.label("", size: 11, secondary: true)
     let restore=NSButton(title:"Restore Previous Sessions",target:nil,action:nil)
+    private let sessionJournalNotice = LauncherUI.label("", secondary: true)
+    private let retrySessionJournal = NSButton(title: "Retry Session Storage", target: nil, action: nil)
+    private lazy var sessionJournalRecovery = Self.column([sessionJournalNotice, NSStackView(views: [retrySessionJournal, NSView()])], spacing: 6)
+    let screenOff = NSButton(title: "Turn Phone Screen Off", target: nil, action: nil)
+    let screenOn = NSButton(title: "Turn Phone Screen On", target: nil, action: nil)
+    let screenAvailability = LauncherUI.label("", secondary: true)
+    var displayedScreenSerial: String?
+    var displayedAudioSerial: String?
     let empty=NSStackView(), emptyTitle=NSTextField(labelWithString:""),emptyDetail=NSTextField(wrappingLabelWithString:"")
     let emptyAction=NSButton(title:"Refresh Devices",target:nil,action:nil)
     let root=LauncherBackground()
@@ -57,6 +66,7 @@ import DroidAllyStreaming
     private let splitController = NSSplitViewController()
     private let detailHost = NSView(), appsPage = NSView(), sessionsPage = NSView(), independentSessionsHost = NSView()
     private let navigationTable = NSTableView()
+    private weak var connectionContext: NSView?, statusFooter: NSView?
     private let favorite = NSButton(title: "Favorite", target: nil, action: nil)
     private let retryExport = NSButton(title: "Retry Mac App", target: nil, action: nil)
     private let export = NSButton(checkboxWithTitle: "Available in Spotlight", target: nil, action: nil)
@@ -73,6 +83,9 @@ import DroidAllyStreaming
 
     func build() {
         guard let c=controller,let window=c.window else {return}
+        window.autorecalculatesKeyViewLoop = true
+        detailHost.setAccessibilityElement(true)
+        detailHost.setAccessibilityRole(.group)
         c.devicePicker.target=c;c.devicePicker.action=#selector(c.deviceChanged);c.devicePicker.setAccessibilityLabel("Android device")
         c.devicePicker.setContentCompressionResistancePriority(.defaultLow,for:.horizontal)
         c.devicePicker.widthAnchor.constraint(greaterThanOrEqualToConstant:190).isActive=true
@@ -83,7 +96,6 @@ import DroidAllyStreaming
         c.bulkPreference.state=c.sharedPreferences.bulkWrapperOnboardingEnabled ? .on : .off
         c.decorationsPreference.state=c.sharedPreferences.showAndroidSystemDecorations ? .on : .off
         c.phoneScreenPreference.target=c;c.phoneScreenPreference.action=#selector(c.phoneScreenPreferenceChanged(_:));c.phoneScreenPreference.isEnabled=false
-        c.phoneScreenPreference.toolTip="Applies to the selected device during Mac sessions. Closing a session leaves its phone screen off; use Turn Phone Screen On explicitly."
         c.decorationsPreference.toolTip="Applies to new Android app windows. Android app-drawn controls remain unchanged."
         for button in [c.phoneScreenPreference,c.decorationsPreference,c.bulkPreference,c.reconnect] {Self.wrapCheckbox(button,height:32)}
         DesktopSettingsWindowController.applyDefaults(to:c)
@@ -97,25 +109,34 @@ import DroidAllyStreaming
         c.audioStatus.font = .systemFont(ofSize:12);c.audioStatus.maximumNumberOfLines=5;c.audioStatus.isSelectable=true
         c.audioRetry.target=c;c.audioRetry.action=#selector(c.retrySelectedAudio)
         c.audioUsePhone.target=c;c.audioUsePhone.action=#selector(c.usePhoneAudio)
-        let screenActions=NSStackView(views:[c.button("Turn Phone Screen Off",#selector(c.turnPhoneScreenOff)),c.button("Turn Phone Screen On",#selector(c.turnPhoneScreenOn))]);screenActions.spacing=8
+        for button in [screenOff, screenOn] {
+            button.target = c
+            button.action = #selector(c.changePhoneScreen(_:))
+            button.bezelStyle = .rounded
+        }
+        let screenActions = NSStackView(views: [screenOff, screenOn])
+        screenActions.spacing = 8
         let audioActions=NSStackView(views:[c.audioRetry,c.audioUsePhone]);audioActions.spacing=8
         let onboardingActions=NSStackView(views:[c.onboardingCancel,c.button("Results…",#selector(c.showOnboardingDetails))]);onboardingActions.spacing=8
         c.onboardingStatus.font = .systemFont(ofSize:12);c.onboardingStatus.maximumNumberOfLines=4
-        Self.pin(Self.column([Self.label("Audio and phone screen",size:17,weight:.semibold),Self.label("These controls apply to the selected device and all its Android app windows.",secondary:true),c.audioRoutePicker,c.audioStatus,audioActions,c.phoneScreenPreference,screenActions,Self.label("Mac app launchers",size:17,weight:.semibold),Self.label("Create managed Mac apps for every launchable app on this device. Enable Spotlight integration in Settings first, or choose individual paired apps in Apps.",secondary:true),c.onboardingButton,c.onboardingProgress,c.onboardingStatus,onboardingActions],spacing:10),in:deviceControls)
+        Self.pin(Self.column([Self.label("Audio and phone screen",size:17,weight:.semibold),Self.label("These controls apply to the selected device and all its Android app windows.",secondary:true),c.audioRoutePicker,c.audioStatus,audioActions,c.phoneScreenPreference,screenActions,screenAvailability,Self.label("Mac app launchers",size:17,weight:.semibold),Self.label("Create managed Mac apps for every launchable app on this device. Enable Spotlight integration in Settings first, or choose individual paired apps in Apps.",secondary:true),c.onboardingButton,c.onboardingProgress,c.onboardingStatus,onboardingActions],spacing:10),in:deviceControls)
 
         let sidebar=NSViewController();let sidebarBackground=NSVisualEffectView();sidebarBackground.material = .sidebar;sidebarBackground.blendingMode = .behindWindow;sidebarBackground.state = .followsWindowActiveState;sidebar.view=sidebarBackground
         navigationTable.addTableColumn(NSTableColumn(identifier:.init("section")));navigationTable.headerView=nil;navigationTable.style = .sourceList;navigationTable.rowHeight=36;navigationTable.delegate=self;navigationTable.dataSource=self;navigationTable.setAccessibilityLabel("Workspace sections")
+        navigationTable.setAccessibilityHelp("Use the Up Arrow and Down Arrow keys to move between sections.")
         navigationTable.target=self;navigationTable.action=#selector(selectNavigationRow)
         sidebarScroll.documentView=navigationTable;sidebarScroll.hasVerticalScroller=true;sidebarScroll.drawsBackground=false;sidebarScroll.borderType = .noBorder
         let settings=ClosureButton(title:"Settings…") { [weak c] in c?.showLauncherSettings() };settings.image=NSImage(systemSymbolName:"gearshape",accessibilityDescription:nil);settings.imagePosition = .imageLeading
         let sidebarStack=Self.column([sidebarScroll,settings],spacing:12);Self.pin(sidebarStack,in:sidebarBackground,inset:12)
         let detail=NSViewController();detail.view=root
         c.status.font = .systemFont(ofSize:11);c.status.textColor = .secondaryLabelColor;c.status.maximumNumberOfLines=2;c.status.lineBreakMode = .byTruncatingTail;c.status.isSelectable=true
+        c.status.setAccessibilityLabel("Workspace status")
         let separator=NSBox();separator.boxType = .separator
-        let footer=Self.column([separator,c.status],spacing:8)
+        let footer=Self.column([separator,c.status],spacing:8);statusFooter=footer
         connection.font = .systemFont(ofSize:12);connection.textColor = .secondaryLabelColor;connection.maximumNumberOfLines=3;connection.isSelectable=true
         let connectionAction=ClosureButton(title:"Connection…") { [weak c] in c?.showWorkspace(.devices) }
         let sharedContext=NSStackView(views:[connection,connectionAction]);sharedContext.spacing=12;sharedContext.alignment = .centerY
+        connectionContext=sharedContext
         appLaunchSpinner.style = .spinning;appLaunchSpinner.controlSize = .small;appLaunchSpinner.isIndeterminate = true
         appLaunchSpinner.widthAnchor.constraint(equalToConstant:18).isActive = true
         appLaunchSpinner.heightAnchor.constraint(equalToConstant:18).isActive = true
@@ -163,7 +184,8 @@ import DroidAllyStreaming
         launch.bezelStyle = .rounded;launch.controlSize = .large;launch.bezelColor = .controlAccentColor;launch.target=c;launch.action=#selector(c.launchAction);launch.setAccessibilityLabel("Launch App");launch.toolTip="Double-click an application, or press Return in the app list or search field."
         create.bezelStyle = .rounded;create.target=c;create.action=#selector(c.createWrapper)
         let selectedRow=NSStackView(views:[selectedIcon,selectionLabels,launch,create]);selectedRow.spacing=12;selectedRow.alignment = .centerY
-        let selectedCard=Self.card(selectedRow);selectedCard.identifier=NSUserInterfaceItemIdentifier("launcher.app-actions")
+        let selectedCard=Self.card(Self.column([selectedRow, createStatus], spacing: 6))
+        selectedCard.identifier=NSUserInterfaceItemIdentifier("launcher.app-actions")
 
         favorite.bezelStyle = .rounded;favorite.target=self;favorite.action=#selector(toggleFavorite);favorite.setAccessibilityLabel("Favorite selected Android app")
         export.target=self;export.action=#selector(changeExport);export.setAccessibilityLabel("Selected Android app available in Spotlight")
@@ -173,19 +195,35 @@ import DroidAllyStreaming
         let appBody=Self.column([header,c.search,browser,selectedCard,selectionOptions,companionAppStatus],spacing:12);Self.pin(appBody,in:workspace)
         let sessionHeader=NSStackView(views:[Self.label("Sessions",size:25,weight:.bold),sessionCount,NSView(),restore]);sessionHeader.spacing=10
         restore.bezelStyle = .rounded;restore.target=c;restore.action=#selector(c.restoreAction)
+        sessionJournalNotice.isSelectable = true
+        sessionJournalNotice.setAccessibilityLabel("Saved session storage status")
+        retrySessionJournal.bezelStyle = .rounded
+        retrySessionJournal.target = c
+        retrySessionJournal.action = #selector(c.retrySessionJournal)
+        retrySessionJournal.setAccessibilityHelp("Reload session history and retry saving any changes from this launch.")
+        sessionJournalRecovery.isHidden = true
         sessionCount.font = .systemFont(ofSize:11);sessionCount.textColor = .secondaryLabelColor
         c.sessionList.orientation = .vertical;c.sessionList.alignment = .leading;c.sessionList.spacing=8
         Self.document(c.sessionList,in:sessionsScroll,padding:2);sessionsScroll.heightAnchor.constraint(greaterThanOrEqualToConstant:60).isActive=true
         let localHeight=sessionsScroll.heightAnchor.constraint(equalToConstant:60);localHeight.priority = .defaultHigh;localHeight.isActive=true;localSessionsHeight=localHeight
-        let sessionsBody=Self.column([sessionHeader,Self.label("App windows for the selected device",secondary:true),sessionsScroll,Self.label("Independent Android app launchers",size:15,weight:.semibold),independentSessionsHost],spacing:10)
+        let sessionsBody=Self.column([sessionHeader,sessionJournalRecovery,Self.label("App windows for the selected device",secondary:true),sessionsScroll,Self.label("Independent Android app launchers",size:15,weight:.semibold),independentSessionsHost],spacing:10)
         independentSessionsHost.heightAnchor.constraint(greaterThanOrEqualToConstant:180).isActive=true;Self.pin(sessionsBody,in:sessionsPage)
         navigationTable.reloadData();navigationTable.selectRowIndexes(IndexSet(integer:0),byExtendingSelection:false)
         show(.apps)
         refresh()
     }
-    func show(_ section:DesktopWorkspaceSection) {
-        guard let c=controller else {return}
+    func show(_ section: DesktopWorkspaceSection, preserveSidebarFocus: Bool = false) {
+        guard let c = controller, let window = c.window else { return }
+        if currentSection == section, !detailHost.subviews.isEmpty {
+            if section == .apps, !preserveSidebarFocus, window.firstResponder === navigationTable {
+                window.makeFirstResponder(c.search)
+            }
+            return
+        }
         currentSection=section
+        let hasOwnStatus = section == .delivery || section == .devices
+        connectionContext?.isHidden = hasOwnStatus
+        statusFooter?.isHidden = hasOwnStatus
         let selected=sidebarSections.firstIndex(of:section == .deviceSettings ? .devices : section)
         if let selected,navigationTable.selectedRow != selected {selectingNavigation=true;navigationTable.selectRowIndexes(IndexSet(integer:selected),byExtendingSelection:false);selectingNavigation=false}
         else if selected == nil {selectingNavigation=true;navigationTable.deselectAll(nil);selectingNavigation=false}
@@ -197,11 +235,33 @@ import DroidAllyStreaming
         default:
             let panel=prepareCompanion();let view=panel.embeddedView(for:section.companionPage);view.removeFromSuperview();Self.pin(view,in:detailHost)
         }
-        c.window?.title=section.title
+        window.title = section.title
+        detailHost.setAccessibilityLabel(section.title)
         updateEmbeddedContext()
-        if section == .apps {c.window?.makeFirstResponder(c.search)}
-        else {c.window?.makeFirstResponder(navigationTable)}
+        // Tabs now belong to the newly mounted pane. Recalculate after it
+        // has a frame so AppKit can use the native geometric order.
+        window.contentView?.layoutSubtreeIfNeeded()
+        window.recalculateKeyViewLoop()
+        if !preserveSidebarFocus {
+            if section == .apps {
+                window.makeFirstResponder(c.search)
+            } else if splitController.splitViewItems.first?.isCollapsed == false,
+                      navigationTable.window === window, !navigationTable.isHiddenOrHasHiddenAncestor {
+                window.makeFirstResponder(navigationTable)
+            } else if let entry = firstKeyView(in: detailHost) {
+                window.makeFirstResponder(entry)
+            } else {
+                window.makeFirstResponder(nil)
+                window.selectNextKeyView(nil)
+            }
+        }
         c.companion.catalogVisibilityChanged()
+    }
+    private func firstKeyView(in view: NSView) -> NSView? {
+        guard !view.isHiddenOrHasHiddenAncestor else { return nil }
+        let blankLabel = (view as? NSTextField).map { !$0.isEditable && $0.stringValue.isEmpty } ?? false
+        if !blankLabel && view.canBecomeKeyView { return view }
+        return view.subviews.lazy.compactMap { self.firstKeyView(in: $0) }.first
     }
     private func prepareCompanion()->CompanionWindowController {
         let panel=controller!.companion.ensureEmbeddedController()
@@ -242,7 +302,11 @@ import DroidAllyStreaming
         NSLayoutConstraint.activate([image.leadingAnchor.constraint(equalTo:cell.leadingAnchor,constant:8),image.centerYAnchor.constraint(equalTo:cell.centerYAnchor),image.widthAnchor.constraint(equalToConstant:20),image.heightAnchor.constraint(equalToConstant:18),text.leadingAnchor.constraint(equalTo:image.trailingAnchor,constant:8),text.trailingAnchor.constraint(equalTo:cell.trailingAnchor,constant:-8),text.centerYAnchor.constraint(equalTo:cell.centerYAnchor)])
         cell.setAccessibilityLabel(section.title);return cell
     }
-    func tableViewSelectionDidChange(_ notification:Notification) {guard !selectingNavigation,sidebarSections.indices.contains(navigationTable.selectedRow) else {return};let section=sidebarSections[navigationTable.selectedRow];if currentSection != section {show(section)}}
+    func tableViewSelectionDidChange(_ notification: Notification) {
+        guard !selectingNavigation, sidebarSections.indices.contains(navigationTable.selectedRow) else { return }
+        let section = sidebarSections[navigationTable.selectedRow]
+        show(section, preserveSidebarFocus: navigationTable.window?.firstResponder === navigationTable)
+    }
     func toolbarAllowedItemIdentifiers(_ toolbar:NSToolbar)->[NSToolbarItem.Identifier] {[.toggleSidebar,.init("device"),.init("refresh"),.flexibleSpace,.init("device-settings")]}
     func toolbarDefaultItemIdentifiers(_ toolbar:NSToolbar)->[NSToolbarItem.Identifier] {[.toggleSidebar,.init("device"),.init("refresh"),.flexibleSpace,.init("device-settings")]}
     func toolbar(_ toolbar:NSToolbar,itemForItemIdentifier id:NSToolbarItem.Identifier,willBeInsertedIntoToolbar flag:Bool)->NSToolbarItem? {
@@ -256,10 +320,17 @@ import DroidAllyStreaming
         guard let c=controller,!refreshingPresentation else {return}
         refreshingPresentation=true;defer {refreshingPresentation=false}
         updateEmbeddedContext()
+        c.updatePhoneScreenPresentation()
         let device=c.selectedDevice
         let ready=device.map {c.readySerials.contains($0.serial)} ?? false
+        let unsupportedAPI = c.unsupportedAppAPI
         if let device {
-            connection.stringValue=(device.state == "device" ? (ready ? "Connected and ready" : "Waiting for Android to finish starting") : device.state == "unauthorized" ? "Unlock the phone and allow USB debugging" : "Device unavailable: \(device.state)") + "\n" + device.serial
+            let connectionStatus: String
+            if unsupportedAPI != nil { connectionStatus = "Connected · Android 13 required" }
+            else if device.state == "device" { connectionStatus = ready ? "Connected and ready" : "Waiting for Android to finish starting" }
+            else if device.state == "unauthorized" { connectionStatus = "Unlock the phone and allow USB debugging" }
+            else { connectionStatus = "Device unavailable: \(device.state)" }
+            connection.stringValue = connectionStatus + "\n" + device.serial
             connection.toolTip="\(device.model)\n\(device.serial)\n\(device.state)"
             let phone=c.companion.device(for:device.serial)
             connection.stringValue += phone?.paired == true ? (phone?.connected == true ? " · Android app paired and connected" : " · Android app paired, disconnected") : " · Android app not paired"
@@ -267,11 +338,16 @@ import DroidAllyStreaming
         let catalogLoaded=device.map {$0.state == "device" && ready && c.appsDeviceSerial == $0.serial} ?? false
         if let device {
             let model=device.model.replacingOccurrences(of:"_",with:" ")
-            count.stringValue=c.appsError?.serial==device.serial ? "\(model) · Applications unavailable" : catalogLoaded ? "\(c.filtered.count) of \(c.applications.count) apps · \(model)" : "\(model) · \(ready ? "Reading applications…" : device.state == "unauthorized" ? "Authorization required" : "Waiting for device…")"
+            if unsupportedAPI != nil { count.stringValue = "\(model) · Android 13 required" }
+            else {
+                count.stringValue=c.appsError?.serial==device.serial ? "\(model) · Applications unavailable" : catalogLoaded ? "\(c.filtered.count) of \(c.applications.count) apps · \(model)" : "\(model) · \(ready ? "Reading applications…" : device.state == "unauthorized" ? "Authorization required" : "Waiting for device…")"
+            }
         } else {count.stringValue="Connect a device to see its applications."}
         count.toolTip=count.stringValue
         c.onboardingButton.isEnabled=c.canOnboardSelectedDevice
         launch.isEnabled=c.canLaunchSelectedApp
+        let versionHelp = unsupportedAPI.map(AndroidDiscovery.streamingUpgradeGuidance)
+        launch.setAccessibilityHelp(versionHelp ?? "Double-click an application, or press Return in the app list or search field.")
         launch.title=c.appLaunchProgress?.busy == true ? "Opening…" : "Launch App"
         appLaunchBanner.isHidden=c.appLaunchProgress == nil
         if let progress=c.appLaunchProgress {
@@ -282,9 +358,12 @@ import DroidAllyStreaming
             appLaunchCancel.isHidden = !progress.busy;appLaunchCancel.isEnabled=progress.canCancel
             appLaunchDismiss.isHidden = progress.busy
         } else {appLaunchSpinner.stopAnimation(nil)}
-        create.isEnabled=c.canLaunchSelectedApp && !c.creatingWrapper && !c.onboardingPending && !c.onboarding.isRunning && c.managedNameRepair?.isRunning != true
-        restore.isEnabled = !c.restorableSessions.isEmpty && c.restoreTask == nil && !c.quitting
-        restore.title=c.selectedDevice == nil ? "Restore Sessions for All Devices" : "Restore Previous Sessions"
+        let createBlocker = c.wrapperCreationBlocker
+        create.isEnabled = createBlocker == nil
+        create.toolTip = createBlocker
+        createStatus.stringValue = createBlocker ?? ""
+        createStatus.isHidden = createBlocker == nil || c.selectedApp == nil
+        refreshSessionJournal()
         if let app=c.selectedApp,let device {
             selectedName.stringValue=app.name;selectedPackage.stringValue=app.packageName
             selectedName.toolTip=app.name;selectedPackage.toolTip=app.packageName
@@ -301,6 +380,7 @@ import DroidAllyStreaming
             emptyAction.action=searching ? #selector(c.clearAppSearch) : device == nil ? #selector(connectDevice) : #selector(c.refreshAction)
             if device == nil {emptyTitle.stringValue="Connect your Android device";emptyDetail.stringValue="Enable USB debugging and connect over USB, or start an Android emulator."}
             else if device?.state == "unauthorized" {emptyTitle.stringValue="Authorize this Mac";emptyDetail.stringValue="Unlock your phone and allow USB debugging, then refresh."}
+            else if let versionHelp {emptyTitle.stringValue="Android 13 required";emptyDetail.stringValue=versionHelp}
             else if !ready {emptyTitle.stringValue="Getting your device ready";emptyDetail.stringValue="Applications will appear once Android is connected and has finished starting."}
             else if c.appsError?.serial==device?.serial {emptyTitle.stringValue="Couldn’t load applications";emptyDetail.stringValue=String((c.appsError?.message ?? "Refresh to try again.").prefix(220));emptyDetail.toolTip=c.appsError?.message}
             else if !catalogLoaded {emptyTitle.stringValue="Loading applications…";emptyDetail.stringValue="Reading the launchable apps on this device."}
@@ -310,63 +390,104 @@ import DroidAllyStreaming
         if let package=c.selectedApp?.packageName,let state=configuredCompanion?.appPresentation(package:package) {
             favorite.isEnabled=true;favorite.title=state.favorite ? "Remove Favorite" : "Favorite"
             favorite.setAccessibilityLabel(state.favorite ? "Remove selected Android app from favorites" : "Favorite selected Android app")
-            export.isEnabled = !state.pending;export.state=state.exported ? .on : .off
+            export.isEnabled = !state.updating;export.state=state.exported ? .on : .off
             retryExport.isHidden = !state.pending
-            companionAppStatus.stringValue=state.pending ? "Spotlight selection is saved; Mac app creation is pending." : "Favorites are saved on this Mac. Spotlight availability follows the paired phone’s selection."
+            retryExport.isEnabled = !state.updating
+            companionAppStatus.stringValue=state.exportMessage ?? (state.pending ? "Mac app creation is pending. Choose Retry Mac App to try again." : "Favorites are saved on this Mac. Spotlight availability follows the paired phone’s selection.")
         } else {
             favorite.isEnabled=false;export.isEnabled=false;export.state = .off
             retryExport.isHidden=true
             companionAppStatus.stringValue="Pair the Android app in Devices to manage favorites and per-app Spotlight availability. Launching apps does not require pairing."
         }
         let sessionTotal=c.visibleSessions.count+c.visibleLaunchedApps.count
-        sessionCount.stringValue=sessionTotal == 0 ? "" : "\(sessionTotal) app windows"
+        switch sessionTotal {
+        case 0: sessionCount.stringValue = ""
+        case 1: sessionCount.stringValue = "1 app window"
+        default: sessionCount.stringValue = "\(sessionTotal) app windows"
+        }
         localSessionsHeight?.constant=sessionTotal == 0 ? 60 : min(320,max(110,CGFloat(sessionTotal)*100))
         c.status.toolTip=c.status.stringValue
+    }
+    func refreshSessionJournal() {
+        guard let controller else { return }
+        restore.isEnabled = !controller.restorableSessions.isEmpty && controller.restoreTask == nil && !controller.quitting
+        restore.title = controller.selectedDevice == nil ? "Restore Sessions for All Devices" : "Restore Previous Sessions"
+        let message = controller.sessionJournalMessage
+        sessionJournalNotice.stringValue = message ?? ""
+        sessionJournalRecovery.isHidden = message == nil
+        retrySessionJournal.isEnabled = controller.canRetrySessionJournal
     }
     static func sessionEmptyLabel()->NSView {
         let label=Self.label("No active sessions. Launch an app to open its own Mac window.",size:12,secondary:true)
         return label
     }
-    static func sessionCard(controller c:LauncherController,id:UUID,session:BridgeSession)->NSView {
+    private static func sessionIdentity(_ app: AndroidApplication, device: AndroidDevice, backend: String, showIdentity: Bool) -> (label: NSTextField?, target: String) {
+        guard showIdentity else { return (nil, app.name) }
+        let identifiers = "\(app.packageName) · \(device.serial)"
+        let identityLabel = label(identifiers, size: 11, secondary: true)
+        identityLabel.maximumNumberOfLines = 2
+        identityLabel.lineBreakMode = .byTruncatingMiddle
+        identityLabel.toolTip = identifiers
+        return (identityLabel, "\(app.name), \(app.packageName), \(device.serial), \(backend)")
+    }
+    static func sessionCard(controller c:LauncherController,id:UUID,session:BridgeSession,showIdentity:Bool)->NSView {
         let descriptor=session.descriptor
+        let presentation = LauncherSessionPresentation(controller: c, session: session)
         let name=label(descriptor.application.name,size:13,weight:.semibold);name.maximumNumberOfLines=1;name.lineBreakMode = .byTruncatingTail;name.toolTip=descriptor.application.name
-        let state=c.sessionStates[id] ?? "starting"
+        let state=presentation.state
         let stateLabel=label(state.capitalized,size:11,weight:.medium,secondary:true);stateLabel.setContentCompressionResistancePriority(.required,for:.horizontal)
         if state == "disconnected" {stateLabel.stringValue = "Waiting to reconnect"}
         if let display = session.appMovedToDisplay {stateLabel.stringValue = display == 0 ? "On phone" : "On another display"}
         if state == "running" {stateLabel.textColor = .systemGreen} else if state == "failed" || state == "disconnected" {stateLabel.textColor = .systemOrange}
         let top=NSStackView(views:[name,stateLabel]);top.spacing=12
-        let detail=label("\(descriptor.device.model.replacingOccurrences(of:"_",with:" ")) · \(descriptor.configuration.backend == .native ? "Native AppKit" : "scrcpy")",size:11,secondary:true);detail.maximumNumberOfLines=1;detail.lineBreakMode = .byTruncatingTail
+        let backend = descriptor.configuration.backend == .native ? "Native AppKit" : "scrcpy"
+        let identity = sessionIdentity(descriptor.application, device: descriptor.device, backend: backend, showIdentity: showIdentity)
+        let detail=label("\(descriptor.device.model.replacingOccurrences(of:"_",with:" ")) · \(backend)",size:11,secondary:true);detail.maximumNumberOfLines=1;detail.lineBreakMode = .byTruncatingTail
         let focus=ClosureButton(title:"Focus") { [weak c] in c?.focusSession(id) }
-        focus.isEnabled=session.appMovedToDisplay != nil || (descriptor.configuration.backend == .native ? (c.hosts[id] != nil && (session.state == .starting || session.state == .running)) : session.externalApplicationPID != nil)
-        var controls:[NSView]=[focus]
+        focus.isEnabled=presentation.focus
+        var controls=[focus]
         if session.appMovedToDisplay != nil {
             controls.append(ClosureButton(title:"Move to Mac") { [weak c] in c?.retry(id) })
         } else if session.state == .failed || session.state == .stopped {
             controls += [ClosureButton(title:"Retry") { [weak c] in c?.retry(id) },ClosureButton(title:descriptor.configuration.backend == .native ? "Try scrcpy" : "Try Native") { [weak c] in c?.retry(id,backend:descriptor.configuration.backend == .native ? .scrcpy : .native) }]
         }
-        controls += [ClosureButton(title:"Log") {NSWorkspace.shared.open(session.logURL)},ClosureButton(title:"Close") { [weak c] in c?.close(id) }]
+        let logs = ClosureButton(title: "Show Logs") { [weak c, weak session] in
+            guard let session else { return }
+            c?.revealSessionLogs(for: session)
+        }
+        logs.setAccessibilityHelp("Shows this session’s available logs in Finder.")
+        controls += [logs, ClosureButton(title:"Close") { [weak c] in c?.close(id) }]
+        for control in controls { control.setAccessibilityLabel("\(control.title), \(identity.target)") }
         let actions=NSStackView(views:controls);actions.spacing=8
         var rows:[NSView]=[top,detail]
-        if let reason=c.sessionErrors[id] {
+        if let label = identity.label { rows.append(label) }
+        if let reason=presentation.error {
             let error=label(String(reason.prefix(360)),size:11,secondary:true);error.maximumNumberOfLines=2;error.lineBreakMode = .byTruncatingTail
             rows.append(error)
+        } else if let progress=presentation.progress {
+            rows.append(label(progress,size:11,secondary:true))
         }
         rows.append(actions)
-        let card=Self.card(column(rows,spacing:6));card.toolTip=c.sessionErrors[id]
-        card.setAccessibilityLabel("\(descriptor.application.name), \(stateLabel.stringValue), \(descriptor.device.model)")
+        let card=Self.card(column(rows,spacing:6));card.toolTip=presentation.error ?? presentation.progress
+        card.setAccessibilityLabel("\(identity.target), \(stateLabel.stringValue), \(descriptor.device.model)")
         return card
     }
-    static func launchedAppCard(controller c:LauncherController,app:LaunchedDesktopApp)->NSView {
+    static func launchedAppCard(controller c:LauncherController,app:LaunchedDesktopApp,showIdentity:Bool)->NSView {
         let name=label(app.app.name,size:13,weight:.semibold)
         let phase=label(app.phase,size:11,secondary:true)
         if app.phase == "Running" {phase.textColor = .systemGreen}
-        let detail=label("\(app.device.model.replacingOccurrences(of:"_",with:" ")) · \(app.actualBackend == .native ? "Native AppKit" : "scrcpy")",size:11,secondary:true)
+        let backend = app.actualBackend == .native ? "Native AppKit" : "scrcpy"
+        let identity = sessionIdentity(app.app, device: app.device, backend: backend, showIdentity: showIdentity)
+        let detail=label("\(app.device.model.replacingOccurrences(of:"_",with:" ")) · \(backend)",size:11,secondary:true)
         let focus=ClosureButton(title:"Open App") { [weak c] in c?.focusLaunchedApp(app.process.owner.pid) }
         let close=ClosureButton(title:"Close App") { [weak c] in c?.closeLaunchedApp(app.process.owner.pid) }
+        focus.setAccessibilityLabel("\(focus.title), \(identity.target)")
+        close.setAccessibilityLabel("\(close.title), \(identity.target)")
         let actions=NSStackView(views:[focus,close]);actions.spacing=8
-        let content=column([name,phase,detail,actions],spacing:6)
-        return card(content)
+        var rows: [NSView] = [name, phase, detail]
+        if let label = identity.label { rows.append(label) }
+        rows.append(actions)
+        return card(column(rows,spacing:6))
     }
 }
 
@@ -427,12 +548,14 @@ import DroidAllyStreaming
 }
 
 struct LauncherSessionPresentation:Equatable {
-    let id:UUID,name:String,device:String,backend:String,state:String,error:String?
+    let id:UUID,name:String,device:String,backend:String,state:String,error:String?,progress:String?
     let retry:Bool,focus:Bool
     @MainActor init(controller:LauncherController,session:BridgeSession) {
         let descriptor=session.descriptor
         id=descriptor.id;name=descriptor.application.name;device=descriptor.device.model;backend=descriptor.configuration.backend.rawValue
         state=controller.sessionStates[id] ?? "starting";error=controller.sessionErrors[id]
+        progress = state == "starting" && descriptor.configuration.backend == .scrcpy && controller.hosts[id] == nil
+            ? session.startupProgress : nil
         retry=session.state == .failed || session.state == .stopped
         focus=session.appMovedToDisplay != nil || (descriptor.configuration.backend == .native ? (controller.hosts[id] != nil && (session.state == .starting || session.state == .running)) : session.externalApplicationPID != nil)
     }

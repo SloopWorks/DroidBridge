@@ -78,7 +78,11 @@ struct AppKitVerification {
         try await Task.sleep(nanoseconds:1_000_000_000)
         let log = try await adb(["logcat","-d","-s","DroidAllyProbe:I","*:S"])
         try log.write(to:root.appendingPathComponent("appkit-input.log"),atomically:true,encoding:.utf8)
-        guard log.contains("click=1"), log.contains("text=AppKitQA") else { throw BridgeError.message("NSWindow input missing Android receipts: \(log)") }
+        let clickReceipts = log.split(whereSeparator: \.isNewline).compactMap { line in
+            line.range(of: "click=1 display=").flatMap { Int(line[$0.upperBound...]) }
+        }
+        guard clickReceipts.count == 1, let probeDisplay = clickReceipts.first,
+              log.contains("text=AppKitQA display=\(probeDisplay)") else { throw BridgeError.message("NSWindow input missing Android receipts: \(log)") }
         let after = try capture(first,"appkit-probe-after.png")
         guard before != after else { throw BridgeError.message("Rendered view never changed") }
         for size in [NSSize(width:500,height:550), NSSize(width:700,height:400), NSSize(width:400,height:700), NSSize(width:640,height:440)] {
@@ -95,7 +99,11 @@ struct AppKitVerification {
         try await Task.sleep(nanoseconds:500_000_000)
         let resized = try await adb(["logcat","-d","-s","DroidAllyProbe:I","*:S"])
         try resized.write(to:root.appendingPathComponent("appkit-resized-input.log"),atomically:true,encoding:.utf8)
-        guard resized.contains("click=1") else { throw BridgeError.message("Input after AppKit resize failed") }
+        let resizedClicks = resized.split(whereSeparator: \.isNewline).filter { line in
+            line.hasSuffix("click=1 display=\(probeDisplay)") || line.hasSuffix("click=2 display=\(probeDisplay)")
+        }
+        // Android may keep or recreate the activity when its display resizes.
+        guard resizedClicks.count == 1 else { throw BridgeError.message("Input after AppKit resize failed: \(resized)") }
         _ = try capture(first,"appkit-probe-resized.png")
         let report = "Two distinct visible NSWindows; actual rendered PNGs unequal and changing.\nNSWindow mouse/key dispatch produced Android click/text receipts.\nNSWindow drag and Android scroll changed Settings content.\nStandard minimize/restore and rapid resize coalescing succeeded.\nNative frame sizes after resize: \(probe.metrics.width)x\(probe.metrics.height).\nProbe frames=\(probe.metrics.frames), Settings frames=\(settings.metrics.frames).\n"
         try report.write(to:root.appendingPathComponent("results.txt"),atomically:true,encoding:.utf8)

@@ -36,9 +36,34 @@ struct CompanionAppPresentation {
     let exported: Bool
     let favorite: Bool
     let pending: Bool
+    let updating: Bool
+    let exportMessage: String?
 }
 
 @MainActor final class CompanionWindowController: NSWindowController, NSWindowDelegate, NSTableViewDataSource, NSTableViewDelegate, NSSearchFieldDelegate {
+    private enum SetupAction {
+        case refreshDevices, selectDevice, wifi, install, open, pair, reconnect, checkSavedPairing, browseApps
+
+        var title: String {
+            switch self {
+            case .refreshDevices: return "Refresh Devices"
+            case .selectDevice: return "Choose Android Device…"
+            case .wifi: return "Connect over Wi-Fi…"
+            case .install: return "Install / Update Android Companion"
+            case .open: return "Open Android Companion"
+            case .pair: return "Pair Companion…"
+            case .reconnect: return "Connect Companion"
+            case .checkSavedPairing: return "Find Saved Pairing"
+            case .browseApps: return "Browse Android Apps"
+            }
+        }
+    }
+
+    private enum CompanionInstallation: Equatable {
+        case unchecked, checking, missing, installed, opened, unknown
+    }
+
+    private static let companionPackage = "com.sloopworks.droidally"
     private let adapter: CompanionDesktopAdapter
     private let embedded: Bool
     private let contentRoot = LauncherBackground()
@@ -46,7 +71,22 @@ struct CompanionAppPresentation {
     private var activePage: CompanionPage?
     private var hostSerial: String?
     private var managingSavedPairing = false
-    private var phoneHeader: NSStackView?
+    private var setupSerial: String?
+    private var companionInstallation = CompanionInstallation.unchecked
+    private var setupProbe: Task<Void, Never>?
+    private var primarySetupAction: SetupAction?
+    private var alternativeSetupButtons: [SetupAction: NSButton] = [:]
+    private var alternativeSetupRows: [NSStackView] = []
+    private lazy var primarySetupButton = button("") { [weak self] in
+        guard let self, let action = self.primarySetupAction else { return }
+        self.performSetupAction(action)
+    }
+    private lazy var setupHeading = label("", heading: true)
+    private lazy var setupInstructions = label("")
+    private lazy var trustInstructions = label("")
+    private lazy var disconnectCompanionButton = button("Disconnect Companion") { [weak self] in self?.disconnectCompanion() }
+    private lazy var forgetPairingButton = button("Forget Pairing on This Mac…") { [weak self] in self?.forgetPairing() }
+    private lazy var refreshTrustsButton = button("Refresh Trusted Macs") { [weak self] in self?.loadTrusts() }
     private var deviceSettingsContent: NSStackView?
     private var taskButtons: [CompanionTaskCommand: NSButton] = [:]
     private weak var deviceSettingsHeader: NSView?
@@ -65,17 +105,54 @@ struct CompanionAppPresentation {
     private let hostRegistration = NSTextField(wrappingLabelWithString: "")
     private var presentedPendingPairings: [CompanionDesktopPendingPairing] = []
     private let transferStatus = NSTextField(wrappingLabelWithString: "Files are limited to 50 MiB and verified by SHA-256. Received content is never opened automatically.")
+    private lazy var handoffAvailability = label("")
+    private lazy var cancelTransferButton = button("Cancel Transfer") { [weak self] in self?.transfers.cancel() }
+    private lazy var retryConfirmationButton = button("Retry File Confirmation") { [weak self] in
+        guard let self else { return }
+        self.transfers.retryConfirmation(for: self.phone)
+    }
+    private lazy var dismissConfirmationButton = button("Dismiss File Confirmation") { [weak self] in self?.transfers.dismissConfirmation() }
+    private lazy var revealFileButton = button("Reveal Saved File") { [weak self] in self?.transfers.revealSavedFile() }
+    private lazy var clearInboxButton = button("Clear Inbox…") { [weak self] in self?.clearInbox() }
     private let outgoing = NSTextView()
     private let profile = NSPopUpButton()
+    private lazy var performanceAvailability = label("")
+    private lazy var applyProfileButton = button("Apply to New App Windows") { [weak self] in self?.setProfile() }
+    private lazy var refreshHealthButton = button("Refresh Battery, Thermal and Network Status") { [weak self] in self?.loadDiagnostics() }
     private let diagnostics = NSTextView()
-    private let health = NSTextField(wrappingLabelWithString: "Battery, charging, thermal and network status: unknown. Refresh to request a current observation.")
+    private lazy var diagnosticsAvailability = label("")
+    private let diagnosticsScroll = NSScrollView()
+    private static let unknownHealthStatus = "Battery, charging, thermal and network status: unknown."
+    private let health = NSTextField(wrappingLabelWithString: CompanionWindowController.unknownHealthStatus)
     private let notificationOptIn = NSButton(checkboxWithTitle: "Mirror permitted phone notifications", target: nil, action: nil)
     private let notificationFilters = NSTextField(string: "")
     private let notificationSearch = NSSearchField(), notificationTable = NSTableView()
     private var notificationSelection = Set<String>(), notificationApps: [CompanionApp] = []
-    private let notificationStatus = NSTextField(wrappingLabelWithString: "Off until you explicitly enable mirroring and grant Android notification access. Phone permissions remain separate from pairing.")
+    private let notificationStatus = NSTextField(wrappingLabelWithString: "")
+    private lazy var reloadNotificationSettings = button("Reload Saved Settings") { [weak self] in self?.refreshNotificationPolicy(force: true) }
+    private lazy var applyNotificationSettings = button("Apply Notification Settings") { [weak self] in self?.setNotifications() }
+    private lazy var resetNotificationDraft = button("Discard Changes") { [weak self] in self?.discardNotificationDraft() }
+    private var notificationEditor: NSStackView?
+    private var notificationPolicy: CompanionNotificationPolicy?
+    private var notificationDraftBase: CompanionNotificationPolicy?
+    private var notificationDraftPackages: [String]? = []
+    private var notificationPolicyTask: Task<Void, Never>?
+    private var notificationOperation = UUID()
+    private var notificationReadAfter = -Double.infinity
+    private var notificationEvidenceReadAfter = -Double.infinity
+    private var notificationReadFailed = false
+    private var notificationIsSaving = false
+    private var notificationSaveNotice: String?
     private let notificationItems = NSStackView()
-    private let delivery = NSTextField(wrappingLabelWithString: "Get the versioned Mac installer from the official DroidAlly releases page. Install on the Mac, then pair; the phone cannot install macOS software.")
+    private let notificationActionStatus = NSTextField(wrappingLabelWithString: "")
+    private var notificationActionButtons: [(button: NSButton, package: String)] = []
+    private let macNotificationPermission: MacNotificationPermissionView
+    private static let releasePrompt = "Refresh to see the current version, system requirements and installer details."
+    private let delivery = NSTextField(wrappingLabelWithString: CompanionWindowController.releasePrompt)
+    private let releaseActionStatus = NSTextField(wrappingLabelWithString: "")
+    private let openReleaseURL: @MainActor (URL) -> Bool
+    private let copyReleaseText: @MainActor (String) -> Bool
+    private var releaseTask: Task<Void, Never>?
     private var downloadURL: URL?
     private var downloadButton: NSButton?, copyDownloadButton: NSButton?
     private let progress = NSProgressIndicator()
@@ -83,6 +160,7 @@ struct CompanionAppPresentation {
     private var apps: [CompanionApp] = [], filtered: [CompanionApp] = []
     private var selection: [String: Bool] = [:]
     private var pendingExports = Set<String>()
+    private var lastExportUpdate: (package: String, message: String, running: Bool)?
     private var icons: [String: NSImage] = [:], iconTasks: [String: Task<Void, Never>] = [:]
     private var iconQueue: [(String, String)] = []
     private var action: Task<Void, Never>?, refresh: Task<Void, Never>?, catalogTask: Task<Void, Never>?, pairingTask: Task<Void, Never>?
@@ -90,9 +168,12 @@ struct CompanionAppPresentation {
     private var presentedCatalogOrigin: String?
     private var catalogToken = UUID(), changingPhone = false, stopped = false
     private var items: [[String: CompanionJSON]] = []
+    private var saveReceivedFileButtons: [NSButton] = []
     private var inboxToken = UUID()
     private var inboxLoadingToken: UUID?
+    private var inboxReadToken: UUID?
     private var mirrorShown = Set<String>()
+    private var mirrorInFlight = Set<String>()
     private var lastInboxMS = -Double.infinity
     private var presentedDevices: [CompanionDesktopDevice] = []
     private var presentedADBDevices: [AndroidDevice] = []
@@ -102,10 +183,8 @@ struct CompanionAppPresentation {
     private var presentedNotificationTrust: String?
     private var favoritePackages = Set<String>()
     private lazy var transfers = CompanionTransfers(broker: adapter.broker)
-    private let authorizeNotifications: @MainActor () async throws -> Bool
     private var notificationIntent = UUID()
     private var actionToken = UUID(), windowClosed = false
-    private let notificationsDenied: @MainActor () async -> Bool
     private let notificationsAuthorized: @MainActor () async -> Bool
     private let postNotification: @MainActor (UNNotificationRequest) async throws -> Void
     private let removeNotifications: @MainActor ([String]) -> Void
@@ -114,24 +193,32 @@ struct CompanionAppPresentation {
         try await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound])
     }, notificationsAuthorized: @escaping @MainActor () async -> Bool = {
         await UNUserNotificationCenter.current().notificationSettings().authorizationStatus == .authorized
-    }, notificationsDenied: @escaping @MainActor () async -> Bool = {
-        await UNUserNotificationCenter.current().notificationSettings().authorizationStatus == .denied
     }, postNotification: @escaping @MainActor (UNNotificationRequest) async throws -> Void = {
         try await UNUserNotificationCenter.current().add($0)
     }, removeNotifications: @escaping @MainActor ([String]) -> Void = {
         UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: $0)
         UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: $0)
+    }, openReleaseURL: @escaping @MainActor (URL) -> Bool = {
+        NSWorkspace.shared.open($0)
+    }, copyReleaseText: @escaping @MainActor (String) -> Bool = {
+        NSPasteboard.general.clearContents()
+        return NSPasteboard.general.setString($0, forType: .string)
     }) {
         self.adapter = adapter; self.embedded = embedded
-        self.authorizeNotifications = authorizeNotifications
-        self.notificationsAuthorized = notificationsAuthorized; self.notificationsDenied = notificationsDenied; self.postNotification = postNotification; self.removeNotifications = removeNotifications
+        self.openReleaseURL = openReleaseURL; self.copyReleaseText = copyReleaseText
+        self.macNotificationPermission = MacNotificationPermissionView(requestAuthorization: authorizeNotifications)
+        self.notificationsAuthorized = notificationsAuthorized; self.postNotification = postNotification; self.removeNotifications = removeNotifications
         let window: NSWindow? = embedded ? nil : NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 760), styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
         window?.title = "DroidAlly Companion"; window?.contentMinSize = NSSize(width: 700, height: 570); window?.isReleasedWhenClosed = false; window?.center()
         window?.contentView = contentRoot
         super.init(window: window)
         window?.delegate = self
         build()
-        transfers.onChange = { [weak self] in guard let self else { return }; self.transferStatus.stringValue = self.transfers.message }
+        transfers.onChange = { [weak self] in
+            guard let self else { return }
+            self.transferStatus.stringValue = self.transfers.message
+            self.updateTransferButtons()
+        }
         adapter.onChange = { [weak self] in self?.refreshState() }
         refresh = Task { [weak self] in
             while !Task.isCancelled {
@@ -143,7 +230,12 @@ struct CompanionAppPresentation {
         refreshState()
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) unavailable") }
-    override func showWindow(_ sender: Any?) { windowClosed = false; super.showWindow(sender); adapter.catalogVisibilityChanged() }
+    override func showWindow(_ sender: Any?) {
+        windowClosed = false; super.showWindow(sender); adapter.catalogVisibilityChanged()
+        if !embedded { macNotificationPermission.setActive(tabs.selectedTabViewItem?.identifier as? String == "Notifications") }
+        refreshState()
+        refreshNotificationPolicy()
+    }
     private var surfaceVisible: Bool {
         let owner = embedded ? hostWindow : window
         return !stopped && !windowClosed && owner?.isVisible == true && owner?.isMiniaturized != true && (!embedded || activePage != nil)
@@ -155,26 +247,33 @@ struct CompanionAppPresentation {
     /// Embedded mode never allocates or presents another NSWindow.
     func embeddedView(for page: CompanionPage) -> NSView {
         selectPage(CompanionPage.allCases.firstIndex(of: page) ?? 0)
-        phoneHeader?.isHidden = embedded && page != .connection
         return contentRoot
     }
     func setHostContext(window: NSWindow?, activePage: CompanionPage?, selectedSerial: String?) {
         guard embedded else { return }
         let changedSelection = hostSerial != selectedSerial
         let leavingPage = self.activePage != activePage
+        let leavingConnection = self.activePage == .connection && activePage != .connection
         hostWindow = window; self.activePage = activePage; hostSerial = selectedSerial
         windowClosed = false
-        if changedSelection || (managingSavedPairing && activePage != .connection) {
-            managingSavedPairing = false
+        macNotificationPermission.setActive(activePage == .notifications && window?.isVisible == true)
+        if changedSelection || leavingConnection {
             notificationIntent = UUID(); actionToken = UUID()
             action?.cancel(); action = nil; pairingTask?.cancel(); progress.stopAnimation(nil)
+            status.stringValue = ""
+        }
+        if changedSelection || (managingSavedPairing && leavingConnection) {
+            managingSavedPairing = false
             selectedID = selectedSerial.flatMap { adapter.device(for: $0)?.id }
             clearPhoneContent()
         }
         // The scanner stays pinned to its original serial through transport changes.
         if leavingPage {
             notificationIntent = UUID()
+            if activePage == .notifications { notificationReadAfter = -.infinity }
             if activePage != .connection { scanner?.close() }
+            resetSetupProbe()
+            if activePage == .connection { status.stringValue = "" }
         }
         refreshState(); adapter.catalogVisibilityChanged()
     }
@@ -184,7 +283,9 @@ struct CompanionAppPresentation {
     }
     func appPresentation(package: String) -> CompanionAppPresentation? {
         guard let app = apps.first(where: { $0.packageName == package }) else { return nil }
-        return .init(exported: selection[package] ?? app.exportToMac ?? true, favorite: favoritePackages.contains(package), pending: pendingExports.contains(package))
+        let update = lastExportUpdate?.package == package ? lastExportUpdate : nil
+        return .init(exported: selection[package] ?? app.exportToMac ?? true, favorite: favoritePackages.contains(package),
+                     pending: pendingExports.contains(package), updating: update?.running == true, exportMessage: update?.message)
     }
     func setAppExport(package: String, selected: Bool) {
         guard let app = apps.first(where: { $0.packageName == package }) else { return }
@@ -216,23 +317,124 @@ struct CompanionAppPresentation {
     }
     private func updateTaskButtonEnablement() {
         let idle = !stopped && action == nil
+        renderDeviceSetup(idle: idle && pairingTask == nil)
         let online = phone?.paired == true && phone?.connected == true
+        let unavailable = companionUnavailableMessage
+        let hasDiagnosticReport = !diagnostics.string.isEmpty
+        let waitForAction = idle ? nil : "Wait for the current action to finish."
+        let refreshDiagnosticsIssue = unavailable ?? waitForAction
+        let exportDiagnosticsIssue = hasDiagnosticReport ? waitForAction : (refreshDiagnosticsIssue ?? "Choose Refresh Diagnostics before exporting.")
         for (command, button) in taskButtons {
             switch command {
-            case .refreshRelease: button.isEnabled = idle
-            case .exportDiagnostics: button.isEnabled = idle && !diagnostics.string.isEmpty
-            case .refreshInbox, .refreshNotifications: button.isEnabled = idle && online && inboxLoadingToken != inboxToken
-            default: button.isEnabled = idle && online
+            case .refreshRelease: button.isEnabled = !stopped && releaseTask == nil
+            case .refreshDiagnostics, .exportDiagnostics:
+                let issue = command == .refreshDiagnostics ? refreshDiagnosticsIssue : exportDiagnosticsIssue
+                button.isEnabled = issue == nil
+                button.toolTip = issue
+                button.setAccessibilityHelp(issue)
+            case .refreshInbox: button.isEnabled = idle && phone?.paired == true && inboxLoadingToken != inboxToken
+            case .refreshNotifications: button.isEnabled = idle && online && inboxLoadingToken != inboxToken
+            case .sendText, .sendWebLink, .sendClipboard:
+                let issue = handoffCapabilityIssue(command == .sendClipboard ? "clipboard" : "share")
+                button.isEnabled = idle && issue == nil
+                button.toolTip = issue
+                button.setAccessibilityHelp(issue)
+            case .sendFile: break
             }
         }
+        clearInboxButton.isEnabled = idle && phone?.paired == true && !items.isEmpty && inboxLoadingToken != inboxToken
+        updateNotificationActionButtons()
+        updateTransferButtons()
+        let diagnosticsMessage: String?
+        if let unavailable {
+            diagnosticsMessage = hasDiagnosticReport ? unavailable + " You can still export the last report from this pairing." : unavailable
+        } else {
+            diagnosticsMessage = hasDiagnosticReport || !idle ? nil : "Choose Refresh Diagnostics to collect a report from the connected Android phone."
+        }
+        diagnosticsAvailability.stringValue = diagnosticsMessage ?? ""
+        diagnosticsAvailability.isHidden = diagnosticsMessage == nil
+        diagnosticsScroll.isHidden = !hasDiagnosticReport
+        let handoffIssue: String?
+        if phone?.paired == true, phone?.connected == false, let unavailable {
+            handoffIssue = unavailable + " You can still read items already received on this Mac."
+        } else if let unavailable {
+            handoffIssue = unavailable
+        } else {
+            let supportsHandoff = ["share", "clipboard", "files"].allSatisfy { phone?.capabilities.contains($0) == true }
+            handoffIssue = supportsHandoff ? nil : "Update DroidAlly on your Android phone to use unavailable Handoff actions."
+        }
+        handoffAvailability.stringValue = handoffIssue ?? ""
+        handoffAvailability.isHidden = handoffIssue == nil
+        let profileIssue = unavailable ?? (phone?.capabilities.contains("profiles") == true ? nil : "Update DroidAlly on your Android phone to use quality and power profiles.")
+        performanceAvailability.stringValue = profileIssue ?? ""
+        performanceAvailability.isHidden = profileIssue == nil
+        profile.isEnabled = idle && profileIssue == nil
+        applyProfileButton.isEnabled = profile.isEnabled
+        refreshHealthButton.isEnabled = idle && online
+        refreshHealthButton.toolTip = unavailable
+        refreshHealthButton.setAccessibilityHelp(unavailable)
+    }
+    private func handoffCapabilityIssue(_ capability: String) -> String? {
+        companionUnavailableMessage ?? (phone?.capabilities.contains(capability) == true ? nil : "Update DroidAlly on the Android phone to use this Handoff action.")
+    }
+    private var fileTransferBlocker: String? {
+        if let issue = handoffCapabilityIssue("files") { return issue }
+        if action != nil || transfers.running { return "Wait for the current action to finish." }
+        if transfers.confirmationPending { return "Retry or dismiss the pending file confirmation first." }
+        return nil
+    }
+    private var canStartFileTransfer: Bool { !stopped && fileTransferBlocker == nil }
+    private func updateTransferButtons() {
+        let blocker = fileTransferBlocker
+        for button in [taskButtons[.sendFile]].compactMap({ $0 }) + saveReceivedFileButtons {
+            button.isEnabled = !stopped && blocker == nil
+            button.toolTip = blocker
+            button.setAccessibilityHelp(blocker)
+        }
+        cancelTransferButton.isEnabled = !stopped && transfers.canCancel
+        let canResolve = !stopped && transfers.confirmationPending && !transfers.running
+        let retryHelp = transfers.confirmationRetryHelp(for: phone)
+        retryConfirmationButton.isEnabled = canResolve && retryHelp == nil
+        retryConfirmationButton.toolTip = retryHelp
+        retryConfirmationButton.setAccessibilityHelp(retryHelp)
+        dismissConfirmationButton.isEnabled = canResolve
+        dismissConfirmationButton.isHidden = !transfers.confirmationPending
+        revealFileButton.isEnabled = !stopped && transfers.savedDestination != nil
     }
     func windowWillClose(_ notification: Notification) {
         windowClosed = true; notificationIntent = UUID(); actionToken = UUID(); inboxToken = UUID()
+        resetNotificationPolicy(clearDraft: true)
+        macNotificationPermission.setActive(false)
+        resetSetupProbe()
+        if lastExportUpdate?.running == true {
+            lastExportUpdate = nil
+            onCatalogChange?()
+        }
+        if releaseTask != nil {
+            releaseTask?.cancel()
+            releaseTask = nil
+            delivery.stringValue = Self.releasePrompt
+        }
         action?.cancel(); action = nil; pairingTask?.cancel(); scanner?.close(); progress.stopAnimation(nil); adapter.catalogVisibilityChanged()
     }
     private var phone: CompanionDesktopDevice? { adapter.devices.first { $0.id == selectedID } }
+    private var companionUnavailableMessage: String? {
+        let section = embedded ? "Devices" : "Connection"
+        guard let phone, phone.paired else { return "Pair your Android phone in \(section) to use its DroidAlly companion features." }
+        guard phone.connected else { return "Open DroidAlly on your Android phone, then reconnect it in \(section)." }
+        return nil
+    }
     private var localDefaults: UserDefaults { CompanionQAScope.current.flatMap { UserDefaults(suiteName: "com.sloopworks.droidally.qa.\($0.serviceSuffix)") } ?? .standard }
     private var serial: String? { embedded ? hostSerial : adbDevices.selectedItem?.representedObject as? String ?? adapter.launcher?.selectedDevice?.serial }
+    private var setupDevice: AndroidDevice? { adapter.launcher?.devices.first { $0.serial == serial } }
+    private var readySetupDevice: AndroidDevice? {
+        guard let setupDevice, setupDevice.state == "device",
+              adapter.launcher?.readySerials.contains(setupDevice.serial) == true else { return nil }
+        return setupDevice
+    }
+    private var setupPageVisible: Bool {
+        surfaceVisible && (embedded ? activePage == .connection : tabs.selectedTabViewItem?.identifier as? String == "Connection")
+    }
     private func label(_ text: String, heading: Bool = false) -> NSTextField { let field = NSTextField(wrappingLabelWithString: text); field.font = .systemFont(ofSize: heading ? 16 : 12, weight: heading ? .semibold : .regular); return field }
     private func column(_ views: [NSView]) -> NSStackView { let stack = NSStackView(views: views); stack.orientation = .vertical; stack.alignment = .leading; stack.spacing = 14; return stack }
     private func row(_ views: [NSView]) -> NSStackView { let stack = NSStackView(views: views); stack.spacing = 8; stack.alignment = .centerY; return stack }
@@ -255,16 +457,30 @@ struct CompanionAppPresentation {
         let nav = button(short) { [weak self] in self?.selectPage(index) }; nav.setButtonType(.pushOnPushOff); nav.state = index == 0 ? .on : .off; nav.setAccessibilityLabel("Companion section \(title)"); nav.toolTip = title
         navigationButtons.append(nav); navigation.addArrangedSubview(nav)
     }
-    private func selectPage(_ index: Int) { tabs.selectTabViewItem(at: index); for (i, button) in navigationButtons.enumerated() { button.state = i == index ? .on : .off } }
+    private func selectPage(_ index: Int) {
+        tabs.selectTabViewItem(at: index)
+        for (i, button) in navigationButtons.enumerated() { button.state = i == index ? .on : .off }
+        let page = CompanionPage.allCases[index]
+        detail.isHidden = page == .connection || (embedded && page == .delivery)
+        status.isHidden = embedded && page == .delivery
+        if !embedded {
+            let notifications = page == .notifications
+            macNotificationPermission.setActive(notifications && surfaceVisible)
+            if notifications { refreshNotificationPolicy(force: true) }
+            updateSetupProbe()
+        }
+    }
     private func build() {
         tabs.tabViewType = .noTabsNoBorder
         navigation.spacing = 5; navigation.distribution = .fillEqually
         phones.target = self; phones.action = #selector(phoneChanged); phones.setAccessibilityLabel(embedded ? "Saved phone pairing to manage" : "Paired companion phone")
         adbDevices.setAccessibilityLabel("ADB device for companion setup")
+        adbDevices.target = self; adbDevices.action = #selector(setupDeviceChanged)
         status.maximumNumberOfLines = 4; status.lineBreakMode = .byWordWrapping; status.isSelectable = true; status.setAccessibilityLabel("Companion action result")
         detail.maximumNumberOfLines = 3; detail.textColor = .secondaryLabelColor
         progress.isIndeterminate = true; progress.style = .spinning; progress.isDisplayedWhenStopped = false; progress.controlSize = .small
-        let header = row([label(embedded ? "Saved pairing" : "Phone", heading: true), phones, progress, button("Refresh") { [weak self] in self?.run("Refreshing connection…") { [weak self] in try await self?.adapter.refreshStatus(); return "Connection status refreshed." } }]); phoneHeader = header
+        let header = row(embedded ? [] : [label("Phone", heading: true), phones, progress])
+        header.isHidden = embedded
         navigation.isHidden = embedded
         adbDevices.isHidden = embedded
         let content = column([header, detail, status, navigation, tabs]); content.translatesAutoresizingMaskIntoConstraints = false; contentRoot.addSubview(content)
@@ -273,21 +489,163 @@ struct CompanionAppPresentation {
         buildConnection(); buildApps(); buildSessions(); buildHandoff(); buildNotifications(); buildPerformance(); buildDiagnostics(); buildDelivery()
     }
     private func buildConnection() {
-        let connect = button("Connect Companion") { [weak self] in self?.connect() }
-        let pair = button("Pair Companion…") { [weak self] in self?.showPairing() }
-        let wifi = button("Connect over Wi-Fi…") { [weak self] in self?.showWireless() }
-        wifi.isEnabled = adapter.launcher?.isWrapper == false
-        let install = button("Install / Update Android Companion") { [weak self] in self?.installCompanion() }
-        let open = button("Open Android Companion") { [weak self] in self?.openAndroidCompanion() }
-        let retry = button("Retry") { [weak self] in self?.connect() }
-        let disconnect = button("Disconnect Companion") { [weak self] in self?.deviceAction("disconnect", message: "Companion disconnected. Android app windows continue independently.") }
-        let forget = button("Forget Pairing on This Mac…") { [weak self] in self?.forgetPairing() }
+        for action in [SetupAction.install, .open, .pair, .checkSavedPairing, .wifi] {
+            alternativeSetupButtons[action] = button(action.title) { [weak self] in self?.performSetupAction(action) }
+        }
+        primarySetupButton.controlSize = .large
+        primarySetupButton.bezelColor = .controlAccentColor
+        primarySetupButton.setAccessibilityIdentifier("devices.setup.primary")
+        setupInstructions.setAccessibilityIdentifier("devices.setup.instructions")
+        trustInstructions.setAccessibilityIdentifier("devices.pairing.instructions")
         let retryHost = button("Retry Mac Launch Registration") { [weak self] in self?.adapter.retryHostRegistration() }
         retryHost.isEnabled = adapter.launcher?.isWrapper == false && Bundle.main.bundleURL.pathExtension == "app"
+        let separator = NSBox(); separator.boxType = .separator
+        let registrationSeparator = NSBox(); registrationSeparator.boxType = .separator
         pendingPairings.orientation = .vertical; pendingPairings.alignment = .leading; pendingPairings.spacing = 10
         hostRegistration.setAccessibilityLabel("Mac phone-launch registration")
-        let content = column([label("Two permissions, one local connection", heading: true), label(embedded ? "USB or Android's paired wireless debugging authorizes the Android device selected in the toolbar. Install, Open, Connect and Pair always use that device. Saved pairing above selects whose trust you manage, including an offline phone; it does not change the setup device. Companion pairing separately authorizes app catalog, sharing and phone dashboard access." : "USB or Android's paired wireless debugging authorizes ADB. Companion pairing separately authorizes this Mac's app catalog, handoff and phone dashboard. Select its authorized ADB device, install/open the companion if needed, then start its connection service on the phone."), adbDevices, row([install, open]), row([connect, pair, wifi]), row([retry, disconnect]), forget, hostRegistration, retryHost, pendingPairings, label("Trusted Macs", heading: true), button("Refresh Trusted Macs") { [weak self] in self?.loadTrusts() }, trusts, label("If no ADB device appears: enable Developer options and USB debugging on Android, connect USB, unlock the phone and accept its debugging prompt. The companion QR code only grants companion access. For wireless debugging, use Connect over Wi-Fi. Revoke an untrusted Mac from either companion UI. If a local credential becomes unreadable after an unsigned update, use Forget Pairing on This Mac, remove the old trust on the phone, and pair with a fresh link.")])
+        alternativeSetupRows = [
+            row([.install, .open, .pair].compactMap { alternativeSetupButtons[$0] }),
+            row([.checkSavedPairing, .wifi].compactMap { alternativeSetupButtons[$0] })
+        ]
+        let content = column([
+            setupHeading, setupInstructions, adbDevices, row(embedded ? [primarySetupButton, progress] : [primarySetupButton]), pendingPairings
+        ] + alternativeSetupRows + [separator,
+            label("Saved Pairings", heading: true)
+        ] + (embedded ? [row([label("Manage pairing"), phones])] : []) + [
+            trustInstructions, row([refreshTrustsButton, disconnectCompanionButton, forgetPairingButton]), trusts,
+            registrationSeparator, label("Launch from Android", heading: true), hostRegistration, row([retryHost])
+        ])
         page("Connection", content)
+    }
+    private func setupPresentation() -> (heading: String, instructions: String, primary: SetupAction?, alternatives: Set<SetupAction>) {
+        let network: Set<SetupAction> = adapter.launcher?.isWrapper == false ? [.wifi] : []
+        guard let device = setupDevice else {
+            if adapter.launcher?.devices.isEmpty == false {
+                return ("Choose an Android device", "Select the phone or emulator you want to use. You can manage previously saved pairings below.", .selectDevice, network)
+            }
+            return ("Connect an Android device", "Enable USB debugging in Android Developer options, connect with a USB data cable, and unlock the phone. Approve the debugging prompt, then refresh. You can also connect with Android Wireless debugging.", .refreshDevices, network)
+        }
+        if device.state == "unauthorized" {
+            return ("Approve USB debugging on Android", "Unlock \(device.model) and tap Allow in Android’s USB debugging prompt. If the prompt is missing, reconnect the USB cable, then refresh.", .refreshDevices, network)
+        }
+        if device.state != "device" {
+            return ("Reconnect \(device.model)", "Reconnect the USB data cable or check Wireless debugging on Android, then refresh.", .refreshDevices, network)
+        }
+        if readySetupDevice == nil {
+            return ("Waiting for Android to start", "When \(device.model) finishes starting, unlock it and refresh.", .refreshDevices, network)
+        }
+        let saved = adapter.device(for: device.serial)
+        if saved?.paired == true, saved?.connected == true {
+            return ("\(device.model) is connected", "Browse Android apps. The companion also enables Handoff, notifications, and launch requests from the phone.", .browseApps, network.union([.open, .install]))
+        }
+        if adapter.pendingPairings.contains(where: { $0.serial == device.serial }) {
+            return ("Finish the approved pairing", "Android already approved this Mac. Use Finish Approved Pairing below to complete setup.", nil, network)
+        }
+        switch companionInstallation {
+        case .unchecked, .checking:
+            return ("Checking for the Android companion", "You can launch apps in Apps once Android is ready. Pairing adds Handoff and notification sharing.", nil, network)
+        case .missing:
+            return ("Install the Android companion", "Install DroidAlly on \(device.model) for Handoff and notification sharing. You can already launch Android apps from Apps.", .install, network)
+        case .installed, .opened, .unknown: break
+        }
+        if let saved, saved.paired {
+            if let error = saved.error, ["re_pair_required", "credential_unavailable", "trust_changed", "identity_mismatch", "server_pin_mismatch"].contains(error) {
+                return ("This pairing needs repair", "Under Saved Pairings choose \(saved.name), then choose Forget Pairing on This Mac. Remove this Mac from Trusted Macs on Android, then pair again.", nil, network.union([.open]))
+            }
+            return ("Reconnect the Android companion", "Open DroidAlly on \(device.model) and tap Start connection service if it’s shown. Then choose Connect Companion to use the saved pairing.", .reconnect, network.union([.install, .open]))
+        }
+        let savedElsewhere: Set<SetupAction> = adapter.devices.contains(where: \.paired) ? [.checkSavedPairing] : []
+        let alternatives = network.union(savedElsewhere).union([.install])
+        if companionInstallation == .opened {
+            return ("Pair this Mac", "In DroidAlly on \(device.model), tap Start connection service if shown, then Pair a new Mac. Choose Pair Companion here to use the QR code or pairing link.", .pair, alternatives.union([.open]))
+        }
+        let instructions = companionInstallation == .unknown
+            ? "The Mac couldn’t check whether DroidAlly is installed. Try Open Android Companion to check, or choose Install / Update Android Companion. If a pairing code is already displayed on Android, choose Pair Companion."
+            : "Open DroidAlly on \(device.model), then tap Start connection service and Pair a new Mac. If a pairing code is already displayed, choose Pair Companion."
+        return ("Open DroidAlly on Android", instructions, .open, alternatives.union([.pair]))
+    }
+    private func renderDeviceSetup(idle: Bool) {
+        let state = setupPresentation()
+        if setupHeading.stringValue != state.heading { setupHeading.stringValue = state.heading }
+        if setupInstructions.stringValue != state.instructions { setupInstructions.stringValue = state.instructions }
+        primarySetupAction = state.primary
+        let title = state.primary?.title ?? ""
+        if primarySetupButton.title != title { primarySetupButton.title = title }
+        primarySetupButton.isHidden = state.primary == nil
+        primarySetupButton.isEnabled = idle && state.primary != nil
+        for (action, button) in alternativeSetupButtons {
+            button.isHidden = !state.alternatives.contains(action)
+            button.isEnabled = idle
+        }
+        for row in alternativeSetupRows { row.isHidden = row.arrangedSubviews.allSatisfy(\.isHidden) }
+        let isPaired = phone?.paired == true
+        let isConnected = isPaired && phone?.connected == true
+        phones.isEnabled = idle && phones.numberOfItems > 0
+        refreshTrustsButton.isEnabled = idle && isConnected
+        disconnectCompanionButton.isEnabled = idle && isConnected
+        forgetPairingButton.isEnabled = idle && isPaired
+        let trustMessage = phone.map { saved in
+            if !saved.paired { return "Choose a saved pairing to manage it." }
+            return saved.connected
+                ? "\(saved.name) is connected. Refresh Trusted Macs to review phone access."
+                : "\(saved.name) is offline. Select it in the toolbar and connect its companion to review Trusted Macs. You can forget this Mac’s saved pairing while the phone is offline."
+        } ?? (phones.numberOfItems == 0 ? "Paired phones will appear here." : "Choose a saved pairing to manage it. Device setup continues to use the phone selected in the toolbar.")
+        if trustInstructions.stringValue != trustMessage { trustInstructions.stringValue = trustMessage }
+    }
+    private func performSetupAction(_ action: SetupAction) {
+        guard setupPageVisible, self.action == nil, pairingTask == nil else { return }
+        let state = setupPresentation()
+        guard action == state.primary || state.alternatives.contains(action) else { return }
+        switch action {
+        case .refreshDevices: adapter.launcher?.refreshAction()
+        case .selectDevice:
+            if embedded { adapter.launcher?.devicePicker.performClick(nil) }
+            else { adbDevices.performClick(nil) }
+        case .wifi: showWireless()
+        case .install: installCompanion()
+        case .open: openAndroidCompanion()
+        case .pair: showPairing()
+        case .reconnect, .checkSavedPairing: connect()
+        case .browseApps:
+            if embedded { adapter.launcher?.showWorkspace(.apps) }
+            else { selectPage(CompanionPage.allCases.firstIndex(of: .apps) ?? 1) }
+        }
+    }
+    private func resetSetupProbe() {
+        setupProbe?.cancel()
+        setupProbe = nil
+        setupSerial = nil
+        companionInstallation = .unchecked
+    }
+    private func updateSetupProbe() {
+        guard setupPageVisible, let device = readySetupDevice, let adb = adapter.launcher?.toolchain.adb else {
+            resetSetupProbe()
+            return
+        }
+        if setupSerial != device.serial {
+            resetSetupProbe()
+            setupSerial = device.serial
+        }
+        let saved = adapter.device(for: device.serial)
+        guard companionInstallation == .unchecked, saved?.connected != true else { return }
+        companionInstallation = .checking
+        let serial = device.serial
+        setupProbe = Task { [weak self] in
+            let availability: CompanionInstallation
+            do {
+                try AndroidDiscovery.validateSerial(serial)
+                let result = try await ProcessRunner.run(adb, arguments: ["-s", serial, "shell", "cmd", "package", "list", "packages", "--user", "current", Self.companionPackage], timeout: 8)
+                let packages = result.output.split(whereSeparator: \.isNewline).filter { $0.hasPrefix("package:") }
+                if packages.contains("package:\(Self.companionPackage)") { availability = .installed }
+                else if !packages.isEmpty || result.output.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { availability = .missing }
+                else { availability = .unknown }
+            } catch { availability = .unknown }
+            guard let self, !Task.isCancelled, self.setupPageVisible, self.setupSerial == serial,
+                  self.readySetupDevice?.serial == serial else { return }
+            self.setupProbe = nil
+            self.companionInstallation = availability
+            self.updateTaskButtonEnablement()
+        }
     }
     private func buildApps() {
         appSearch.placeholderString = "Search Android apps"; appSearch.delegate = self; appSearch.setAccessibilityLabel("Companion app search")
@@ -302,32 +660,116 @@ struct CompanionAppPresentation {
     private func buildHandoff() {
         outgoing.isRichText = false; outgoing.font = .systemFont(ofSize: 13); outgoing.setAccessibilityLabel("Text or web link to share with phone")
         let editor = NSScrollView(); editor.documentView = outgoing; editor.hasVerticalScroller = true; editor.borderType = .bezelBorder; editor.heightAnchor.constraint(equalToConstant: 100).isActive = true
-        page("Handoff", column([label("Send deliberately, receive privately", heading: true), label("Send selected text, a web link, a file, or the current Mac clipboard. Clipboard contents are read only when you click Send Clipboard. Received items stay here until you choose Copy, Save or Open Link."), label("Text or web link", heading: true), editor, row([taskButton(.sendText) { [weak self] in self?.sendText(url: false) }, taskButton(.sendWebLink) { [weak self] in self?.sendText(url: true) }, taskButton(.sendClipboard) { [weak self] in self?.sendClipboard() }]), row([taskButton(.sendFile) { [weak self] in self?.sendFile() }, button("Cancel Transfer") { [weak self] in self?.transfers.cancel() }, taskButton(.refreshInbox) { [weak self] in Task { await self?.loadInbox(force: true) } }, button("Clear Inbox…") { [weak self] in self?.clearInbox() }]), transferStatus, row([button("Retry File Confirmation") { [weak self] in self?.transfers.retryConfirmation() }, button("Reveal Saved File") { [weak self] in self?.transfers.revealSavedFile() }]), label("Received from phone", heading: true), inbox]))
+        handoffAvailability.setAccessibilityLabel("Handoff connection status")
+        let dismissHelp = "Keep the saved file and stop trying to confirm it with the phone."
+        dismissConfirmationButton.toolTip = dismissHelp
+        dismissConfirmationButton.setAccessibilityHelp(dismissHelp)
+        page("Handoff", column([
+            label("Send deliberately, receive privately", heading: true),
+            label("Send selected text, a web link, a file, or the current Mac clipboard. Clipboard contents are read only when you click Send Clipboard. Received items stay here until you choose Copy, Save or Open Link."),
+            handoffAvailability, label("Text or web link", heading: true), editor,
+            row([taskButton(.sendText) { [weak self] in self?.sendText(url: false) }, taskButton(.sendWebLink) { [weak self] in self?.sendText(url: true) }, taskButton(.sendClipboard) { [weak self] in self?.sendClipboard() }]),
+            row([taskButton(.sendFile) { [weak self] in self?.sendFile() }, cancelTransferButton, revealFileButton]),
+            transferStatus, row([retryConfirmationButton, dismissConfirmationButton]),
+            label("Received from phone", heading: true),
+            row([taskButton(.refreshInbox) { [weak self] in Task { await self?.loadInbox(force: true) } }, clearInboxButton]), inbox
+        ]))
     }
     private func buildNotifications() {
-        notificationOptIn.target = self; notificationOptIn.action = #selector(setNotifications)
+        notificationOptIn.target = self; notificationOptIn.action = #selector(notificationDraftChanged)
         notificationFilters.placeholderString = "Advanced: comma-separated package names (optional)"; notificationFilters.setAccessibilityLabel("Advanced notification package allowlist"); notificationFilters.delegate = self
         notificationSearch.placeholderString = "Search app names for notification filters"; notificationSearch.delegate = self; notificationSearch.setAccessibilityLabel("Notification app filter search")
         let column = NSTableColumn(identifier: .init("notification-app")); column.width = 600; notificationTable.addTableColumn(column); notificationTable.headerView = nil; notificationTable.rowHeight = 34; notificationTable.delegate = self; notificationTable.dataSource = self; notificationTable.setAccessibilityLabel("Apps permitted to mirror notifications")
         let scroll = NSScrollView(); scroll.documentView = notificationTable; scroll.hasVerticalScroller = true; scroll.heightAnchor.constraint(equalToConstant: 180).isActive = true
-        page("Notifications", self.column([label("Optional phone notifications", heading: true), label("Enable Android notification access on the phone and allow DroidAlly notifications on this Mac. Sensitive, hidden and ongoing notifications are excluded by default. Denied Mac permission keeps the in-app list available. Replies work only while Android still advertises that reply action."), notificationOptIn, button("Check Mac Notification Permission") { [weak self] in self?.checkMacNotificationPermission() }, label("Choose allowed apps below. An empty app selection permits all notifications allowed by Android and the phone's privacy rules. If this list is empty, open Apps or refresh the selected device's connection to update its shared app catalog."), notificationSearch, scroll, notificationFilters, button("Apply Notification Filters") { [weak self] in self?.setNotifications() }, notificationStatus, taskButton(.refreshNotifications) { [weak self] in Task { await self?.loadInbox(force: true) } }, notificationItems]))
+        notificationStatus.setAccessibilityLabel("Saved phone notification settings")
+        notificationActionStatus.font = .systemFont(ofSize: 12)
+        notificationActionStatus.setAccessibilityLabel("Phone notification action result")
+        notificationActionStatus.isHidden = true
+        let editor = self.column([
+            notificationOptIn,
+            label("Choose which apps can send notifications. An empty list permits every app allowed by Android. Enter package names directly to include apps missing from the catalog."),
+            notificationSearch, scroll, notificationFilters, row([applyNotificationSettings, resetNotificationDraft])
+        ])
+        for child in editor.arrangedSubviews { child.widthAnchor.constraint(equalTo: editor.widthAnchor).isActive = true }
+        notificationEditor = editor
+        page("Notifications", self.column([
+            macNotificationPermission,
+            label("Phone notification sharing", heading: true),
+            label("Phone sharing and filters apply to the notifications shown inside DroidAlly. Mac permission controls banners. Sensitive, hidden and ongoing Android notifications are excluded."),
+            notificationStatus, reloadNotificationSettings, editor,
+            taskButton(.refreshNotifications) { [weak self] in Task { await self?.loadInbox(force: true) } }, notificationActionStatus, notificationItems
+        ]))
     }
     private func buildPerformance() {
         profile.addItems(withTitles: ["Balanced · 30 fps", "Responsive · up to 60 fps", "Battery · 15 fps"]); profile.setAccessibilityLabel("Companion performance profile")
-        let content = column([label("Quality and power", heading: true), profile, button("Apply to New App Windows") { [weak self] in self?.setProfile() }, label("Profiles apply to newly opened Android app windows. Existing windows keep their current frame-rate ceiling. Responsive uses more encoder/network/power capacity; Battery reduces frame rate and background asset work. Actual frame rate depends on Android, network conditions and visible content."), button("Refresh Battery, Thermal and Network Status") { [weak self] in self?.loadDiagnostics() }, health, label(embedded ? "Sensor readings and permission availability appear in Diagnostics with their observation time. Unknown readings remain unknown. Audio and phone-screen policies apply across independent Mac app wrappers." : "Sensor readings and permission availability appear in Diagnostics with their observation time. Unknown readings remain unknown. Use the main launcher's per-device phone-screen and device-wide audio controls; those policies apply across wrappers.")])
+        performanceAvailability.setAccessibilityLabel("Quality and power connection status")
+        let content = column([
+            label("Quality and power", heading: true), performanceAvailability, profile, applyProfileButton,
+            label("Profiles apply to newly opened Android app windows. Existing windows keep their current frame-rate ceiling. Responsive uses more encoder/network/power capacity; Battery reduces frame rate and background asset work. Actual frame rate depends on Android, network conditions and visible content."),
+            refreshHealthButton, health,
+            label(embedded ? "Sensor readings and permission availability appear in Diagnostics with their observation time. Unknown readings remain unknown. Audio and phone-screen policies apply across independent Mac app wrappers." : "Sensor readings and permission availability appear in Diagnostics with their observation time. Unknown readings remain unknown. Use the main launcher's per-device phone-screen and device-wide audio controls; those policies apply across wrappers.")
+        ])
         deviceSettingsContent = content
         page("Performance", content)
     }
     private func buildDiagnostics() {
         diagnostics.isEditable = false; diagnostics.isRichText = false; diagnostics.font = .monospacedSystemFont(ofSize: 11, weight: .regular); diagnostics.setAccessibilityLabel("Redacted companion diagnostics")
-        let scroll = NSScrollView(); scroll.documentView = diagnostics; scroll.hasVerticalScroller = true; scroll.heightAnchor.constraint(equalToConstant: 320).isActive = true
-        page("Diagnostics", column([label("Local diagnostics", heading: true), label("Exports include bounded capability, permission and connection counters. Clipboard, shared content, notification bodies, credentials and hardware identifiers are excluded. Nothing is uploaded."), row([taskButton(.refreshDiagnostics) { [weak self] in self?.loadDiagnostics() }, taskButton(.exportDiagnostics) { [weak self] in self?.exportDiagnostics() }]), scroll]))
+        diagnosticsAvailability.setAccessibilityLabel("Diagnostic report availability")
+        diagnosticsScroll.documentView = diagnostics; diagnosticsScroll.hasVerticalScroller = true
+        diagnosticsScroll.heightAnchor.constraint(equalToConstant: 320).isActive = true
+        page("Diagnostics", column([label("Android diagnostics", heading: true), label("Exports include bounded capability, permission and connection counters. Clipboard, shared content, notification bodies, credentials and hardware identifiers are excluded. Nothing is uploaded."), diagnosticsAvailability, row([taskButton(.refreshDiagnostics) { [weak self] in self?.loadDiagnostics() }, taskButton(.exportDiagnostics) { [weak self] in self?.exportDiagnostics() }]), diagnosticsScroll]))
     }
     private func buildDelivery() {
-        if embedded { delivery.stringValue = "Review official DroidAlly releases and download a Mac update explicitly. Compare its version, architecture, checksum and signing information before installing. Updates are installed manually." }
-        let open = button("Download Installer…") { [weak self] in if let url = self?.downloadURL { NSWorkspace.shared.open(url) } }; open.isEnabled = false; downloadButton = open
-        let copy = button("Copy Download Link") { [weak self] in if let url = self?.downloadURL { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(url.absoluteString, forType: .string) } }; copy.isEnabled = false; copyDownloadButton = copy
-        page("Get Mac App", column([label(embedded ? "Release Information" : "Deliver DroidAlly for Mac", heading: true), delivery, row([button("Official Releases…") { if let url = URL(string: "https://github.com/SloopWorks/DroidBridge/releases") { NSWorkspace.shared.open(url) } }, taskButton(.refreshRelease, title: embedded ? "Refresh Release Details" : "Refresh Delivery Details") { [weak self] in self?.loadDelivery() }]), row([open, copy]), label(embedded ? "Downloading a disk image does not install an update. Current local builds may be ad-hoc signed. Review the release's signing information and follow macOS installation prompts; no installer is run automatically." : "Use the release's version, architecture, checksum and signing information. Current local builds may be ad-hoc signed; downloading or transferring a DMG does not install it, bypass Gatekeeper or establish trust. The phone's Get Mac App screen provides the same official download and setup guidance. No received installer is run automatically.")]))
+        delivery.setAccessibilityLabel("Release details")
+        delivery.isSelectable = true
+        releaseActionStatus.setAccessibilityLabel("Release action result")
+        releaseActionStatus.isSelectable = true
+        releaseActionStatus.isHidden = true
+        let open = button("Download Installer…") { [weak self] in self?.openInstaller() }
+        open.isEnabled = false; downloadButton = open
+        let copy = button("Copy Download Link") { [weak self] in self?.copyInstallerLink() }
+        copy.isEnabled = false; copyDownloadButton = copy
+        let releases = button("Official Releases…") { [weak self] in self?.openOfficialReleases() }
+        let refresh = taskButton(.refreshRelease, title: embedded ? "Refresh Release Details" : "Refresh Delivery Details") { [weak self] in self?.loadDelivery() }
+        page("Get Mac App", column([label("Mac installer", heading: true), row([releases, refresh]), delivery, row([open, copy]), releaseActionStatus]))
+    }
+
+    private func showReleaseActionStatus(_ message: String = "") {
+        releaseActionStatus.stringValue = message
+        releaseActionStatus.isHidden = message.isEmpty
+    }
+    private func openInstaller() {
+        guard !stopped, let downloadURL else { return }
+        showReleaseActionStatus(openReleaseURL(downloadURL) ? "" :
+            "macOS couldn’t open the installer link. Choose Copy Download Link and paste it into your browser.")
+    }
+    private func copyInstallerLink() {
+        guard !stopped, let downloadURL else { return }
+        let link = downloadURL.absoluteString
+        showReleaseActionStatus(copyReleaseText(link) ? "Installer link copied." :
+            "macOS couldn’t copy the link. Use this address in your browser.\n\n\(link)")
+    }
+    private func openOfficialReleases() {
+        guard !stopped else { return }
+        let url = CompanionReleaseMetadata.releasesPageURL
+        showReleaseActionStatus(openReleaseURL(url) ? "" :
+            "macOS couldn’t open Official Releases. Copy this address into your browser.\n\(url.absoluteString)")
+    }
+
+    private func replaceDeviceChoices(in picker: NSPopUpButton, with choices: [(name: String, state: String, serial: String, id: String)]) {
+        let names = Dictionary(grouping: choices, by: \.name)
+        let serials = Dictionary(grouping: choices, by: \.serial)
+        picker.removeAllItems()
+        for choice in choices {
+            var title = "\(choice.name) · \(choice.state)"
+            if names[choice.name, default: []].count > 1 {
+                title += " · \(choice.serial)"
+                if serials[choice.serial, default: []].count > 1 { title += " · \(choice.id.prefix(8))" }
+            }
+            let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+            item.representedObject = choice.id
+            picker.menu?.addItem(item)
+        }
     }
 
     func refreshState() {
@@ -335,89 +777,175 @@ struct CompanionAppPresentation {
         guard !stopped else { return }
         let previous = selectedID
         if presentedDevices != adapter.devices {
-            phones.removeAllItems()
-            for device in adapter.devices { phones.addItem(withTitle: "\(device.name) · \(device.connected ? "Connected" : "Offline")"); phones.lastItem?.representedObject = device.id }
+            replaceDeviceChoices(in: phones, with: adapter.devices.map { ($0.name, $0.connected ? "Connected" : "Offline", $0.serial, $0.id) })
             presentedDevices = adapter.devices
         }
         if embedded {
             let desired = managingSavedPairing && activePage == .connection ? previous : hostSerial.flatMap { adapter.device(for: $0)?.id }
             phones.selectItem(at: desired.flatMap { id in phones.itemArray.firstIndex(where: { ($0.representedObject as? String) == id }) } ?? -1)
         } else if let previous, let index = phones.itemArray.firstIndex(where: { ($0.representedObject as? String) == previous }) { phones.selectItem(at: index) }
-        else if let serial = adapter.launcher?.selectedDevice?.serial, let device = adapter.device(for: serial), let index = adapter.devices.firstIndex(where: { $0.id == device.id }) { phones.selectItem(at: index) }
+        else if let serial = adapter.launcher?.selectedDevice?.serial, let device = adapter.device(for: serial), let index = phones.itemArray.firstIndex(where: { ($0.representedObject as? String) == device.id }) { phones.selectItem(at: index) }
         selectedID = phones.selectedItem?.representedObject as? String
         let catalogOrigin = phone.flatMap { value in value.trustID.map { value.id + ":" + $0 } }
         if presentedCatalogOrigin != catalogOrigin { presentedCatalogOrigin = catalogOrigin; clearPhoneContent() }
         let notificationTrust = phone.flatMap { value in value.trustID.map { value.id + ":" + $0 } }
         if presentedNotificationTrust != notificationTrust {
-            presentedNotificationTrust = notificationTrust; notificationIntent = UUID(); notificationOptIn.state = .off; renderInbox()
+            presentedNotificationTrust = notificationTrust; resetNotificationPolicy(clearDraft: true); renderInbox()
         }
         let selectedSerial = serial
-        if presentedADBDevices != adapter.launcher?.devices ?? [] {
-            adbDevices.removeAllItems()
-            for device in adapter.launcher?.devices ?? [] { adbDevices.addItem(withTitle: "\(device.model) · \(device.state)"); adbDevices.lastItem?.representedObject = device.serial }
-            presentedADBDevices = adapter.launcher?.devices ?? []
+        let currentADBDevices = adapter.launcher?.devices ?? []
+        if presentedADBDevices != currentADBDevices {
+            replaceDeviceChoices(in: adbDevices, with: currentADBDevices.map { ($0.model, $0.state, $0.serial, $0.serial) })
+            presentedADBDevices = currentADBDevices
         }
         if let selectedSerial, let index = adbDevices.itemArray.firstIndex(where: { ($0.representedObject as? String) == selectedSerial }) { adbDevices.selectItem(at: index) }
         if let scanner, scanner.window?.isVisible == true {
             scanner.connectionIssue = pairingConnectionIssue(for: scanner.serial)
         }
+        wireless?.refreshUSBTarget()
+        updateSetupProbe()
         detail.stringValue = phone.map { "\($0.name) · \($0.connected ? "Authenticated companion connected" : "Companion offline")\($0.error.map { " · \($0)" } ?? "")" } ?? (embedded ? "The selected Android device has no saved companion pairing. Connect and pair it in Devices." : adapter.statusMessage)
         hostRegistration.stringValue = adapter.hostRegistrationMessage.isEmpty ? "For phone launch setup, open the installed main DroidAlly app once." : adapter.hostRegistrationMessage
         if previous != selectedID, !changingPhone { clearPhoneContent() }
         if presentedProfile != phone?.profile || previous != selectedID { profile.selectItem(at: phone?.profile == .responsive ? 1 : phone?.profile == .battery ? 2 : 0); presentedProfile = phone?.profile }
         renderSessions()
         updateTaskButtonEnablement()
+        refreshNotificationPolicy()
     }
-    @objc private func phoneChanged() { managingSavedPairing = embedded; selectedID = phones.selectedItem?.representedObject as? String; clearPhoneContent(); refreshState(); loadCatalog(); loadTrusts(); Task { await loadInbox(force: true) } }
+    @objc private func phoneChanged() {
+        managingSavedPairing = embedded
+        selectedID = phones.selectedItem?.representedObject as? String
+        clearPhoneContent()
+        status.stringValue = ""
+        refreshState()
+        if !embedded {
+            loadCatalog()
+            Task { await loadInbox(force: true) }
+        }
+        if phone?.connected == true { loadTrusts() }
+    }
+    @objc private func setupDeviceChanged() {
+        actionToken = UUID()
+        action?.cancel(); action = nil
+        pairingTask?.cancel()
+        progress.stopAnimation(nil)
+        status.stringValue = ""
+        refreshState()
+    }
     private func clearPhoneContent() {
         notificationIntent = UUID(); inboxToken = UUID(); lastInboxMS = -Double.infinity
+        showNotificationActionStatus("")
+        lastExportUpdate = nil
         catalogTask?.cancel(); catalogToken = UUID(); apps = []; filtered = []; selection = [:]; pendingExports.removeAll(); appTable.reloadData(); items = []; renderInbox(); trusts.setViews([]); diagnostics.string = ""; appStatus.stringValue = "Choose Refresh Catalog to read this paired phone's apps."
         for task in iconTasks.values { task.cancel() }; iconTasks.removeAll(); iconQueue.removeAll(); icons.removeAll()
         favoritePackages = Set(localDefaults.stringArray(forKey: "companion-favorites-\(selectedID ?? "none")") ?? [])
-        notificationSelection = []; notificationFilters.stringValue = ""; notificationOptIn.state = .off; notificationApps = []; notificationTable.reloadData()
-        health.stringValue = "Battery, charging, thermal and network status: unknown. Refresh to request a current observation."
+        resetNotificationPolicy(clearDraft: true)
+        notificationApps = []; notificationTable.reloadData()
+        health.stringValue = Self.unknownHealthStatus
         presentedSessions = []; presentedSessionPhone = nil
         onCatalogChange?()
     }
-    private func run(_ message: String, action work: @escaping () async throws -> String) {
-        guard action == nil else { status.stringValue = "Wait for the current action or cancel it first."; return }
+    private func run(_ message: String, report: ((String, Bool) -> Void)? = nil, action work: @escaping () async throws -> String) {
+        guard action == nil else {
+            let notice = "Wait for the current action or cancel it first."
+            status.stringValue = notice
+            report?(notice, false)
+            return
+        }
         status.stringValue = message; progress.startAnimation(nil)
         let token = UUID(); actionToken = token
         action = Task { [weak self] in
-            do { let result = try await work(); if !Task.isCancelled, self?.actionToken == token { self?.status.stringValue = result } }
-            catch { if !Task.isCancelled, self?.actionToken == token { self?.status.stringValue = error.localizedDescription } }
-            if self?.actionToken == token { self?.progress.stopAnimation(nil); self?.action = nil; self?.updateTaskButtonEnablement() }
+            let message: String
+            do { message = try await work() }
+            catch { message = error.localizedDescription }
+            guard let self, !Task.isCancelled, self.actionToken == token else { return }
+            self.progress.stopAnimation(nil)
+            self.action = nil
+            self.status.stringValue = message
+            report?(message, false)
+            self.updateTaskButtonEnablement()
         }
+        report?(message, true)
         updateTaskButtonEnablement()
     }
     private func connect() {
-        guard let serial else { status.stringValue = "Connect and authorize an Android device first, then click Refresh Devices in DroidAlly."; return }
+        guard let serial = readySetupDevice?.serial else { return }
+        let expectedDeviceID = adapter.device(for: serial).flatMap { $0.paired ? $0.id : nil }
         run("Connecting to the companion on the selected Android device…") { [weak self] in
             guard let self else { throw CancellationError() }
-            let reply = try await self.adapter.broker.request(operation: "connect", payload: ["serial": .string(serial)])
+            try self.requireSetupSerial(serial)
+            let reply: CompanionBrokerReply
+            do {
+                reply = try await self.adapter.broker.request(operation: "connect", payload: ["serial": .string(serial)])
+            } catch let error as CompanionBoundaryError where error.code == "missing_server_pin" {
+                try self.requireSetupSerial(serial)
+                return "No saved pairing matched this Android connection. Open DroidAlly on the phone and use Pair Companion with a fresh QR code."
+            }
+            try self.requireSetupSerial(serial)
+            guard reply.data["paired"]?.bool == true,
+                  let deviceID = reply.data["device_id"]?.string,
+                  let confirmedID = UUID(uuidString: deviceID)?.uuidString.lowercased(),
+                  expectedDeviceID == nil || expectedDeviceID?.lowercased() == confirmedID else {
+                return "The phone’s saved pairing could not be confirmed. Open DroidAlly on the phone and check its connection service."
+            }
             try await self.adapter.refreshStatus()
-            return reply.data["paired"]?.bool == true ? "Authenticated companion connected." : "Pairing is required. Open the phone's pairing window, then choose Pair Companion and use its complete QR or pairing link."
+            try self.requireSetupSerial(serial)
+            guard let connected = self.adapter.device(for: serial), connected.id.lowercased() == confirmedID,
+                  connected.paired, connected.connected else {
+                return "Connection status is still updating. Keep DroidAlly open on the phone and check again shortly."
+            }
+            return "Authenticated companion connected."
+        }
+    }
+    private func requireSetupSerial(_ serial: String) throws {
+        try Task.checkCancellation()
+        try AndroidDiscovery.validateSerial(serial)
+        guard !windowClosed, !stopped, readySetupDevice?.serial == serial else {
+            throw CompanionBoundaryError("setup_device_changed", "The Android connection changed. Select the intended device in the toolbar and complete its connection steps before trying again.")
         }
     }
     private func installCompanion() {
-        guard let serial, let launcher = adapter.launcher else { status.stringValue = "Select an authorized ADB device first."; return }
+        guard let serial = readySetupDevice?.serial, let adb = adapter.launcher?.toolchain.adb else { return }
         let apk = Bundle.main.bundleURL.appendingPathComponent("Contents/Resources/Companion/DroidAllyCompanion.apk")
         run("Installing the bundled Android companion on the selected device…") { [weak self] in
-            try AndroidDiscovery.validateSerial(serial)
-            guard FileManager.default.fileExists(atPath: apk.path) else { throw CompanionBoundaryError("companion_apk_missing", "This build has no bundled companion APK. Install the complete DroidAlly application release, then retry.") }
-            let result = try await ProcessRunner.run(launcher.toolchain.adb, arguments: ["-s", serial, "install", "-r", apk.path], timeout: 90)
-            guard result.output.contains("Success") else { throw CompanionBoundaryError("companion_install_failed", "Android did not confirm companion installation. Check its authorization prompt and available storage.") }
-            self?.adapter.launcher?.refreshDevices()
+            guard let self else { throw CancellationError() }
+            try self.requireSetupSerial(serial)
+            let bundled = await Task.detached(priority: .userInitiated) { FileManager.default.fileExists(atPath: apk.path) }.value
+            try self.requireSetupSerial(serial)
+            guard bundled else { throw CompanionBoundaryError("companion_apk_missing", "This build has no bundled Android companion. Install the complete Mac app release, then retry.") }
+            let result = try await ProcessRunner.run(adb, arguments: ["-s", serial, "install", "-r", apk.path], timeout: 90, allowNonZeroExit: true)
+            try self.requireSetupSerial(serial)
+            guard result.status == 0, result.output.split(whereSeparator: \.isNewline).contains("Success") else {
+                if result.output.contains("INSTALL_FAILED_UPDATE_INCOMPATIBLE") {
+                    throw CompanionBoundaryError("companion_signer_mismatch", "Android rejected this update because its signing identity differs from the installed app. Use the companion update from the same release channel to keep your pairing.")
+                }
+                throw CompanionBoundaryError("companion_install_failed", "Android did not confirm installation. Unlock it, check for a prompt and available storage, then try again.")
+            }
+            self.companionInstallation = .installed
+            self.adapter.launcher?.refreshDevices()
+            if self.adapter.device(for: serial)?.paired == true {
+                return "Android companion installed. Choose Open Android Companion and start its connection service if shown."
+            }
             return "Android companion installed. Choose Open Android Companion, then start its connection service and pair this Mac."
         }
     }
     private func openAndroidCompanion() {
-        guard let serial, let launcher = adapter.launcher else { status.stringValue = "Select an authorized ADB device first."; return }
-        run("Opening the companion on the selected phone…") {
-            try AndroidDiscovery.validateSerial(serial)
-            let result = try await ProcessRunner.run(launcher.toolchain.adb, arguments: ["-s", serial, "shell", "am", "start", "-n", "com.sloopworks.droidally/.MainActivity"], timeout: 10)
-            guard !result.output.contains("Error"), !result.output.contains("Exception") else { throw CompanionBoundaryError("companion_open_failed", "Android could not open the companion. Install or update the bundled companion first.") }
-            return "Companion opened on the phone. Start its connection service, then choose Connect Companion here."
+        guard let serial = readySetupDevice?.serial, let adb = adapter.launcher?.toolchain.adb else { return }
+        run("Opening the companion on the selected phone…") { [weak self] in
+            guard let self else { throw CancellationError() }
+            try self.requireSetupSerial(serial)
+            let component = "\(Self.companionPackage)/.MainActivity"
+            let result = try await ProcessRunner.run(adb, arguments: ["-s", serial, "shell", "am", "start", "-W", "--user", "current", "-n", component], timeout: 12, allowNonZeroExit: true)
+            try self.requireSetupSerial(serial)
+            guard result.status == 0, result.output.split(whereSeparator: \.isNewline).contains("Status: ok") else {
+                self.companionInstallation = .unknown
+                throw CompanionBoundaryError("companion_open_failed", "Android did not confirm that DroidAlly opened. Unlock the phone and open DroidAlly there, or choose Install / Update Android Companion.")
+            }
+            self.companionInstallation = .opened
+            if let saved = self.adapter.device(for: serial), saved.paired {
+                return saved.connected ? "DroidAlly opened on the phone." : "DroidAlly opened on the phone. Start its connection service, then choose Connect Companion."
+            }
+            return "DroidAlly opened on the phone. Start its connection service, then choose Pair a new Mac on Android and Pair Companion here."
         }
     }
     private func pairingConnectionIssue(for targetSerial: String? = nil) -> String? {
@@ -428,7 +956,8 @@ struct CompanionAppPresentation {
             return "Connect your phone with USB debugging enabled, or connect over Wi-Fi using Android Wireless debugging."
         }
         switch device.state {
-        case "device": return nil
+        case "device":
+            return adapter.launcher?.readySerials.contains(device.serial) == true ? nil : "Wait for Android to finish starting, then refresh Devices."
         case "unauthorized": return "Unlock your phone and accept Android’s USB debugging prompt."
         default: return "The selected phone is offline. Reconnect its USB cable or check Wireless debugging on the phone."
         }
@@ -460,13 +989,19 @@ struct CompanionAppPresentation {
         scanner.showWindow(nil)
     }
     private func pair(_ code: CompanionPairCode, serial: String) {
-        guard pairingConnectionIssue(for: serial) == nil, pairingTask == nil else { return }
+        guard pairingConnectionIssue(for: serial) == nil, readySetupDevice?.serial == serial,
+              pairingTask == nil, action == nil else { return }
         let name = adapter.launcher?.devices.first(where: { $0.serial == serial })?.model ?? "selected Android phone"
         status.stringValue = "Requesting pairing with \(name). Approve this Mac on the phone; no trust is established yet."; progress.startAnimation(nil)
         pairingTask = Task { [weak self] in
             guard let self else { return }
-            defer { self.progress.stopAnimation(nil); self.pairingTask = nil }
+            defer {
+                self.progress.stopAnimation(nil)
+                self.pairingTask = nil
+                self.updateTaskButtonEnablement()
+            }
             do {
+                try self.requireSetupSerial(serial)
                 guard let pairingExpires = code.expires?.timeIntervalSince1970 else { throw CompanionBoundaryError("invalid_pairing", "Use the complete current phone pairing link, including its expiry.") }
                 var payload: [String: CompanionJSON] = ["serial": .string(serial), "secret": .string(code.secret), "server_pin": .string(code.serverPin), "pairing_expires": .number(pairingExpires)]
                 if let id = code.deviceID { payload["expected_device_id"] = .string(id) }
@@ -478,35 +1013,42 @@ struct CompanionAppPresentation {
                 let macName = String((reply.data["mac_name"]?.string ?? Host.current().localizedName ?? "this Mac").prefix(128))
                 let comparison = reply.data["comparison_code"]?.string.flatMap { $0.range(of: "^[A-F0-9]{8}$", options: .regularExpression) != nil ? $0 : nil }
                 while reply.data["status"]?.string == "pending", CompanionClock.nowMS() < deadline {
+                    try self.requireSetupSerial(serial)
                     self.status.stringValue = "On \(name), approve \(macName)\(comparison.map { " · compare \($0)" } ?? ""). Pairing expires in \(max(0, Int((deadline - CompanionClock.nowMS()) / 1000))) seconds. Trust is pending phone approval."
                     try await Task.sleep(nanoseconds: 500_000_000)
+                    try self.requireSetupSerial(serial)
                     reply = try await self.adapter.broker.request(operation: "poll_pair", payload: ["pairing_id": .string(id)])
                 }
-                try Task.checkCancellation()
+                try self.requireSetupSerial(serial)
                 guard reply.data["status"]?.string == "approved" else { throw CompanionBoundaryError("pairing_not_approved", "Pairing was not approved or expired. Open a new phone pairing window to retry.") }
                 self.selectedID = reply.data["device_id"]?.string; self.changingPhone = true; try await self.adapter.refreshStatus(); self.changingPhone = false
-                try Task.checkCancellation()
-                self.status.stringValue = "Phone approved this Mac. Authenticated companion connected."; self.loadCatalog(); self.loadTrusts()
+                try self.requireSetupSerial(serial)
+                self.status.stringValue = "Phone approved this Mac. Authenticated companion connected."
+                self.loadCatalog()
             } catch { self.changingPhone = false; if !Task.isCancelled { self.status.stringValue = error.localizedDescription } }
         }
+        updateTaskButtonEnablement()
     }
     private func showWireless() {
         guard let launcher = adapter.launcher, !launcher.isWrapper else { return }
         if let wireless, wireless.window?.isVisible == true { wireless.open(); return }
         wireless?.shutdown()
-        let selected = launcher.selectedDevice
-        let usb = selected.flatMap { $0.state == "device" && $0.usb == true ? $0 : nil }
-        let setup = CompanionWirelessSetup(tools: launcher.toolchain, usbDevice: usb)
+        let setup = CompanionWirelessSetup(tools: launcher.toolchain, selectedDevice: { [weak self] in self?.setupDevice })
         setup.onConnected = { [weak launcher] serial in launcher?.wirelessDidConnect(serial) }
         wireless = setup
         setup.open()
     }
-    private func deviceAction(_ operation: String, message: String) {
-        guard let phone else { status.stringValue = "Select a paired phone first."; return }
-        run("Updating companion connection…") { [weak self] in guard let self else { throw CancellationError() }; _ = try await self.adapter.broker.request(operation: operation, payload: ["device_id": .string(phone.id)]); try await self.adapter.refreshStatus(); return message }
+    private func disconnectCompanion() {
+        guard let phone, phone.paired, phone.connected else { return }
+        run("Disconnecting the selected saved pairing…") { [weak self] in
+            guard let self, self.phone?.id == phone.id, self.phone?.trustID == phone.trustID else { throw CancellationError() }
+            _ = try await self.adapter.broker.request(operation: "disconnect", payload: ["device_id": .string(phone.id)])
+            try await self.adapter.refreshStatus()
+            return "Companion disconnected. Android app windows continue independently."
+        }
     }
     private func loadTrusts() {
-        guard let phone else { return }
+        guard let phone, phone.paired, phone.connected else { return }
         let token = inboxToken
         run("Reading trusted Macs…") { [weak self] in
             guard let self else { throw CancellationError() }
@@ -602,18 +1144,22 @@ struct CompanionAppPresentation {
             }
         }
     }
-    func controlTextDidChange(_ obj: Notification) { if obj.object as? NSTextField === notificationFilters { notificationIntent = UUID() } else if obj.object as? NSSearchField === notificationSearch { filterNotificationApps() } else { filterApps() } }
+    func controlTextDidChange(_ obj: Notification) { if obj.object as? NSTextField === notificationFilters { notificationDraftChanged() } else if obj.object as? NSSearchField === notificationSearch { filterNotificationApps() } else { filterApps() } }
     private func filterApps() { let query = appSearch.stringValue; filtered = apps.filter { query.isEmpty || $0.label.localizedCaseInsensitiveContains(query) || $0.packageName.localizedCaseInsensitiveContains(query) }.sorted { a, b in let af = favoritePackages.contains(a.packageName), bf = favoritePackages.contains(b.packageName); return af != bf ? af : a.label.localizedStandardCompare(b.label) == .orderedAscending }; appTable.reloadData(); filterNotificationApps(); onCatalogChange?() }
     private func filterNotificationApps() { let query = notificationSearch.stringValue; notificationApps = apps.filter { query.isEmpty || $0.label.localizedCaseInsensitiveContains(query) || $0.packageName.localizedCaseInsensitiveContains(query) }; notificationTable.reloadData() }
     func numberOfRows(in tableView: NSTableView) -> Int { tableView === notificationTable ? notificationApps.count : filtered.count }
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row index: Int) -> NSView? {
         if tableView === notificationTable {
             guard notificationApps.indices.contains(index) else { return nil }; let app = notificationApps[index]
-            let check = NSButton(checkboxWithTitle: app.label, target: nil, action: nil); check.state = notificationSelection.contains(app.packageName) ? .on : .off; check.toolTip = app.packageName; check.setAccessibilityLabel("Allow notifications from \(app.label)")
+            let check = NSButton(checkboxWithTitle: app.label, target: nil, action: nil); check.state = notificationSelection.contains(app.packageName) ? .on : .off; check.isEnabled = notificationAllowsEditing; check.toolTip = app.packageName; check.setAccessibilityLabel("Allow notifications from \(app.label)")
             return CompanionCheckCell(button: check) { [weak self] selected in
-                guard let self else { return }; if selected { self.notificationSelection.insert(app.packageName) } else { self.notificationSelection.remove(app.packageName) }
-                self.notificationFilters.stringValue = self.notificationSelection.sorted().joined(separator: ", ")
-                self.notificationIntent = UUID()
+                guard let self, self.notificationAllowsEditing else { return }
+                var packages = self.notificationPackageEntries
+                if selected {
+                    if !packages.contains(app.packageName) { packages.append(app.packageName) }
+                } else { packages.removeAll { $0 == app.packageName } }
+                self.notificationFilters.stringValue = packages.joined(separator: ", ")
+                self.notificationDraftChanged()
             }
         }
         guard filtered.indices.contains(index) else { return nil }; let app = filtered[index]
@@ -649,7 +1195,12 @@ struct CompanionAppPresentation {
     }
     private func setExport(_ app: CompanionApp, selected: Bool) {
         guard let phone else { return }
-        run("Queuing Spotlight choice for \(app.label)…") { [weak self] in
+        if lastExportUpdate?.running == true { return }
+        run("Updating Spotlight availability…", report: { [weak self] message, running in
+            guard let self, self.selectedID == phone.id, self.phone?.trustID == phone.trustID else { return }
+            self.lastExportUpdate = (app.packageName, message, running)
+            self.onCatalogChange?()
+        }) { [weak self] in
             guard let self else { throw CancellationError() }
             guard let launcher = self.adapter.launcher else { throw CancellationError() }
             try await DeviceOnboardingAgent.ensureInstalled(hostBundleURL: Bundle.main.bundleURL, toolchain: launcher.toolchain, paths: launcher.managedCatalog.paths)
@@ -659,12 +1210,21 @@ struct CompanionAppPresentation {
             try Task.checkCancellation()
             guard self.selectedID == phone.id, self.phone?.trustID == phone.trustID else { throw CancellationError() }
             self.selection[app.packageName] = selected
-            if !selected { self.pendingExports.remove(app.packageName) }; self.appTable.reloadData(); self.onCatalogChange?()
-            return try await self.waitForHostReceipt(id, device: phone.id, pending: "Choice saved; waiting for the Mac wrapper update…", onApplied: { result in
-                guard !Task.isCancelled, self.selectedID == phone.id, self.phone?.trustID == phone.trustID else { return }
-                if result["materialization_pending"]?.bool == true { self.pendingExports.insert(app.packageName) }
+            if selected { self.pendingExports.insert(app.packageName) }
+            else { self.pendingExports.remove(app.packageName) }
+            self.appTable.reloadData(); self.onCatalogChange?()
+            return try await self.waitForHostReceipt(id, device: phone.id, pending: "Choice saved. Waiting for the Mac app update…", appliedMessage: { result in
+                guard !Task.isCancelled, self.selectedID == phone.id, self.phone?.trustID == phone.trustID else { return nil }
+                let isPending = result["materialization_pending"]?.bool == true
+                if isPending { self.pendingExports.insert(app.packageName) }
                 else { self.pendingExports.remove(app.packageName) }
                 self.appTable.reloadData(); self.onCatalogChange?()
+                if isPending {
+                    let retry = self.embedded ? "Retry Mac App" : "Retry Wrapper"
+                    let detail = result["message"]?.string.map { " \($0)" } ?? ""
+                    return "Mac app creation is pending. Choose \(retry) to try again.\(detail)"
+                }
+                return selected ? "Available in Spotlight on this Mac." : "Removed from Spotlight on this Mac."
             })
         }
     }
@@ -685,15 +1245,14 @@ struct CompanionAppPresentation {
         guard let phone else { return }
         run("Requesting \(kind.replacingOccurrences(of: "_", with: " ")) on this Mac…") { [weak self] in guard let self else { throw CancellationError() }; let id = UUID(); _ = try await self.adapter.broker.request(operation: "host_command", payload: ["device_id": .string(phone.id), "kind": .string(kind), "payload": .object(payload)], requestID: id); return try await self.waitForHostReceipt(id, device: phone.id, pending: "Waiting for the exact Mac session owner…") }
     }
-    private func waitForHostReceipt(_ id: UUID, device: String, pending: String, onApplied: (([String: CompanionJSON]) -> Void)? = nil) async throws -> String {
+    private func waitForHostReceipt(_ id: UUID, device: String, pending: String, appliedMessage: (([String: CompanionJSON]) -> String?)? = nil) async throws -> String {
         let deadline = CompanionClock.nowMS() + 30_000
         repeat {
             try Task.checkCancellation(); status.stringValue = pending
             let reply = try await adapter.broker.request(operation: "command_status", payload: ["device_id": .string(device), "request_id": .string(id.uuidString)])
             let phase = reply.data["status"]?.string ?? "unknown", result = reply.data["result"]?.object ?? [:]
             if phase == "applied" {
-                onApplied?(result)
-                if result["materialization_pending"]?.bool == true { return "Selection saved; the Mac wrapper is pending. Use Retry Wrapper beside this app when DroidAlly is ready.\(result["message"]?.string.map { " \($0)" } ?? "")" }
+                if let message = appliedMessage?(result) { return message }
                 return "Applied · \(result["phase"]?.string ?? result["state"]?.string ?? result["profile"]?.string ?? "completed")\(result["message"]?.string.map { ": \($0)" } ?? "")"
             }
             if phase == "rejected" { throw CompanionBoundaryError(result["code"]?.string ?? "action_rejected", result["message"]?.string ?? "The owning Mac process rejected this action. Refresh its state before retrying.") }
@@ -712,131 +1271,515 @@ struct CompanionAppPresentation {
         sendHandoff("clipboard_send", kind: nil, text: text)
     }
     private func sendHandoff(_ operation: String, kind: String?, text: String) {
-        guard let phone else { return }
-        run("Sending selected content to phone…") { [weak self] in guard let self else { throw CancellationError() }; var payload: [String: CompanionJSON] = ["device_id": .string(phone.id), "payload": .object(["text": .string(text)])]; if let kind { payload["kind"] = .string(kind) }; let receipt = try await self.adapter.broker.request(operation: operation, payload: payload); return "Phone receipt: \(receipt.data["status"]?.string ?? "accepted"). Open the companion's received items to use the content." }
+        let capability = operation == "clipboard_send" ? "clipboard" : "share"
+        guard let phone, handoffCapabilityIssue(capability) == nil else { return }
+        run("Sending selected content to phone…") { [weak self] in
+            guard let self, self.phone?.id == phone.id, self.phone?.trustID == phone.trustID else { throw CancellationError() }
+            var payload: [String: CompanionJSON] = ["device_id": .string(phone.id), "payload": .object(["text": .string(text)])]
+            if let kind { payload["kind"] = .string(kind) }
+            let receipt: CompanionBrokerReply
+            do { receipt = try await self.adapter.broker.request(operation: operation, payload: payload) }
+            catch let error as CompanionBoundaryError where error.code == "invalid_request" {
+                throw CompanionBoundaryError(error.code, "The phone declined this content. In DroidAlly on Android, check Settings → Sharing permissions → Allow explicit clipboard and text sharing, then try again.")
+            }
+            guard receipt.data["status"]?.string == "applied" else {
+                return "Phone receipt: delivery unconfirmed. Check received items on the phone before sending again."
+            }
+            return "Phone receipt: delivered. Open received items in DroidAlly on the phone to use the content."
+        }
     }
     private func sendFile() {
-        guard let phone else { return }; let panel = NSOpenPanel(); panel.canChooseDirectories = false; panel.allowsMultipleSelection = false
-        if panel.runModal() == .OK, let url = panel.url { transfers.send(url, device: phone.id) }
+        guard let phone, canStartFileTransfer else { return }
+        let panel = NSOpenPanel(); panel.canChooseDirectories = false; panel.allowsMultipleSelection = false
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        guard canStartFileTransfer, self.phone?.id == phone.id, self.phone?.trustID == phone.trustID else {
+            status.stringValue = "The phone or transfer state changed. Review the current phone before sending the file."
+            return
+        }
+        transfers.send(url, device: phone.id)
     }
     func loadInbox(force: Bool = false) async {
-        guard let phone, phone.connected, force || CompanionClock.nowMS() - lastInboxMS >= 3000 else { return }; lastInboxMS = CompanionClock.nowMS()
+        guard let phone, phone.paired, let trustID = phone.trustID else { return }
         let token = inboxToken
-        guard inboxLoadingToken != token else { return }
+        let shouldPoll = (phone.connected || inboxReadToken != token) && CompanionClock.nowMS() - lastInboxMS >= 3000
+        guard inboxLoadingToken != token, force || shouldPoll else { return }
+        lastInboxMS = CompanionClock.nowMS()
         inboxLoadingToken = token; updateTaskButtonEnablement()
         defer { if inboxLoadingToken == token { inboxLoadingToken = nil; updateTaskButtonEnablement() } }
+        func scopeIsCurrent() -> Bool {
+            !stopped && !windowClosed && !Task.isCancelled && inboxToken == token && selectedID == phone.id && self.phone?.trustID == trustID
+        }
         do {
             var result: [[String: CompanionJSON]] = [], cursor: String?
             repeat {
+                guard scopeIsCurrent() else { return }
                 var payload: [String: CompanionJSON] = ["device_id": .string(phone.id)]; if let cursor { payload["after_id"] = .string(cursor) }
                 let reply = try await adapter.broker.request(operation: "inbox_list", payload: payload)
-                result += (reply.data["items"]?.array ?? []).compactMap(\.object); cursor = reply.data["next_cursor"]?.string
+                let page = (reply.data["items"]?.array ?? []).compactMap(\.object)
+                let next = reply.data["next_cursor"]?.string
+                guard next == nil || (!page.isEmpty && next != cursor) else {
+                    throw CompanionBoundaryError("inbox_cursor_stalled", "The inbox changed while loading. Choose Refresh Inbox to try again.")
+                }
+                result += page
+                cursor = next
                 guard result.count <= 64 else { throw CompanionBoundaryError("inbox_too_large", "The inbox exceeded its bound.") }
             } while cursor != nil
-            guard !stopped, !windowClosed, !Task.isCancelled, inboxToken == token, selectedID == phone.id, self.phone?.trustID == phone.trustID else { return }
-            if items != result { items = result; renderInbox(); await showNotifications() }
-        } catch { if force, !stopped, !windowClosed, !Task.isCancelled, inboxToken == token, selectedID == phone.id, self.phone?.trustID == phone.trustID { status.stringValue = error.localizedDescription } }
+            guard scopeIsCurrent() else { return }
+            inboxReadToken = token
+            if items != result {
+                refreshNotificationPolicyOnNewEvidence(in: result)
+                items = result
+                renderInbox()
+                await showNotifications()
+            }
+        } catch { if force, scopeIsCurrent() { status.stringValue = error.localizedDescription } }
     }
     private func renderInbox() {
         var shareRows: [NSView] = [], noteRows: [NSView] = []
+        saveReceivedFileButtons.removeAll()
+        notificationActionButtons.removeAll()
         for item in items.reversed() {
             guard let kind = item["kind"]?.string, let payload = item["payload"]?.object else { continue }
             if kind == "notification_posted" {
-                var controls: [NSView] = [label(String((payload["title"]?.string ?? "Notification").prefix(256))), label(String((payload["text"]?.string ?? "").prefix(2048)))]
-                if let origin = item["trust_id"]?.string.flatMap({ UUID(uuidString: $0)?.uuidString.lowercased() }), origin == phone?.trustID, phone?.paired == true, phone?.capabilities.contains("notification_scope_v2") == true {
-                    if payload["can_reply"]?.bool == true { controls.append(button("Reply…") { [weak self] in self?.replyNotification(payload, trustID: origin) }) }
-                    controls.append(button("Dismiss on Phone") { [weak self] in self?.notificationAction("notification_dismiss", payload: payload, trustID: origin) })
-                } else { controls.append(label("Historical notification. Phone actions are unavailable for this pairing.")) }
-                noteRows.append(column(controls)); continue
+                noteRows.append(notificationRow(item, payload: payload)); continue
             }
-            if kind == "file_shared" { let size = payload["size"]?.number.flatMap { $0.isFinite && $0 >= 0 && $0 <= 52_428_800 && $0.rounded() == $0 ? "\(Int($0)) bytes" : nil } ?? "size unknown"; shareRows.append(row([label("File · \(payload["display_name"]?.string ?? "Shared file") · \(size)"), button("Save File…") { [weak self] in self?.saveReceivedFile(payload) }])); continue }
+            if kind == "file_shared" {
+                let size = payload["size"]?.number.flatMap { $0.isFinite && $0 >= 0 && $0 <= 52_428_800 && $0.rounded() == $0 ? "\(Int($0)) bytes" : nil } ?? "size unknown"
+                let save = button("Save File…") { [weak self] in self?.saveReceivedFile(payload) }
+                saveReceivedFileButtons.append(save)
+                shareRows.append(row([label("File · \(payload["display_name"]?.string ?? "Shared file") · \(size)"), save]))
+                continue
+            }
             guard ["share_text", "share_url", "clipboard", "clipboard_text", "share"].contains(kind), let text = payload["text"]?.string else { continue }
             var controls: [NSView] = [label("\(kind.replacingOccurrences(of: "_", with: " ")) · \(String(text.prefix(1000)))"), button("Copy") { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(text, forType: .string) }]
-            if kind == "share_url", let url = URL(string: text), ["http", "https"].contains(url.scheme?.lowercased() ?? ""), url.host != nil { controls.append(button("Open Link…") { [weak self] in self?.openReceivedLink(url) }) }
+            if kind == "share_url", let url = CompanionShareAction.webURL(text) {
+                controls.append(button("Open Link…") { [weak self] in self?.openReceivedLink(url) })
+            }
             shareRows.append(column(controls))
         }
         inbox.setViews(shareRows.isEmpty ? [label("No received items. Use Android's Share → DroidAlly or its explicit clipboard action.")] : shareRows)
-        notificationItems.setViews(noteRows.isEmpty ? [label("No mirrored notifications. Enable permissions and mirroring on the phone.")] : noteRows)
+        updateTransferButtons()
+        notificationItems.setViews(noteRows.isEmpty ? [label("No mirrored notifications.")] : noteRows)
+        updateNotificationActionButtons()
     }
-    private func openReceivedLink(_ url: URL) { let alert = NSAlert(); alert.messageText = "Open this phone-shared web link?"; alert.informativeText = String(url.absoluteString.prefix(8192)); alert.addButton(withTitle: "Open"); alert.addButton(withTitle: "Cancel"); if alert.runModal() == .alertFirstButtonReturn { NSWorkspace.shared.open(url) } }
-    private func saveReceivedFile(_ payload: [String: CompanionJSON]) { guard let phone else { return }; let panel = NSSavePanel(); panel.nameFieldStringValue = String((payload["display_name"]?.string ?? "Shared file").split(whereSeparator: { $0 == "/" || $0 == ":" || $0 == "\\" }).last ?? "Shared file"); if panel.runModal() == .OK, let url = panel.url { transfers.receive(payload, destination: url, device: phone.id) } }
+    private func openReceivedLink(_ url: URL) {
+        let alert = NSAlert()
+        alert.messageText = "Open this phone-shared web link?"
+        alert.informativeText = String(url.absoluteString.prefix(8192))
+        alert.addButton(withTitle: "Open")
+        alert.addButton(withTitle: "Cancel")
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        if !NSWorkspace.shared.open(url) {
+            status.stringValue = "macOS couldn’t open the link. Use Copy to paste it into your browser."
+        }
+    }
+    private func saveReceivedFile(_ payload: [String: CompanionJSON]) {
+        guard let phone, canStartFileTransfer else { return }
+        let panel = NSSavePanel()
+        panel.message = "Choose a new file name. DroidAlly preserves existing files."
+        panel.nameFieldStringValue = String((payload["display_name"]?.string ?? "Shared file").split(whereSeparator: { $0 == "/" || $0 == ":" || $0 == "\\" }).last ?? "Shared file")
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        guard canStartFileTransfer, self.phone?.id == phone.id, self.phone?.trustID == phone.trustID else {
+            status.stringValue = "The phone or transfer state changed. Review the current phone’s inbox before saving the file."
+            return
+        }
+        transfers.receive(payload, destination: url, phone: phone)
+    }
     private func clearInbox() {
-        guard let phone else { return }; let alert = NSAlert(); alert.messageText = "Clear received companion items?"; alert.informativeText = "This clears the Mac's inbox metadata. Files you explicitly saved elsewhere are preserved."; alert.addButton(withTitle: "Clear Inbox"); alert.addButton(withTitle: "Cancel"); guard alert.runModal() == .alertFirstButtonReturn else { return }
-        run("Clearing companion inbox…") { [weak self] in guard let self else { throw CancellationError() }; _ = try await self.adapter.broker.request(operation: "inbox_clear", payload: ["device_id": .string(phone.id)]); self.items = []; self.renderInbox(); return "Inbox cleared." }
-    }
-    private func checkMacNotificationPermission() {
-        run("Checking current Mac notification permission…") { [weak self] in
-            let permission = await UNUserNotificationCenter.current().notificationSettings().authorizationStatus
-            let state: String
-            switch permission { case .notDetermined: state = "Not requested"; case .denied: state = "Denied"; case .authorized: state = "Allowed"; case .provisional: state = "Provisional"; case .ephemeral: state = "Temporary"; @unknown default: state = "Unknown" }
-            let message = "Mac notification permission: \(state). Checking does not request or change permission."
-            self?.notificationStatus.stringValue = message; return message
+        guard let phone else { status.stringValue = "Select a saved phone before clearing its inbox."; return }
+        let token = inboxToken
+        let alert = NSAlert()
+        alert.messageText = "Clear received items for \(phone.name)?"
+        alert.informativeText = "This clears shared items and mirrored notifications for this phone inside DroidAlly. Files you saved elsewhere stay in place."
+        alert.addButton(withTitle: "Clear Inbox")
+        alert.addButton(withTitle: "Cancel")
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        guard clearInboxButton.isEnabled, inboxToken == token else {
+            status.stringValue = "The inbox changed while confirmation was open. Review the selected phone’s inbox before trying again."
+            return
         }
-    }
-    @objc private func setNotifications() {
-        guard let phone, phone.paired, let trustID = phone.trustID else { notificationStatus.stringValue = "Pair this phone before changing notification sharing."; return }
-        guard phone.capabilities.contains("notification_scope_v2") else { notificationStatus.stringValue = "Update the Android companion to change notification sharing safely."; return }
-        let packages = notificationFilters.stringValue.split(separator: ",").map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
-        guard packages.count <= 64, packages.allSatisfy({ (try? AndroidDiscovery.validatePackage($0)) != nil }) else { notificationStatus.stringValue = "Use at most 64 valid Android package names separated by commas."; return }
-        let enabled = notificationOptIn.state == .on
-        let intent = UUID(); notificationIntent = intent
-        run("Updating notification permissions and filters…") { [weak self] in
+        run("Clearing companion inbox…") { [weak self] in
             guard let self else { throw CancellationError() }
-            if enabled {
-                let allowed: Bool
-                do { allowed = try await self.authorizeNotifications() }
-                catch {
-                    try Task.checkCancellation()
-                    guard self.notificationContextValid(intent: intent, phoneID: phone.id, trustID: trustID), self.notificationPackages == packages, self.notificationOptIn.state == .on else { throw CancellationError() }
-                    // A denied system setting may throw instead of returning
-                    // false. It must not prevent explicit in-app sharing.
-                    guard await self.notificationsDenied() else { throw error }
-                    try Task.checkCancellation()
-                    guard self.notificationContextValid(intent: intent, phoneID: phone.id, trustID: trustID), self.notificationPackages == packages, self.notificationOptIn.state == .on else { throw CancellationError() }
-                    allowed = false
-                }
-                try Task.checkCancellation()
-                guard self.notificationContextValid(intent: intent, phoneID: phone.id, trustID: trustID), self.notificationPackages == packages, self.notificationOptIn.state == (enabled ? .on : .off) else { throw CancellationError() }
-                self.notificationStatus.stringValue = allowed ? "Mac notification permission granted. Android notification access and app filters still apply." : "Mac notification permission denied. Mirrored items remain available inside DroidAlly; change permission in System Settings if desired."
-            }
+            _ = try await self.adapter.broker.request(operation: "inbox_clear", payload: ["device_id": .string(phone.id)])
             try Task.checkCancellation()
-            guard self.notificationContextValid(intent: intent, phoneID: phone.id, trustID: trustID), self.notificationPackages == packages, self.notificationOptIn.state == (enabled ? .on : .off) else { throw CancellationError() }
-            let result = try await self.adapter.broker.request(operation: "notification_preferences", payload: ["device_id": .string(phone.id), "expected_trust_id": .string(trustID), "payload": .object(["enabled": .bool(enabled), "packages": .array(packages.map(CompanionJSON.string))])])
-            return "Notification preference receipt: \(result.data["status"]?.string ?? "accepted"). The phone's permission state is available in Diagnostics."
+            guard self.inboxToken == token else { throw CancellationError() }
+            self.items = []
+            self.renderInbox()
+            return "Inbox cleared."
         }
     }
-    private var notificationPackages: [String] { notificationFilters.stringValue.split(separator: ",").map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty } }
-    private func notificationContextValid(intent: UUID, phoneID: String, trustID: String) -> Bool {
-        !stopped && !windowClosed && !Task.isCancelled && notificationIntent == intent && phone?.id == phoneID && phone?.paired == true && phone?.trustID == trustID
+    private var notificationPackageEntries: [String] {
+        notificationFilters.stringValue.split(separator: ",")
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+    }
+    private var notificationDraftMatchesBase: Bool {
+        guard let base = notificationDraftBase else { return true }
+        return base.enabled == (notificationOptIn.state == .on) && notificationDraftPackages == base.packages
+    }
+    private var notificationUnavailable: String? {
+        guard let phone, phone.paired, phone.trustID != nil else { return "Pair the phone in Devices to see its saved notification settings." }
+        guard phone.connected else { return "Reconnect the companion in Devices to see the phone’s current settings." }
+        guard phone.capabilities.contains("notification_scope_v2"), phone.capabilities.contains(CompanionNotificationPolicy.capability) else {
+            return "Update Android Companion in Devices to read and change the phone’s saved settings."
+        }
+        return nil
+    }
+    private var notificationAllowsEditing: Bool {
+        notificationUnavailable == nil && notificationPolicy != nil && !notificationIsSaving
+    }
+    @objc private func notificationDraftChanged() {
+        let entries = notificationPackageEntries
+        let selection = Set(entries)
+        if selection != notificationSelection { notificationSelection = selection; notificationTable.reloadData() }
+        notificationDraftPackages = try? CompanionNotificationPolicy.validatedPackages(entries)
+        notificationSaveNotice = nil
+        updateNotificationPresentation()
+    }
+    private func copyNotificationDraft(from policy: CompanionNotificationPolicy?) {
+        notificationDraftBase = policy
+        notificationOptIn.state = policy?.enabled == true ? .on : .off
+        let packages = policy?.packages ?? []
+        notificationFilters.stringValue = packages.joined(separator: ", ")
+        notificationDraftPackages = packages
+        notificationSelection = Set(packages)
+        notificationTable.reloadData()
+    }
+    private func discardNotificationDraft() {
+        guard let policy = notificationPolicy, notificationAllowsEditing else { return }
+        copyNotificationDraft(from: policy)
+        notificationSaveNotice = nil
+        updateNotificationPresentation()
+    }
+    private func updateNotificationPresentation() {
+        let editable = notificationAllowsEditing
+        let dirty = !notificationDraftMatchesBase
+        let changedOnPhone = dirty && notificationDraftBase?.revision != notificationPolicy?.revision
+        let status: String
+        if let unavailable = notificationUnavailable { status = unavailable }
+        else if let policy = notificationPolicy {
+            let scope: String
+            switch policy.packages.count {
+            case 0: scope = "All eligible apps"
+            case 1: scope = "1 selected app"
+            default: scope = "\(policy.packages.count) selected apps"
+            }
+            var lines = ["Saved on phone: \(policy.enabled ? "Sharing on" : "Sharing off") · \(scope)."]
+            if !policy.phoneSharingEnabled { lines.append("On Android, open DroidAlly → Settings → Sharing permissions and turn on Enable notification sharing.") }
+            if !policy.androidAccessGranted { lines.append("On Android, open DroidAlly → Settings → Sharing permissions → Review Android notification access to allow access.") }
+            if notificationIsSaving { lines.append("Saving changes on the phone…") }
+            else {
+                if let notificationSaveNotice { lines.append(notificationSaveNotice) }
+                if changedOnPhone { lines.append("The phone changed since you started editing. Discard Changes to load its saved settings before editing again.") }
+                else if notificationDraftPackages == nil { lines.append("Enter up to \(CompanionNotificationPolicy.packageLimit) valid Android package names, separated by commas.") }
+                else if dirty { lines.append("You have unsaved changes.") }
+            }
+            status = lines.joined(separator: "\n")
+        } else if notificationReadFailed {
+            status = "Couldn’t read the phone’s saved notification settings. Choose Reload Saved Settings, or reconnect in Devices."
+        } else {
+            status = notificationSaveNotice ?? "Reading the phone’s saved notification settings…"
+        }
+        if notificationStatus.stringValue != status { notificationStatus.stringValue = status }
+        notificationEditor?.isHidden = notificationDraftBase == nil
+        if notificationOptIn.isEnabled != editable {
+            notificationOptIn.isEnabled = editable
+            notificationFilters.isEnabled = editable
+            notificationSearch.isEnabled = editable
+            notificationTable.reloadData()
+        }
+        reloadNotificationSettings.isEnabled = notificationUnavailable == nil && notificationPolicyTask == nil
+        resetNotificationDraft.isEnabled = editable && dirty
+        applyNotificationSettings.isEnabled = editable && dirty && !changedOnPhone && notificationDraftPackages != nil &&
+            (notificationOptIn.state != .on || notificationPolicy?.phoneSharingEnabled == true)
+        updateNotificationActionButtons()
+    }
+    private func resetNotificationPolicy(clearDraft: Bool) {
+        notificationOperation = UUID()
+        notificationIntent = UUID()
+        notificationPolicyTask?.cancel()
+        notificationPolicyTask = nil
+        notificationPolicy = nil
+        notificationReadAfter = -.infinity
+        notificationEvidenceReadAfter = -.infinity
+        notificationReadFailed = false
+        notificationIsSaving = false
+        if clearDraft {
+            notificationSaveNotice = nil
+            copyNotificationDraft(from: nil)
+        }
+    }
+    private func refreshNotificationPolicyOnNewEvidence(in inbox: [[String: CompanionJSON]]) {
+        let now = CompanionClock.nowMS()
+        guard surfaceVisible, notificationUnavailable == nil, now >= notificationEvidenceReadAfter else { return }
+        let existingIDs = Set(items.compactMap { $0["id"]?.string.flatMap(UUID.init(uuidString:)) })
+        let needsRead = inbox.contains { item in
+            guard item["kind"]?.string == "notification_posted",
+                  let id = item["id"]?.string.flatMap(UUID.init(uuidString:)), !existingIDs.contains(id),
+                  let payload = item["payload"]?.object, let target = notificationActionTarget(item, payload: payload) else { return false }
+            return notificationPolicy?.permitsBanner(from: target.package) != true
+        }
+        guard needsRead else { return }
+        // An inbox event can contradict a cached denial, but only a fresh policy can clear it.
+        // Queue the read behind any in-flight read or save and bound retries from inbox changes.
+        notificationEvidenceReadAfter = now + 3_000
+        notificationReadAfter = -.infinity
+        refreshNotificationPolicy()
+    }
+    private func refreshNotificationPolicy(force: Bool = false) {
+        guard surfaceVisible else { updateNotificationPresentation(); return }
+        guard notificationUnavailable == nil, let phone, let trustID = phone.trustID else {
+            if notificationPolicy != nil || notificationPolicyTask != nil { resetNotificationPolicy(clearDraft: false) }
+            updateNotificationPresentation()
+            return
+        }
+        guard notificationPolicyTask == nil, force || CompanionClock.nowMS() >= notificationReadAfter else {
+            updateNotificationPresentation()
+            return
+        }
+        let operation = UUID(); notificationOperation = operation
+        notificationReadAfter = CompanionClock.nowMS() + 15_000
+        let broker = adapter.broker
+        notificationPolicyTask = Task { [weak self] in
+            do {
+                let reply = try await broker.request(operation: "notification_policy_get", payload: ["device_id": .string(phone.id), "expected_trust_id": .string(trustID)])
+                let policy = try CompanionNotificationPolicy(snapshot: reply.data, deviceID: phone.id, trustID: trustID)
+                guard let self, self.notificationOperation == operation,
+                      self.notificationContextValid(phoneID: phone.id, trustID: trustID) else { return }
+                let previous = self.notificationPolicy
+                self.notificationPolicyTask = nil
+                self.notificationReadFailed = false
+                if previous != policy { self.notificationIntent = UUID() }
+                self.notificationPolicy = policy
+                if self.notificationDraftBase == nil || self.notificationDraftMatchesBase ||
+                    (policy.enabled == (self.notificationOptIn.state == .on) && policy.packages == self.notificationDraftPackages) {
+                    if self.notificationDraftBase?.revision != policy.revision { self.copyNotificationDraft(from: policy) }
+                }
+                self.updateNotificationPresentation()
+                if previous != policy { await self.showNotifications() }
+            } catch {
+                guard let self, self.notificationOperation == operation,
+                      self.notificationContextValid(phoneID: phone.id, trustID: trustID) else { return }
+                self.notificationPolicyTask = nil
+                self.notificationPolicy = nil
+                self.notificationIntent = UUID()
+                self.notificationReadFailed = true
+                self.updateNotificationPresentation()
+            }
+        }
+        updateNotificationPresentation()
+    }
+    private func setNotifications() {
+        guard applyNotificationSettings.isEnabled, let current = notificationPolicy, let packages = notificationDraftPackages else { return }
+        let enabled = notificationOptIn.state == .on
+        let operation = UUID(); notificationOperation = operation
+        notificationPolicyTask?.cancel()
+        notificationIsSaving = true
+        notificationSaveNotice = nil
+        let requestID = UUID(), broker = adapter.broker
+        notificationPolicyTask = Task { [weak self] in
+            do {
+                let reply = try await broker.request(operation: "notification_preferences", payload: [
+                    "device_id": .string(current.deviceID), "expected_trust_id": .string(current.trustID),
+                    "payload": .object(["enabled": .bool(enabled), "packages": .array(packages.map(CompanionJSON.string)), "expected_revision": .string(current.revision)])
+                ], requestID: requestID)
+                guard let self, self.notificationOperation == operation,
+                      self.notificationContextValid(phoneID: current.deviceID, trustID: current.trustID) else { return }
+                guard reply.data["status"]?.string == "applied",
+                      reply.data["request_id"]?.string.flatMap(UUID.init(uuidString:)) == requestID,
+                      let snapshot = reply.data["result"]?.object,
+                      let saved = try? CompanionNotificationPolicy(snapshot: snapshot, deviceID: current.deviceID, trustID: current.trustID),
+                      saved.enabled == enabled, saved.packages == packages else {
+                    throw CompanionBoundaryError("notification_outcome_unknown", "The phone did not confirm these changes.")
+                }
+                self.notificationPolicyTask = nil
+                self.notificationIsSaving = false
+                self.notificationIntent = UUID()
+                self.notificationPolicy = saved
+                self.notificationSaveNotice = "Changes saved on the phone."
+                self.copyNotificationDraft(from: saved)
+                self.updateNotificationPresentation()
+                await self.showNotifications()
+            } catch {
+                guard let self, self.notificationOperation == operation,
+                      self.notificationContextValid(phoneID: current.deviceID, trustID: current.trustID) else { return }
+                self.notificationPolicyTask = nil
+                self.notificationIsSaving = false
+                self.notificationPolicy = nil
+                self.notificationIntent = UUID()
+                let code = (error as? CompanionBoundaryError)?.code
+                switch code {
+                case "notification_policy_changed": self.notificationSaveNotice = "The phone changed before your edits could be applied."
+                case "notification_sharing_off": self.notificationSaveNotice = "The phone turned off notification sharing. Enable it on Android before applying your edits."
+                default: self.notificationSaveNotice = "Couldn’t confirm the save. Checking the phone’s saved settings. Your edits are kept."
+                }
+                self.refreshNotificationPolicy(force: true)
+            }
+        }
+        updateNotificationPresentation()
+    }
+    private func notificationContextValid(phoneID: String, trustID: String) -> Bool {
+        !stopped && !windowClosed && !Task.isCancelled && notificationUnavailable == nil &&
+            phone?.id == phoneID && phone?.trustID == trustID
     }
     func showNotifications() async {
-        guard notificationOptIn.state == .on, let phone, let trustID = phone.trustID, phone.capabilities.contains("notification_scope_v2") else { return }
+        guard let policy = notificationPolicy, policy.enabled, policy.phoneSharingEnabled, policy.androidAccessGranted else { return }
+        let phoneID = policy.deviceID, trustID = policy.trustID
         let intent = notificationIntent, snapshot = items
-        guard await notificationsAuthorized(), notificationContextValid(intent: intent, phoneID: phone.id, trustID: trustID), notificationOptIn.state == .on else { return }
+        func current() -> Bool { notificationIntent == intent && notificationContextValid(phoneID: phoneID, trustID: trustID) }
+        guard await notificationsAuthorized(), current() else { return }
         for item in snapshot where item["kind"]?.string == "notification_posted" {
-            guard notificationContextValid(intent: intent, phoneID: phone.id, trustID: trustID), notificationOptIn.state == .on else { return }
-            guard let id = item["id"]?.string, !mirrorShown.contains(id), let p = item["payload"]?.object else { continue }
+            guard current() else { return }
+            guard let id = item["id"]?.string, !mirrorShown.contains(id), !mirrorInFlight.contains(id),
+                  let p = item["payload"]?.object, let package = p["package_name"]?.string,
+                  policy.permitsBanner(from: package) else { continue }
             guard item["trust_id"]?.string.flatMap({ UUID(uuidString: $0)?.uuidString.lowercased() }) == trustID else { continue }
             guard items.contains(where: { $0["id"]?.string == id && $0 == item }) else { continue }
-            let content = UNMutableNotificationContent(); content.title = String((p["package_name"]?.string ?? "Android phone").prefix(128)); content.body = "New phone notification. Open DroidAlly to view it."; content.userInfo = ["companion_item": id]; content.threadIdentifier = "droidally-companion"
+            let content = UNMutableNotificationContent(); content.title = String(package.prefix(128)); content.body = "New phone notification. Open DroidAlly to view it."; content.userInfo = ["companion_item": id]; content.threadIdentifier = "droidally-companion"
             let identifier = "companion-\(id)"
+            mirrorInFlight.insert(id)
+            defer { mirrorInFlight.remove(id) }
             do { try await postNotification(UNNotificationRequest(identifier: identifier, content: content, trigger: nil)) } catch { continue }
-            guard notificationContextValid(intent: intent, phoneID: phone.id, trustID: trustID), notificationOptIn.state == .on, items.contains(where: { $0["id"]?.string == id && $0 == item }) else { removeNotifications([identifier]); return }
+            guard current(), items.contains(where: { $0["id"]?.string == id && $0 == item }) else { removeNotifications([identifier]); return }
             mirrorShown.insert(id)
             if mirrorShown.count > 512 { mirrorShown.removeAll(keepingCapacity: true) }
         }
     }
-    private func replyNotification(_ p: [String: CompanionJSON], trustID: String) {
-        let alert = NSAlert(); alert.messageText = "Reply to phone notification"; alert.informativeText = "Android revalidates the current reply action before sending."; let text = NSTextField(frame: NSRect(x: 0, y: 0, width: 420, height: 26)); text.setAccessibilityLabel("Phone notification reply"); alert.accessoryView = text; alert.addButton(withTitle: "Send Reply"); alert.addButton(withTitle: "Cancel")
-        guard alert.runModal() == .alertFirstButtonReturn, !text.stringValue.isEmpty, text.stringValue.utf8.count <= 4096 else { return }
-        var payload = p; payload["text"] = .string(text.stringValue); notificationAction("notification_reply", payload: payload, trustID: trustID)
+    private struct NotificationActionTarget {
+        let deviceID: String
+        let trustID: String
+        let package: String
+        let key: String
+        let actionID: String
+        let item: [String: CompanionJSON]
     }
-    private func notificationAction(_ operation: String, payload: [String: CompanionJSON], trustID: String) {
-        guard let phone, phone.paired, phone.trustID == trustID, phone.capabilities.contains("notification_scope_v2"), let key = payload["notification_key"]?.string, let id = payload["action_id"]?.string else { status.stringValue = "This notification no longer has a usable action for this pairing. Refresh the inbox."; return }
-        var p: [String: CompanionJSON] = ["notification_key": .string(key), "action_id": .string(id)]; if operation == "notification_reply" { p["text"] = payload["text"] }
-        run("Sending notification action…") { [weak self] in guard let self else { throw CancellationError() }; let reply = try await self.adapter.broker.request(operation: operation, payload: ["device_id": .string(phone.id), "expected_trust_id": .string(trustID), "payload": .object(p)]); return "Notification action: \(reply.data["status"]?.string ?? "accepted")." }
+    private func notificationActionTarget(_ item: [String: CompanionJSON], payload: [String: CompanionJSON]) -> NotificationActionTarget? {
+        guard let phone, phone.paired, item["device_id"]?.string == phone.id,
+              let origin = item["trust_id"]?.string.flatMap({ UUID(uuidString: $0)?.uuidString.lowercased() }), origin == phone.trustID,
+              let app = payload["package_name"]?.string, let key = payload["notification_key"]?.string, !key.isEmpty,
+              let id = payload["action_id"]?.string, !id.isEmpty else { return nil }
+        return NotificationActionTarget(deviceID: phone.id, trustID: origin, package: app, key: key, actionID: id, item: item)
     }
-    private func setProfile() { guard let phone else { return }; let value = ["balanced", "responsive", "battery"][max(0, min(2, profile.indexOfSelectedItem))]; run("Saving performance profile…") { [weak self] in guard let self else { throw CancellationError() }; let id = UUID(); _ = try await self.adapter.broker.request(operation: "profile_set", payload: ["device_id": .string(phone.id), "profile": .string(value)], requestID: id); let result = try await self.waitForHostReceipt(id, device: phone.id, pending: "Profile accepted; waiting for the Mac owner…"); try await self.adapter.refreshStatus(); return result + " · New app windows only; existing frame rates are preserved." } }
+    private func notificationRow(_ item: [String: CompanionJSON], payload: [String: CompanionJSON]) -> NSView {
+        let app = payload["package_name"]?.string
+        let title = payload["title"]?.string.flatMap { $0.isEmpty ? nil : $0 } ?? app ?? "Notification"
+        let displayTitle = String(title.prefix(256))
+        var controls: [NSView] = [label(displayTitle), label(String((payload["text"]?.string ?? "").prefix(2048)))]
+        guard let target = notificationActionTarget(item, payload: payload) else {
+            controls.append(label("Historical notification. Phone actions are unavailable for this pairing."))
+            return column(controls)
+        }
+        func addAction(_ name: String, _ handler: @escaping () -> Void) {
+            let actionButton = button(name, handler)
+            actionButton.setAccessibilityLabel("\(name), \(displayTitle)")
+            notificationActionButtons.append((actionButton, target.package))
+            controls.append(actionButton)
+        }
+        if payload["can_reply"]?.bool == true {
+            addAction("Reply…") { [weak self] in self?.replyNotification(target) }
+        }
+        addAction("Dismiss on Phone") { [weak self] in self?.notificationAction(target) }
+        return column(controls)
+    }
+    private func notificationActionIssue(package: String) -> String? {
+        if let unavailable = companionUnavailableMessage { return unavailable }
+        guard phone?.capabilities.contains("notification_scope_v2") == true else {
+            return "Update Android Companion in Devices to reply or dismiss notifications."
+        }
+        if phone?.capabilities.contains(CompanionNotificationPolicy.capability) == true {
+            guard let policy = notificationPolicy else {
+                return notificationReadFailed && notificationPolicyTask == nil
+                    ? "Couldn’t verify notification settings. Choose Reload Saved Settings."
+                    : "Checking the phone’s current notification settings…"
+            }
+            if !policy.permitsBanner(from: package), notificationPolicyTask != nil, !notificationIsSaving {
+                return "Checking the phone’s current notification settings…"
+            }
+            guard policy.phoneSharingEnabled else { return "Enable notification sharing in DroidAlly’s Android settings." }
+            guard policy.androidAccessGranted else { return "Allow DroidAlly notification access on Android." }
+            guard policy.enabled else { return "Turn on mirroring for this phone to use notification actions." }
+            guard policy.packages.isEmpty || policy.packages.contains(package) else { return "The phone’s notification filter excludes this app." }
+        }
+        return action == nil ? nil : "Wait for the current action to finish."
+    }
+    private func updateNotificationActionButtons() {
+        for (button, package) in notificationActionButtons {
+            let issue = notificationActionIssue(package: package)
+            button.isEnabled = issue == nil
+            button.toolTip = issue
+            button.setAccessibilityHelp(issue)
+        }
+    }
+    private func showNotificationActionStatus(_ message: String) {
+        notificationActionStatus.stringValue = message
+        notificationActionStatus.isHidden = message.isEmpty
+    }
+    private func validateNotificationAction(_ target: NotificationActionTarget) -> Bool {
+        guard surfaceVisible, phone?.id == target.deviceID, phone?.trustID == target.trustID,
+              items.contains(target.item) else {
+            showNotificationActionStatus("This notification changed. Choose Refresh Notifications to get its current actions.")
+            return false
+        }
+        if let issue = notificationActionIssue(package: target.package) {
+            showNotificationActionStatus(issue)
+            return false
+        }
+        return true
+    }
+    private func replyNotification(_ target: NotificationActionTarget) {
+        guard validateNotificationAction(target) else { return }
+        let alert = NSAlert()
+        alert.messageText = "Reply to phone notification"
+        alert.informativeText = "Enter a reply of up to 4 KB. Android checks that the notification is still current."
+        let text = NSTextField(frame: NSRect(x: 0, y: 0, width: 420, height: 26))
+        text.setAccessibilityLabel("Phone notification reply")
+        alert.accessoryView = text
+        alert.addButton(withTitle: "Send Reply")
+        alert.addButton(withTitle: "Cancel")
+        alert.window.initialFirstResponder = text
+        while alert.runModal() == .alertFirstButtonReturn {
+            let reply = text.stringValue
+            if !reply.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, reply.utf8.count <= 4096 {
+                notificationAction(target, reply: reply)
+                return
+            }
+            alert.informativeText = "Enter a reply with some text and keep it within 4 KB, or choose Cancel."
+        }
+    }
+    private func notificationAction(_ target: NotificationActionTarget, reply text: String? = nil) {
+        guard validateNotificationAction(target) else { return }
+        var payload: [String: CompanionJSON] = ["notification_key": .string(target.key), "action_id": .string(target.actionID)]
+        if let text { payload["text"] = .string(text) }
+        let requestID = UUID(), token = inboxToken
+        let unconfirmed = "Couldn’t confirm the notification action. Choose Refresh Notifications and check the phone before trying again."
+        run(text == nil ? "Dismissing notification on the phone…" : "Sending reply to the phone…", report: { [weak self] message, _ in
+            guard let self, self.inboxToken == token else { return }
+            self.showNotificationActionStatus(message)
+        }) { [weak self] in
+            guard let self, !Task.isCancelled, self.inboxToken == token, self.items.contains(target.item) else {
+                return "This notification changed. Choose Refresh Notifications to get its current actions."
+            }
+            let receipt = try await self.adapter.broker.request(operation: text == nil ? "notification_dismiss" : "notification_reply",
+                payload: ["device_id": .string(target.deviceID), "expected_trust_id": .string(target.trustID), "payload": .object(payload)], requestID: requestID)
+            guard self.inboxToken == token else { return "The selected pairing changed. Choose Refresh Notifications to see its current actions." }
+            guard receipt.data["request_id"]?.string.flatMap(UUID.init(uuidString:)) == requestID else { return unconfirmed }
+            if receipt.data["status"]?.string == "rejected" { return "The phone declined this action. Choose Refresh Notifications to see the current actions." }
+            guard receipt.data["status"]?.string == "applied" else { return unconfirmed }
+            return text == nil ? "Phone accepted the dismissal." : "Reply sent to the Android app."
+        }
+    }
+    private func setProfile() {
+        guard let phone, applyProfileButton.isEnabled else { return }
+        let value = ["balanced", "responsive", "battery"][max(0, min(2, profile.indexOfSelectedItem))]
+        run("Saving performance profile…") { [weak self] in
+            guard let self else { throw CancellationError() }
+            let id = UUID()
+            _ = try await self.adapter.broker.request(operation: "profile_set", payload: ["device_id": .string(phone.id), "profile": .string(value)], requestID: id)
+            let result = try await self.waitForHostReceipt(id, device: phone.id, pending: "Profile accepted; waiting for the Mac owner…")
+            try await self.adapter.refreshStatus()
+            return result + " · New app windows only; existing frame rates are preserved."
+        }
+    }
     private func loadDiagnostics() {
         guard let phone else { return }
         let token = inboxToken
@@ -854,30 +1797,60 @@ struct CompanionAppPresentation {
             return "Redacted diagnostic snapshot updated."
         }
     }
-    private func exportDiagnostics() { guard !diagnostics.string.isEmpty else { status.stringValue = "Refresh diagnostics before exporting."; return }; let panel = NSSavePanel(); panel.nameFieldStringValue = "DroidAlly-Companion-Diagnostics.txt"; if panel.runModal() == .OK, let url = panel.url { let text = diagnostics.string; run("Saving redacted diagnostics…") { try await Task.detached { try text.write(to: url, atomically: true, encoding: .utf8) }.value; return "Redacted diagnostics saved locally." } } }
-    private func loadDelivery() {
-        let phoneID = phone?.id
-        run("Fetching current release details from the official HTTPS source…") { [weak self] in
-            guard let self else { throw CancellationError() }
-            var payload: [String: CompanionJSON] = [:]; if let phoneID { payload["device_id"] = .string(phoneID) }
-            let reply = try await self.adapter.broker.request(operation: "delivery", payload: payload), data = reply.data
-            try Task.checkCancellation()
-            self.downloadURL = nil; self.downloadButton?.isEnabled = false; self.copyDownloadButton?.isEnabled = false
-            guard let version = data["version"]?.string, version.utf8.count <= 40, let architecture = data["architecture"]?.string, architecture.utf8.count <= 40,
-                  let minimum = data["minimum_macos"]?.string, minimum.utf8.count <= 40,
-                  let size = data["size_bytes"]?.number, size.isFinite, size > 0, size <= 2_147_483_648, size.rounded() == size,
-                  let hash = data["sha256"]?.string, hash.range(of: "^[a-f0-9]{64}$", options: .regularExpression) != nil,
-                  let url = data["download_url"]?.string.flatMap(URL.init(string:)), url.scheme == "https", url.host == "github.com", url.user == nil, url.password == nil, url.path.hasPrefix("/SloopWorks/DroidBridge/releases/download/") else {
-                self.delivery.stringValue = "Release metadata is unavailable or incomplete. Open Official Releases to check available installers. No download or installation has been confirmed."
-                return "Release details unavailable. No installer was downloaded or run."
-            }
-            self.downloadURL = url; self.downloadButton?.isEnabled = true; self.copyDownloadButton?.isEnabled = true
-            let signing = String((data["signing"]?.string ?? "Not verified").prefix(120)), instructions = String((data["installation"]?.string ?? (self.embedded ? "Download the update, verify its checksum and signing information, then install it manually." : "Download on the Mac, verify its checksum, install, then pair.")).prefix(2000))
-            self.delivery.stringValue = "DroidAlly \(version) · \(architecture) · macOS \(minimum)+\n\(ByteCountFormatter.string(fromByteCount: Int64(size), countStyle: .file))\nSigning: \(signing)\nSHA-256: \(hash)\n\(instructions)\nSource: \(url.absoluteString)"
-            return "Versioned release details loaded. Download or copy the link explicitly; no installer was run."
+    private func exportDiagnostics() {
+        let text = diagnostics.string
+        let token = inboxToken
+        guard !text.isEmpty else { status.stringValue = "Refresh diagnostics before exporting."; return }
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue = "DroidAlly-Companion-Diagnostics.txt"
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        guard inboxToken == token, !stopped else {
+            status.stringValue = "The selected pairing changed. Refresh diagnostics to export a report for the current phone."
+            return
+        }
+        run("Saving redacted diagnostics…") {
+            try await Task.detached { try text.write(to: url, atomically: true, encoding: .utf8) }.value
+            return "Redacted diagnostics saved locally."
         }
     }
+    private func loadDelivery() {
+        guard releaseTask == nil, !stopped else { return }
+        showReleaseActionStatus()
+        downloadURL = nil
+        downloadButton?.isEnabled = false
+        copyDownloadButton?.isEnabled = false
+        delivery.stringValue = "Checking GitHub for current release details…"
+        let fetch = adapter.fetchRelease
+        releaseTask = Task { [weak self] in
+            do {
+                let metadata = try await fetch()
+                guard let self, !Task.isCancelled else { return }
+                self.downloadURL = URL(string: metadata.downloadURL)
+                self.downloadButton?.isEnabled = self.downloadURL != nil
+                self.copyDownloadButton?.isEnabled = self.downloadURL != nil
+                let size = ByteCountFormatter.string(fromByteCount: metadata.sizeBytes, countStyle: .file)
+                self.delivery.stringValue = "DroidAlly \(metadata.version) · \(metadata.architecture) · macOS \(metadata.minimumMacOS)+\n\(size)\nSHA-256  \(metadata.sha256)\n\n\(metadata.installationInstructions)"
+            } catch {
+                guard let self, !Task.isCancelled else { return }
+                switch error {
+                case let failure as CompanionBoundaryError where failure.code == "release_metadata_unavailable":
+                    self.delivery.stringValue = "GitHub did not provide current installer details. Open Official Releases to check available installers, or refresh to try again."
+                case is URLError:
+                    self.delivery.stringValue = "Couldn’t reach GitHub. Check your internet connection and choose Refresh Release Details."
+                default:
+                    self.delivery.stringValue = "The current installer details could not be verified. Open Official Releases to check available installers."
+                }
+            }
+            self?.releaseTask = nil
+            self?.updateTaskButtonEnablement()
+        }
+        updateTaskButtonEnablement()
+    }
     func shutdown() {
+        macNotificationPermission.shutdown()
+        resetNotificationPolicy(clearDraft: true)
+        resetSetupProbe()
+        releaseTask?.cancel()
         stopped = true; action?.cancel(); refresh?.cancel(); catalogTask?.cancel(); pairingTask?.cancel(); scanner?.close(); wireless?.shutdown(); transfers.shutdown(); for task in iconTasks.values { task.cancel() }; iconQueue.removeAll(); adapter.onChange = nil
     }
 }

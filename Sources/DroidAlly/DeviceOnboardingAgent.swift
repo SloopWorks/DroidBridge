@@ -37,8 +37,9 @@ enum DeviceOnboardingAgent {
         }
         let destination = try await AvailabilityRuntimeStore.prepare(parent: parent, helper: helper, adb: adb, preservedGeneration: pinned)
         let executable = destination.appendingPathComponent("DroidAllyAvailability")
+        let scope = CompanionQAScope.current
         var arguments = [executable.path,"--adb",destination.appendingPathComponent("adb").path,"--private-root",paths.privateRoot.path,"--active-root",paths.activeRoot.path,"--preferences",DroidAllyPreferences.defaultURL.path,"--log",paths.privateRoot.appendingPathComponent("availability/availability.jsonl").path]
-        if let scope = CompanionQAScope.current { arguments += ["--companion-qa-root", scope.root.path, "--serial", scope.serial] }
+        if let scope { arguments += ["--companion-qa-root", scope.root.path, "--serial", scope.serial] }
         let plist: [String:Any] = ["Label":label,"ProgramArguments":arguments,"RunAtLoad":true,"KeepAlive":true,"ThrottleInterval":30,"ProcessType":"Background","StandardOutPath":"/dev/null","StandardErrorPath":"/dev/null","AssociatedBundleIdentifiers":["com.sloopworks.droidally"],"EnvironmentVariables":["ADB_MDNS":"0"]]
         let domain = "gui/\(getuid())"
         if let data = try? Data(contentsOf:plistURL), let existing = try? PropertyListSerialization.propertyList(from:data,format:nil) as? [String:Any], existing["ProgramArguments"] as? [String] == arguments,
@@ -47,30 +48,50 @@ enum DeviceOnboardingAgent {
            (try? await ProcessRunner.run("/bin/launchctl",arguments:["print",domain+"/"+label],timeout:3)) != nil {
             try await CoreAvailabilityAuthority.requireCompanionPolicySafe(paths: paths); return
         }
-        try FileManager.default.createDirectory(at:plistURL.deletingLastPathComponent(),withIntermediateDirectories:true)
-        let data = try PropertyListSerialization.data(fromPropertyList:plist,format:.xml,options:0)
-        let previous = try? await ProcessRunner.run("/bin/launchctl", arguments: ["print", domain + "/" + label], timeout: 3)
-        var previousPID: Int32?
-        if let previous {
-            previousPID = previous.output.components(separatedBy: .newlines).map { $0.trimmingCharacters(in: .whitespaces) }.first(where: { $0.hasPrefix("pid = ") }).flatMap { Int32($0.dropFirst(6)) }
-            _ = try await ProcessRunner.run("/bin/launchctl", arguments: ["bootout", domain + "/" + label], timeout: 5)
+        let launchAgents = plistURL.deletingLastPathComponent()
+        if scope != nil {
+            try CompanionBrokerIPC.prepareDirectory(launchAgents)
+        } else {
+            try FileManager.default.createDirectory(at:launchAgents,withIntermediateDirectories:true)
         }
-        if let pid = previousPID, pid > 1 {
-            let deadline = Date().addingTimeInterval(15)
-            while kill(pid, 0) == 0 || errno != ESRCH {
-                guard Date() < deadline else { throw BridgeError.message("The previous availability service is still stopping. Retry after it exits.") }
-                try await Task.sleep(nanoseconds: 100_000_000)
+        let data = try PropertyListSerialization.data(fromPropertyList:plist,format:.xml,options:0)
+        let job = domain + "/" + label
+        let configuration = plistURL
+        let previous = try? await ProcessRunner.run("/bin/launchctl", arguments: ["print", job], timeout: 3)
+        let hadPreviousJob = previous != nil
+        let previousPID = previous?.output.components(separatedBy: .newlines)
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .first(where: { $0.hasPrefix("pid = ") }).flatMap { Int32($0.dropFirst(6)) }
+        try await completeJobReplacement {
+            if hadPreviousJob {
+                _ = try await ProcessRunner.run("/bin/launchctl", arguments: ["bootout", job], timeout: 5)
+            }
+            if let pid = previousPID, pid > 1 {
+                let deadline = Date().addingTimeInterval(15)
+                while kill(pid, 0) == 0 || errno != ESRCH {
+                    guard Date() < deadline else { throw BridgeError.message("The previous availability service is still stopping. Retry after it exits.") }
+                    try await Task.sleep(nanoseconds: 100_000_000)
+                }
+            }
+            try data.write(to:configuration,options:.atomic)
+            try FileManager.default.setAttributes([.posixPermissions:0o600],ofItemAtPath:configuration.path)
+            if scope == nil {
+                _ = try await ProcessRunner.run("/bin/launchctl",arguments:["enable",job],timeout:5)
+            }
+            _ = try await ProcessRunner.run("/bin/launchctl",arguments:["bootstrap",domain,configuration.path],timeout:10)
+            let deadline = Date().addingTimeInterval(5)
+            while true {
+                do { try await CoreAvailabilityAuthority.requireCompanionPolicySafe(paths: paths); break }
+                catch { guard Date() < deadline else { throw error }; try await Task.sleep(nanoseconds: 100_000_000) }
             }
         }
+    }
+
+    /// Cancel can stop preparing a generation. Once we start replacing the
+    /// owned job, keep the install lease until the bounded replacement settles.
+    static func completeJobReplacement(_ operation: @escaping @Sendable () async throws -> Void) async throws {
         try Task.checkCancellation()
-        try data.write(to:plistURL,options:.atomic)
-        try FileManager.default.setAttributes([.posixPermissions:0o600],ofItemAtPath:plistURL.path)
-        _ = try await ProcessRunner.run("/bin/launchctl",arguments:["enable",domain+"/"+label],timeout:5)
-        _ = try await ProcessRunner.run("/bin/launchctl",arguments:["bootstrap",domain,plistURL.path],timeout:10)
-        let deadline = Date().addingTimeInterval(5)
-        while true {
-            do { try await CoreAvailabilityAuthority.requireCompanionPolicySafe(paths: paths); break }
-            catch { guard Date() < deadline else { throw error }; try await Task.sleep(nanoseconds: 100_000_000) }
-        }
+        try await Task.detached(priority: .utility, operation: operation).value
+        try Task.checkCancellation()
     }
 }

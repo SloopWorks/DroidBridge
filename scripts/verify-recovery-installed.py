@@ -140,12 +140,19 @@ with tempfile.TemporaryDirectory(prefix='droidally-recovery-acceptance-', dir='/
                 # production broker jobs and their credentials/data.
                 suffix = hashlib.sha256(str(root).encode()).hexdigest()[:12]
                 label = f'com.sloopworks.droidally.broker.qa.{suffix}'
-                plist = pathlib.Path.home()/'Library/LaunchAgents'/f'{label}.plist'
-                if plist.exists():
+                agent_paths = [root / 'LaunchAgents', pathlib.Path.home() / 'Library/LaunchAgents']
+                plists = [directory / f'{label}.plist' for directory in agent_paths]
+                present = [plist for plist in plists if plist.exists() or plist.is_symlink()]
+                for plist in present:
+                    assert not plist.is_symlink(), f'Unexpected symlink at {plist}'
                     data = plistlib.loads(plist.read_bytes())
-                    assert data['Label'] == label and data['ProgramArguments'][0].startswith(str(root)+'/')
+                    program, *arguments = data['ProgramArguments']
+                    assert data['Label'] == label and arguments == ['--companion-qa-root', str(root), '--serial', serial]
+                    assert pathlib.Path(program).parent.parent == root / 'CompanionBroker' / 'generations'
+                if present:
                     run(['/bin/launchctl', 'bootout', f'gui/{os.getuid()}/{label}'], check=False)
-                    plist.unlink()
+                    for plist in present:
+                        plist.unlink()
         owned = [line for line in android('forward', '--list').splitlines() if line.split() and line.split()[0] == serial and 'scrcpy_' in line]
         assert not owned, f'Session forward leaked: {owned}'
         # Android's remote shell/virtual-display destruction may finish shortly

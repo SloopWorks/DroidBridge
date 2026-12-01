@@ -47,7 +47,8 @@ boundary, not isolation from malicious software already running as that user.
 | share_send | device_id, kind share_text/share_url, payload {text} | command receipt |
 | notification_reply | device_id,expected_trust_id,payload {notification_key,action_id,text} | command receipt |
 | notification_dismiss | device_id,expected_trust_id,payload {notification_key,action_id} | command receipt |
-| notification_preferences | device_id,expected_trust_id,payload {enabled,...} | command receipt |
+| notification_policy_get | device_id, expected_trust_id | exact saved policy, device and trust IDs, current revision and Android sharing/access state |
+| notification_preferences | device_id, expected_trust_id, payload {enabled,packages,expected_revision} | confirmed command receipt with saved policy revision |
 | command | device_id,kind,payload | typed allowed remote Android command receipt |
 | host_command | device_id,kind,payload | typed Mac owner action; includes stop_all aggregated across exact session owners |
 | transfer_begin | device_id,transfer_id,direction,display_name,mime_type,size,sha256 | bounded transfer status |
@@ -76,9 +77,12 @@ come from NSXPC, not payload. Generation must never decrease for a live process.
 The launcher must register an empty sessions array too, so it can receive Open.
 Registration is asynchronous and cannot block video/wrapper startup. Optional audio_status is {route mac|phone|mac_and_phone, phase phone|starting|ready|shared|failed|unavailable,message <=512 characters}; it is bound to that owner/generation, expires after10seconds and never substitutes a saved preference for actual output readiness.
 
-`command_poll`: generation -> commands[] (at most16), each id, device_id, kind,
-payload, owner, generation, expires, status. Call while alive every500ms; stop
-on shutdown. Commands are assigned to exact owner generation, expire within
+`command_poll` takes a generation and returns an ordered prefix of up to 16
+commands within the 262144-byte encoded reply limit. Each item carries its ID,
+device, kind, payload, owner, generation, deadline and status. Poll every 500 ms
+while the host is active. A command that cannot fit in an otherwise empty reply
+gets a durable rejection so later commands can proceed. Commands are assigned to
+the exact owner generation, expire within
 30seconds, and persist before event-cursor advancement. Hosts must keep bounded
 request receipts and never rerun an applied/unknown request after restart.
 

@@ -53,6 +53,7 @@ struct CompanionPeerClockAnchor: Sendable {
     let receivedMS: Double
     let roundTripMS: Double
     let notificationScopeV2: Bool
+    let notificationPolicyV1: Bool
     init(hello: CompanionHello, sentMS: Double, receivedMS: Double) throws {
         guard hello.capabilities.contains("clock_anchor_v1"), let deviceID = UUID(uuidString: hello.deviceId),
               let rawEpoch = hello.clockEpoch, let epoch = UUID(uuidString: rawEpoch),
@@ -63,6 +64,7 @@ struct CompanionPeerClockAnchor: Sendable {
         self.deviceID = deviceID; self.epoch = epoch; uptimeMS = Double(uptime); wallMS = Double(wall) * 1000
         self.receivedMS = receivedMS; roundTripMS = receivedMS - sentMS
         notificationScopeV2 = hello.capabilities.contains("notification_scope_v2")
+        notificationPolicyV1 = hello.capabilities.contains(CompanionNotificationPolicy.capability)
     }
     func elapsed(nowMS: Double) throws -> Double {
         guard nowMS.isFinite, nowMS >= receivedMS, nowMS - receivedMS <= 30_000 else { throw CompanionBoundaryError("clock_stale", "The phone clock sample expired. Refresh the connection.", retryable: true) }

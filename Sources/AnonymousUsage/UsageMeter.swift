@@ -53,25 +53,41 @@ public final class UsageMeter {
     }
 
     public func readConsentStatus(_ completion: @escaping (UsageConsentResult) -> Void) {
+        readConsentStatus(storedOnly: false, completion)
+    }
+
+    /// Inspect a previous build's grant for withdrawal while this build has no transport.
+    /// Reading the stored grant does not mark this meter eligible to collect or send.
+    public func readStoredConsentStatus(_ completion: @escaping (UsageConsentResult) -> Void) {
+        readConsentStatus(storedOnly: true, completion)
+    }
+
+    private func readConsentStatus(storedOnly: Bool, _ completion: @escaping (UsageConsentResult) -> Void) {
         queue.async { [self] in
             let result: UsageConsentResult
             do {
                 result = try withDirectory(create: false) { fd in
                     let permit = try readPermit(fd)
-                    if permit == nil {
-                        do {
-                            return try withAccountingLock(create: false) {
-                                UsageConsentResult(.disabled, purgePending: try read().scope != nil)
-                            }
-                        } catch { return UsageConsentResult(.disabled, purgePending: true) }
+                    let ledger: Ledger
+                    do { ledger = try withAccountingLock(create: false) { try read() } }
+                    catch where permit == nil { return UsageConsentResult(.disabled, purgePending: true) }
+                    if storedOnly {
+                        if let storedScope = ledger.scope, !storedScope.isEmpty, permit == ledger.revision {
+                            return UsageConsentResult(.enabled)
+                        }
+                        return UsageConsentResult(.disabled, purgePending: permit != nil || ledger.scope != nil || ledger.hasUsage)
                     }
-                    let ledger = try withAccountingLock(create: false) { try read() }
+                    if permit == nil { return UsageConsentResult(.disabled, purgePending: ledger.scope != nil) }
                     return UsageConsentResult(authorized(ledger, permit: permit) ? .enabled : .disabled)
                 }
             } catch let error as POSIXError where error.code == .ENOENT {
                 result = UsageConsentResult(.disabled)
             } catch { result = UsageConsentResult(.unavailable) }
-            publish(result, completion)
+            if storedOnly {
+                DispatchQueue.main.async { completion(result) }
+            } else {
+                publish(result, completion)
+            }
         }
     }
 

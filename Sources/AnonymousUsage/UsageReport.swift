@@ -37,9 +37,15 @@ public final class LoopbackUsageTransport: UsageTransport {
 /// This prospective endpoint is contacted only when the host explicitly wires this
 /// adapter and its user consents. TLS uses system trust and hostname verification.
 public final class ProductionUsageTransport: UsageTransport {
+    private static let endpoint = "https://usage.sloopworks.com/v1/droidally/usage"
     private let sender: FixedHTTPUsageTransport
+
+    public static func acceptsEndpoint(_ endpoint: URL) -> Bool {
+        endpoint.absoluteString == Self.endpoint
+    }
+
     public init?(approvedEndpoint: URL) {
-        guard approvedEndpoint.absoluteString == "https://usage.sloopworks.com/v1/droidally/usage" else { return nil }
+        guard Self.acceptsEndpoint(approvedEndpoint) else { return nil }
         sender = FixedHTTPUsageTransport(host: "usage.sloopworks.com", port: 443, tls: true)
     }
     public func send(_ report: UsageReport, whileAuthorized: @escaping UsageAuthorization) {

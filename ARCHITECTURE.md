@@ -31,11 +31,18 @@ only complete verified received transfers through scoped Android read grants;
 cancellation/expiry prevents new opens. Thumbnail decoding has bounded dimensions
 and sampling. Mac downloads retain their verified saved destination for an
 explicit Finder reveal, independent of pending completion acknowledgment.
+Android reserves an inbound transfer's declared size and a staging reader's
+maximum size. The reservation covers outstanding writes as well as bytes
+already on disk. When opening an older journal, Android preserves verified
+received files and marks excess incomplete uploads as failed.
 
 After durable command publication, the broker posts a payload-free process-bound
 distributed notification. The desktop adapter coalesces wakeups with a 100 ms
 floor and one in-flight poll; its regular 500 ms poll remains missed-wakeup
 recovery. Notifications convey no command, content, authority or execution grant.
+Each poll returns an ordered prefix that fits the encoded XPC reply limit.
+An undeliverable command receives a durable rejection so later requests can
+reach their owners. Execution still requires the existing one-time admission.
 When that wake precedes the periodic connected-device snapshot after reconnect,
 the adapter refreshes broker status once before refusing a cached unavailable
 phone. It validates the admitted deadline before and after that await and still
@@ -46,19 +53,44 @@ DebugDrawer privacy; release collectors are absent. Development distribution use
 Shipyard Deploy's separate `.dev` package. See
 `docs/companion/SLOOPWORKS_INTEGRATION.md`.
 
-`DroidAllyCore` contains Codable device/application/session descriptors, backend selection, strict external-input validation, aspect-fit coordinate transforms, bundled-first tool resolution, and asynchronous bounded subprocess execution. The process runner uses executable/argument arrays rather than a shell and stages combined output in bounded temporary files.
+`DroidAllyCore` contains Codable device/application/session descriptors, backend selection, strict external-input validation, aspect-fit coordinate transforms, bundled-first tool resolution, and asynchronous bounded subprocess execution. The process runner drains combined output from a nonblocking pipe with a 4 MiB limit. A monotonic deadline and cancellation reap the exact direct child without waiting on inherited pipes or stopping an existing shared ADB server.
 
 `DroidAllyStreaming` owns `@MainActor BridgeSession`, state transitions, logs/metrics, startup fencing, scrcpy protocol serialization, socket transport, H.264 decoding, and recovery receipts. The public session operations are async `start()`, synchronous `resize(width:height:)`, `sendInput(_:)`, `stop()`, and async `stopAndWait()`. Frame/state/metric callbacks return to the main actor; socket and decoder work runs on background queues. A stopped session is terminal; restoration creates a new session.
 
 `LauncherUI` composes one native split-view management window: Apps, Sessions, Handoff, Notifications and Devices share a live ADB selection and one visible application catalog. `CompanionWindowController` supplies retained embedded task views without creating a second management NSWindow. It receives explicit host visibility, route and selected-transport context; close/navigation cancels or fences selection-bound work. Devices retains an explicit Saved Pairing selector for offline local trust management without retargeting live ADB actions. Local session cards and independent broker registrations share Sessions; exact local IDs are excluded from the independent list. Session presentation and restore intent are scoped to the selected device's authenticated aliases, with all-device recovery when no device is selected.
 
+Release Information fetches the public GitHub manifest on explicit refresh using the shared release validator in Core. Its progress, failure and download eligibility are independent of the selected phone and local broker. The lookup sends no pairing or device data. The existing broker operation can still serve earlier local clients.
+
 `DesktopSettingsWindowController` owns a conventional Command-Comma Settings window for General, Integration and About; device audio/screen/profile controls remain contextual in Device Settings. Settings reuses controller-owned controls and existing shared preferences, with scoped QA defaults for backend, reconnect and remembered pane. No cloud account or licensing UI is invented. Diagnostics and manual release information are Help destinations.
+
+Mac and Android release information reads the official repository's latest
+manifest asset. Both clients bind the manifest to the selected release tag
+when the official redirect identifies it and require that release's exact
+versioned installer and repository URLs. The user chooses whether to download.
+
+Notifications presents Mac permission above phone sharing and filters.
+`MacNotificationPermissionView` reads on entry and application reactivation,
+independently of pairing and phone actions. Check only reads; a separate explicit
+Allow action requests initial authorization, and Open Mac Notification Settings
+opens the system Notifications pane with manual directions if opening fails.
+Read deadlines and generation fences discard timed-out, hidden and shutdown
+callbacks. Mac banner permission never grants phone sharing or Android access.
+The phone owns the saved notification policy for each authenticated pairing.
+The Mac loads that policy before allowing edits and passes its revision when
+applying a draft. Missing, offline and older companions show the recovery action
+and leave the saved phone policy intact. Only a confirmed policy allows filtered
+banners, subject to Mac authorization and the current Android permission.
 
 Presentation refresh performs no network, catalog or process admission. Sidebar and session documents track their own scroll viewport widths. A per-session presentation fingerprint preserves control identity and keyboard focus during unchanged polling. App discovery uses explicit loading/error serials plus a request-generation fence; superseded selection tasks are retained and all are drained on shutdown. Launch and Spotlight setup enablement share their action predicates, and numeric app counts require an authorized, ready, matching loaded catalog. Return routes only from search/table; Find App and workspace navigation shortcuts leave Android-window shortcuts alone.
 
 `DroidAlly` owns the native launcher, device/app search, session registry, native rendering views/windows, keyboard/mouse mapping, persistence, reconnect polling, menus and application wrappers. No video decoding or blocking ADB command runs in UI composition.
 
 `DroidAllySupervisor` is a small C executable outside the GUI's lifetime. It launches the exact session child in a dedicated process group, monitors its original parent and child, and stops only its owned process group when the GUI exits or crashes. Native sessions supply exact ADB forward and remote-JAR cleanup arguments. Cleanup is bounded and uses argument arrays.
+
+Native scrcpy startup has a six-second monotonic budget for connecting video and
+control, reading the greeting and validating stream metadata. Retrying the
+socket never restarts the budget. Stop and caller cancellation interrupt the
+owned channels. The first decoded frame retains its separate deadline.
 
 
 ## Desktop usage instrumentation
@@ -114,6 +146,8 @@ The view uses the same aspect-fit transform for drawing and pointer coordinates.
 
 Every startup has a generation fence; late frame, process and transport callbacks cannot revive a closed session. Serial/package and dimensions are validated before work. Startup cancellation retains ownership of late ADB allocations. `stopAndWait()` waits for in-flight startup completion and drains cleanup work, including cleanup registered after cancellation. AppKit delayed termination waits for active and recently closed sessions before exiting.
 
+Native and fallback display initialization share a short cross-process lease for the selected Android device. Closing a queued window cancels its wait before it allocates stream resources. After native video starts, a bounded package-scoped activity check lets Android finish drawing before the next window initializes. Unknown activity telemetry leaves playback available and the display watcher continues independently.
+
 Wrapper startup creates a local icon/name loading host before recovery or Android I/O. The immutable bundle launch identity bypasses full app enumeration; authorization, readiness and managed admission still run. The same native NSWindow is attached after admission, retains its loading content through startup, and swaps to decoded frames after a bounded 8×8 thumbnail detects visible content. Initial solid-black frames retain the local splash; after 5 seconds they show a blank-video explanation and an explicit reveal control, which permits interaction with legitimate dark content. The explanation clears automatically when visible video arrives. Early-close cancellation is checked again at final admission; reopen reuses the loading host. AppKit autosave keys bind device/package and restore points separately from Android pixels. Programmatic setup cannot overwrite a saved frame; restored geometry is clamped to the visible screen. First-frame presentation respects a deliberate minimize. Fallback handoff requires both the expected package launch receipt and the pinned client’s video-texture log. The supervisor uses a raw PTY for fallback output and relays a bounded nonblocking diagnostic batch, making the unchanged client’s readiness lines observable before it exits. Public CGWindow bounds are sampled at most twice per second only for the receipt-bound child whose live parent is the current supervisor. WindowServer optical insets are calibrated against the loading host’s own same-style AppKit frame before handoff, and SDL position uses content top, avoiding titlebar/optical drift. Unknown/minimized metadata preserves the last size; no pixels or unrelated window titles are captured.
 
 Before native staging, an immutable session receipt records owner PID, device serial and random scrcpy session ID. Recovery skips active owners (including independent wrappers), validates identities, and removes only abandoned matching forwards and the derived remote JAR. Offline cleanup retains the receipt for a later retry. The launcher completes recovery before beginning discovery polling or new admission. The supervisor handles running-child crash cleanup; receipts cover the earlier staging interval.
@@ -150,7 +184,7 @@ NSRunningApplication; quitting the management app leaves independent apps runnin
 
 AppKit windows supply move/resize/minimize/full-screen controls, focus and Mission Control integration. Windows in the main launcher process share one Cmd+Tab identity. Generated wrappers copy the Mach-O executable into separate bundles with package-specific application identities and launch parameters. They use isolated intent stores and copy the pinned runtime into each wrapper, so each wrapper is independently portable and can pass strict signature verification. Explicitly closing the final wrapper session ends that wrapper process; unexpected termination retains visible diagnostics and retry/fallback controls.
 
-`AndroidIconProvider` runs the bundled original DEX helper through authorized ADB shell, resolves the MAIN/LAUNCHER activity or alias (with a Leanback fallback) and has Android render its drawable to a bounded 512-pixel PNG. It awaits exact temporary-file cleanup. Wrapper creation runs off the main actor, converts that PNG to ICNS, signs and verifies a complete staged bundle, and atomically publishes it. Updates retain original launch settings and a recoverable previous generation. Each wrapper declares its own Android icon and loads it as the running NSApplication icon. See `WRAPPER_DESIGN.md` for failure policy and boundaries. Spotlight indexing and switching behavior must be reported from observed tests, not inferred from bundle IDs.
+`AndroidIconProvider` runs the bundled original DEX helper through authorized ADB shell. Android prefers the MAIN/LAUNCHER activity or alias and falls back to info-only and Leanback activities before rendering a bounded 512-pixel PNG. It awaits exact temporary-file cleanup. Wrapper creation runs off the main actor, converts that PNG to ICNS, signs and verifies a complete staged bundle, and atomically publishes it. Updates retain original launch settings and a recoverable previous generation. Each wrapper declares its own Android icon and loads it as the running NSApplication icon. See `WRAPPER_DESIGN.md` for failure policy and boundaries. Spotlight indexing and switching behavior must be reported from observed tests.
 
 For fallback wrappers the copied Player bundle also receives a package-specific identity and Android name/icon. The wrapper host uses accessory activation while a Player owns the live window, and restores regular activation when showing terminal diagnostics. Launcher icon loading has two active requests, a 64-entry queue and a 128-entry cache; application termination cancels and awaits icon and wrapper-creation tasks alongside session cleanup.
 
@@ -325,6 +359,13 @@ pairs; optional activity metadata is omitted when it exceeds its UTF8 limit,
 never truncated into a different identity. JSON-null broadcast control metadata
 is distinct from a targeted event. Notifications still require the exact current
 trust recipient; nullable catalog hints cannot broaden notification disclosure.
+
+Android batches package changes on a background catalog worker. Package and
+resource lookups and icon rendering run outside the pairing and command lock.
+The worker reuses unchanged package metadata and publishes the rows and revision
+together. Catalog pages capture the published snapshot and exact trust selection
+before encoding. The package scan covers launcher, info-only and Android TV
+activities accepted by the pinned scrcpy launch path.
 
 The pinned hello negotiates `clock_anchor_v1`: service epoch and elapsed uptime
 anchor command deadlines without assuming equal phone/Mac wall clocks. Samples

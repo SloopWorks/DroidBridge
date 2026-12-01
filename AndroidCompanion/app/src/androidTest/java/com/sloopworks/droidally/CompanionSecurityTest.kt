@@ -1,7 +1,12 @@
 package com.sloopworks.droidally
 
+import android.app.Notification
 import android.content.Context
 import android.content.ContextWrapper
+import android.content.ComponentName
+import android.os.Bundle
+import android.os.Process
+import android.service.notification.StatusBarNotification
 import androidx.test.platform.app.InstrumentationRegistry
 import org.json.JSONObject
 import org.junit.Assert.*
@@ -22,10 +27,10 @@ class CompanionSecurityTest {
             override fun getSharedPreferences(name: String, mode: Int) = target.getSharedPreferences(this@Peer.name + name, mode)
         }
         var store: BridgeStore = BridgeStore::class.java.getDeclaredConstructor(Context::class.java).apply { isAccessible = true }.newInstance(context)
-        private var server = BridgeHttpServer(store).apply { start() }
-        fun restart() { server.close(); store = BridgeStore::class.java.getDeclaredConstructor(Context::class.java).apply { isAccessible = true }.newInstance(context); server = BridgeHttpServer(store).apply { start() } }
+        private var server = BridgeHttpServer(store, port = 0).apply { start() }
+        fun restart() { server.close(); store = BridgeStore::class.java.getDeclaredConstructor(Context::class.java).apply { isAccessible = true }.newInstance(context); server = BridgeHttpServer(store, port = 0).apply { start() } }
         fun request(path: String, body: JSONObject? = null, token: String? = null, method: String? = null, bytes: ByteArray? = null, chunkHash: String? = null, pairingSecret: String? = null): Pair<Int, JSONObject> {
-            val c = PinnedTestClient.open(path)
+            val c = PinnedTestClient.open(path, port = server.localPort)
             c.connectTimeout = 3000; c.readTimeout = 5000; c.requestMethod = method ?: if (body != null) "POST" else "GET"
             if (pairingSecret != null) c.setRequestProperty("Authorization", "Pairing $pairingSecret") else token?.let { c.setRequestProperty("Authorization", "Bearer $it") }
             chunkHash?.let { c.setRequestProperty("X-Chunk-SHA256", it) }
@@ -48,18 +53,20 @@ class CompanionSecurityTest {
         val labels = listOf("界".repeat(86), "界".repeat(256), emoji.repeat(256), "a".repeat(255) + emoji, "\u0001".repeat(256))
         val oversizedActivity = "界".repeat(171) //513UTF8 bytes; do not truncate its identity.
         val maximumActivity = emoji.repeat(128) //512UTF8 bytes.
-        val records = org.json.JSONArray()
-        repeat(65) { index ->
+        val records = MutableList(65) { index ->
             val activity = when (index) { 0 -> oversizedActivity; 1 -> maximumActivity; 2 -> "dev.example.\uD83DInvalid"; else -> "a".repeat(512) }
-            records.put(JSONObject().put("package_name", "com.sloopworks.droidally.unicode$index")
-                .put("label", ProtocolRules.catalogLabel(labels[index % labels.size]))
-                .put("activity_name", activity).put("icon_sha256", JSONObject.NULL)
-                .put("version_code", 1).put("launchable", true).put("export_to_mac", true))
+            BridgePackageCatalog.Entry(ComponentName("com.sloopworks.droidally.unicode$index", activity),
+                ProtocolRules.catalogLabel(labels[index % labels.size]), 1, "a".repeat(64))
         }
         // Isolated contract fixture exercises the production TLS/JSON route without
         // installing a test app or adding any production mutation/test endpoint.
-        BridgeStore::class.java.getDeclaredField("apps").apply { isAccessible = true }.set(p.store, records)
-        BridgeStore::class.java.getDeclaredField("revision").apply { isAccessible = true }.set(p.store, ProtocolRules.hash(records.toString().toByteArray(Charsets.UTF_8)))
+        val catalog = BridgeStore::class.java.getDeclaredField("packageCatalog").apply { isAccessible = true }.get(p.store)
+        val snapshot = BridgePackageCatalog::class.java.getDeclaredField("snapshot").apply { isAccessible = true }
+        fun publish() {
+            val revision = ProtocolRules.hash(records.joinToString { it.json(true, privateActivityName = true).toString() }.toByteArray())
+            snapshot.set(catalog, BridgePackageCatalog.Snapshot(revision, records.toList()))
+        }
+        publish()
         val response = p.request("/v1/catalog?limit=64", token = trust.first)
         assertEquals(200, response.first)
         assertTrue("Full64-row Unicode/escaped page stays under unchanged JSON cap", response.second.toString().toByteArray(Charsets.UTF_8).size <= ProtocolRules.MAX_JSON)
@@ -74,20 +81,20 @@ class CompanionSecurityTest {
         assertFalse(items.getJSONObject(0).has("activity_name"))
         assertEquals(maximumActivity, items.getJSONObject(1).getString("activity_name"))
         assertFalse(items.getJSONObject(2).has("activity_name"))
-        assertEquals("Internal identity remains intact for icon resolution", oversizedActivity, records.getJSONObject(0).getString("activity_name"))
+        assertEquals("Internal identity remains intact for icon resolution", oversizedActivity, records[0].component.className)
         val next = p.request("/v1/catalog?cursor=${data.getString("next_cursor")}&limit=64", token = trust.first)
         assertEquals(200, next.first); assertEquals(1, next.second.getJSONObject("data").getJSONArray("items").length())
         assertTrue(next.second.getJSONObject("data").isNull("next_cursor"))
         // A real delta uses the same projection and scalar contract as snapshots.
         val combining = "e\u0301".repeat(128)
-        records.getJSONObject(0).put("label", ProtocolRules.catalogLabel("e\u0301".repeat(129)))
-        BridgeStore::class.java.getDeclaredField("revision").apply { isAccessible = true }.set(p.store, ProtocolRules.hash(records.toString().toByteArray(Charsets.UTF_8)))
+        records[0] = records[0].copy(label = ProtocolRules.catalogLabel("e\u0301".repeat(129)))
+        publish()
         val delta = p.request("/v1/catalog/changes?after=${data.getString("generation")}", token = trust.first)
         assertEquals(200, delta.first)
         val changed = delta.second.getJSONObject("data").getJSONArray("items")
         assertEquals(1, changed.length()); assertEquals(combining, changed.getJSONObject(0).getString("label"))
         assertFalse(changed.getJSONObject(0).has("activity_name"))
-        assertEquals(oversizedActivity, records.getJSONObject(0).getString("activity_name"))
+        assertEquals(oversizedActivity, records[0].component.className)
     }
 
     @Test fun authenticatedBroadcastCatalogHintsRespectNullableTargetsAndPeerIsolation() = Peer().use { p ->
@@ -221,9 +228,24 @@ class CompanionSecurityTest {
         assertEquals(1, p.request("/v1/transfers/$id", token = pair.first).second.getJSONObject("data").getInt("next_index"))
         assertEquals(200, p.request("/v1/transfers/$id/chunks/1", token = pair.first, method = "PUT", bytes = second, chunkHash = ProtocolRules.hash(second)).first)
         assertEquals(200, p.request("/v1/transfers/$id/commit", JSONObject().put("request_id", UUID.randomUUID().toString()), pair.first).first)
+        val staleCancel = p.request("/v1/transfers/$id", token = pair.first, method = "DELETE")
+        assertEquals(409, staleCancel.first)
+        assertEquals("transfer_already_committed", staleCancel.second.getJSONObject("error").getString("code"))
         assertEquals("received", p.store.transfers.listLocal().getJSONObject(0).getString("status"))
+        assertArrayEquals(first + second, p.store.transfers.sharedFile(id).readBytes())
         p.store.transfers.cancelLocal(id)
         assertEquals("cancelled", p.store.transfers.listLocal().getJSONObject(0).getString("status"))
+
+        val partialID = UUID.randomUUID().toString()
+        val partial = JSONObject(begin.toString()).put("request_id", UUID.randomUUID().toString()).put("transfer_id", partialID)
+        assertEquals(200, p.request("/v1/transfers", partial, pair.first).first)
+        assertEquals(200, p.request("/v1/transfers/$partialID/chunks/0", token = pair.first, method = "PUT", bytes = first, chunkHash = ProtocolRules.hash(first)).first)
+        val preCommitCancel = p.request("/v1/transfers/$partialID", token = pair.first, method = "DELETE")
+        assertEquals(200, preCommitCancel.first)
+        assertTrue(preCommitCancel.second.getJSONObject("data").getBoolean("cancelled"))
+        val cancelled = p.request("/v1/transfers/$partialID", token = pair.first).second.getJSONObject("data")
+        assertEquals("cancelled", cancelled.getString("status"))
+        assertEquals(0L, cancelled.getLong("accepted_bytes"))
     }
 
     @Test fun wallClockOffsetsDoNotWidenMonotonicDeadlinesOrReopenReceipts() = Peer().use { p ->
@@ -394,19 +416,127 @@ class CompanionSecurityTest {
         assertTrue(p.store.notificationsAllowed(replacementId))
     }
 
+    @Test fun savedNotificationPolicyIsTrustScopedAndRejectsStaleEdits() = Peer().use { p ->
+        val endpoint = "/v1/notification-policy"
+        assertEquals(401, p.request(endpoint).first)
+        val a = p.pair()
+        val b = p.pair()
+        fun read(pair: Pair<String, String>): JSONObject {
+            val response = p.request(endpoint, token = pair.first)
+            assertEquals(200, response.first)
+            return response.second.getJSONObject("data").also {
+                assertEquals(p.store.deviceId, it.getString("device_id"))
+                assertEquals(pair.second, it.getString("trust_id"))
+                assertTrue(it.get("android_access_granted") is Boolean)
+            }
+        }
+        val original = read(a)
+        assertEquals(original.toString(), read(a).toString())
+        assertFalse(original.getBoolean("enabled"))
+        assertFalse(original.getBoolean("phone_sharing_enabled"))
+        assertEquals(0, original.getJSONArray("packages").length())
+
+        val changes = JSONObject().put("expected_trust_id", a.second)
+            .put("expected_revision", original.getString("revision"))
+            .put("enabled", true).put("packages", org.json.JSONArray(listOf("dev.example.zed", "dev.example.alpha")))
+        fun save() = p.request("/v1/commands", clockedCommand(p.store, JSONObject()
+            .put("request_id", UUID.randomUUID().toString()).put("kind", "notification_preferences")
+            .put("payload", changes)), a.first)
+        assertEquals("notification_sharing_off", save().second.getJSONObject("error").getString("code"))
+        p.store.setting("notifications_enabled", true, Unit)
+        val applied = save()
+        assertEquals(200, applied.first)
+        val saved = read(a)
+        assertEquals(saved.getString("revision"), applied.second.getJSONObject("data").getJSONObject("result").getString("revision"))
+        assertTrue(saved.getBoolean("enabled"))
+        assertEquals(listOf("dev.example.alpha", "dev.example.zed"), (0..1).map { saved.getJSONArray("packages").getString(it) })
+        assertFalse(read(b).getBoolean("enabled"))
+        assertEquals(0, read(b).getJSONArray("packages").length())
+        assertEquals("notification_policy_changed", save().second.getJSONObject("error").getString("code"))
+
+        p.store.allowNotifications(a.second, false)
+        changes.put("expected_revision", saved.getString("revision"))
+        assertEquals("notification_policy_changed", save().second.getJSONObject("error").getString("code"))
+        p.restart()
+        val restarted = read(a)
+        assertFalse(restarted.getBoolean("enabled"))
+        assertEquals(saved.getJSONArray("packages").toString(), restarted.getJSONArray("packages").toString())
+        p.store.revoke(a.second)
+        assertEquals(401, p.request(endpoint, token = a.first).first)
+    }
+
+    @Test fun notificationPathsSkipUnreadableTrustStorageWhenNothingCanBeExposed() = Peer().use { p ->
+        val prefs = p.store.context.getSharedPreferences("trusted_macs", Context.MODE_PRIVATE)
+        prefs.edit().putString("encrypted", "AA==").apply()
+        val key = ProtocolRules.hash("never-exposed".toByteArray())
+        p.store.setting("notifications_enabled", false, Unit)
+        p.store.removeNotification(key)
+        p.store.clearNotificationExposure()
+        assertFalse(p.store.publishNotification(key, "com.example.notifications") { error("Reading a disabled notification") })
+        BridgeNotifications().replayActiveNotifications(p.store) { error("Reading a disabled Android snapshot") }
+        assertEquals(0, p.store.events(0, 64, trustId = UUID.randomUUID().toString()).getJSONArray("events").length())
+    }
+
+    @Test fun activeNotificationReplayCapsPublishedRowsAfterEligibilityAndAudience() = Peer().use { p ->
+        p.store.setting("notifications_enabled", true, Unit)
+        val allowed = "com.example.notifications"
+        val excluded = "com.example.unrelated"
+        val a = p.pair(); val b = p.pair()
+        val policy = clockedCommand(p.store, JSONObject()
+            .put("request_id", UUID.randomUUID().toString())
+            .put("kind", "notification_preferences")
+            .put("payload", JSONObject().put("expected_trust_id", a.second)
+                .put("enabled", true).put("packages", org.json.JSONArray(listOf(allowed)))))
+        assertEquals(200, p.request("/v1/commands", policy, token = a.first).first)
+        val excludedKey = ProtocolRules.hash("excluded-payload".toByteArray())
+        assertFalse(p.store.publishNotification(excludedKey, excluded) { error("Reading a notification without an audience") })
+        fun row(pkg: String, index: Int, public: Boolean = true): StatusBarNotification {
+            val notification = Notification().apply {
+                visibility = if (public) Notification.VISIBILITY_PUBLIC else Notification.VISIBILITY_PRIVATE
+                extras = Bundle().apply { putString(Notification.EXTRA_TITLE, "Synthetic replay $index") }
+            }
+            @Suppress("DEPRECATION")
+            return StatusBarNotification(pkg, pkg, index, null, Process.myUid(), Process.myPid(), 0, notification, Process.myUserHandle(), index.toLong())
+        }
+        val active = ((0 until 300).map { row(excluded, it) } +
+            (300 until 600).map { row(allowed, it, public = false) } +
+            (600 until 860).map { row(allowed, it) }).toTypedArray()
+        BridgeNotifications().replayActiveNotifications(p.store) { active }
+        val titles = mutableListOf<String>()
+        var after = 0L
+        repeat(5) {
+            val result = p.request("/v1/events?after=$after&wait_ms=0", token = a.first)
+            assertEquals(200, result.first)
+            val page = result.second.getJSONObject("data")
+            after = page.getLong("next_sequence")
+            val rows = page.getJSONArray("events")
+            for (i in 0 until rows.length()) {
+                val item = rows.getJSONObject(i)
+                assertEquals("notification_posted", item.getString("kind"))
+                val payload = item.getJSONObject("payload")
+                assertEquals(allowed, payload.getString("package_name"))
+                titles.add(payload.getString("title"))
+            }
+        }
+        assertEquals((600 until 856).map { "Synthetic replay $it" }, titles)
+        val neverSelected = p.request("/v1/events?after=0&wait_ms=0", token = b.first)
+        assertEquals(200, neverSelected.first)
+        assertEquals(0, neverSelected.second.getJSONObject("data").getJSONArray("events").length())
+        p.store.clearNotificationExposure()
+    }
+
     @Test fun notificationExposureEvictionCleansOnlyPriorAudienceAndLongPollCannotDeadlock() = Peer().use { p ->
         p.store.setting("notifications_enabled", true, Unit)
         val a = p.pair(); val b = p.pair(); p.store.allowNotifications(a.second, true)
         val pkg = "com.sloopworks.droidally.synthetic"
         val firstKey = ProtocolRules.hash("notification-0".toByteArray())
         val unobserved = ProtocolRules.hash("never-selected".toByteArray())
-        p.store.publishNotification(unobserved, pkg, JSONObject().put("notification_key", unobserved).put("package_name", pkg).put("action_id", UUID.randomUUID().toString()).put("title", "Synthetic never selected"))
-        p.store.publishNotification(unobserved, pkg, null)
-        p.store.publishNotification(ProtocolRules.hash("framework-excluded".toByteArray()), "android", null) // Valid internal sender must never crash excluded cleanup.
+        p.store.publishNotification(unobserved, pkg) { JSONObject().put("notification_key", unobserved).put("package_name", pkg).put("action_id", UUID.randomUUID().toString()).put("title", "Synthetic never selected") }
+        p.store.removeNotification(unobserved)
         assertEquals("Queued-but-never-observed public replacement leaks no cleanup existence", 0, p.request("/v1/events?after=0&wait_ms=0", token = a.first).second.getJSONObject("data").getJSONArray("events").length())
         for (index in 0..256) {
             val key = ProtocolRules.hash("notification-$index".toByteArray())
-            p.store.publishNotification(key, pkg, JSONObject().put("notification_key", key).put("package_name", pkg).put("action_id", UUID.randomUUID().toString()).put("title", "Synthetic public").put("text", "Synthetic public"))
+            p.store.publishNotification(key, pkg) { JSONObject().put("notification_key", key).put("package_name", pkg).put("action_id", UUID.randomUUID().toString()).put("title", "Synthetic public").put("text", "Synthetic public") }
             // A removal is disclosed only for a row actually selected into a TLS response.
             if (index == 0) assertEquals(200, p.request("/v1/events?after=0&wait_ms=0", token = a.first).first)
         }
@@ -444,7 +574,7 @@ class CompanionSecurityTest {
         peers.forEach { p.store.allowNotifications(it.second, true) }
         for (index in 0 until 256) {
             val key = ProtocolRules.hash("matrix-$index".toByteArray())
-            p.store.publishNotification(key, pkg, JSONObject().put("notification_key", key).put("package_name", pkg).put("action_id", UUID.randomUUID().toString()).put("title", "Synthetic matrix").put("text", "Synthetic matrix"))
+            p.store.publishNotification(key, pkg) { JSONObject().put("notification_key", key).put("package_name", pkg).put("action_id", UUID.randomUUID().toString()).put("title", "Synthetic matrix").put("text", "Synthetic matrix") }
             if (index % 64 == 63) peers.forEach { pages(it) } // Each admitted generation really crosses TLS.
         }
         val started = android.os.SystemClock.elapsedRealtime()

@@ -186,6 +186,56 @@ final class UsageMeterTests: XCTestCase {
         return try XCTUnwrap(result)
     }
 
+    func testTransportOffControlCanWithdrawStoredGrantWithoutEnabling() throws {
+        let originalControl = meter()
+        let olderWrapper = meter(control: false)
+        let withdrawal = UsageMeter(directory: directory, transport: nil, consentScope: "", canChangeConsent: true)
+        let firstRun = try consentResult { withdrawal.readStoredConsentStatus($0) }
+        XCTAssertEqual(firstRun.status, .disabled)
+        XCTAssertFalse(firstRun.purgePending)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: directory.path))
+
+        XCTAssertEqual(try consentResult { originalControl.setConsent(true, completion: $0) }.status, .enabled)
+        XCTAssertEqual(try consentResult { withdrawal.readStoredConsentStatus($0) }.status, .enabled)
+        XCTAssertEqual(try consentResult { withdrawal.readConsentStatus($0) }.status, .disabled)
+        XCTAssertFalse(withdrawal.consentEnabled)
+        XCTAssertEqual(try consentResult { withdrawal.setConsent(true, completion: $0) }.status, .unavailable)
+        XCTAssertEqual(try consentResult { olderWrapper.readConsentStatus($0) }.status, .enabled)
+
+        recorder.delay = true
+        olderWrapper.recordNativeSession()
+        olderWrapper.sendPending()
+        olderWrapper.settle()
+        XCTAssertNotNil(recorder.deferred)
+        let result = try consentResult { withdrawal.setConsent(false, completion: $0) }
+        XCTAssertEqual(result.status, .disabled)
+        XCTAssertFalse(result.purgePending)
+        recorder.deferred?()
+        XCTAssertTrue(recorder.reports.isEmpty)
+        XCTAssertEqual(try consentResult { olderWrapper.readConsentStatus($0) }.status, .disabled)
+        XCTAssertEqual(try consentResult { withdrawal.readStoredConsentStatus($0) }.status, .disabled)
+    }
+
+    func testTransportOffControlReportsUnavailablePermissionAndPendingCounts() throws {
+        let originalControl = meter()
+        let withdrawal = UsageMeter(directory: directory, transport: nil, consentScope: "", canChangeConsent: true)
+        XCTAssertEqual(try consentResult { originalControl.setConsent(true, completion: $0) }.status, .enabled)
+        originalControl.recordNativeSession()
+        originalControl.settle()
+
+        let marker = directory.appendingPathComponent("permission-v1")
+        try FileManager.default.setAttributes([.posixPermissions: 0o400], ofItemAtPath: marker.path)
+        XCTAssertEqual(try consentResult { withdrawal.readStoredConsentStatus($0) }.status, .unavailable)
+        try FileManager.default.removeItem(at: marker)
+        let pending = try consentResult { withdrawal.readStoredConsentStatus($0) }
+        XCTAssertEqual(pending.status, .disabled)
+        XCTAssertTrue(pending.purgePending)
+        let finished = try consentResult { withdrawal.setConsent(false, completion: $0) }
+        XCTAssertEqual(finished.status, .disabled)
+        XCTAssertFalse(finished.purgePending)
+        XCTAssertFalse(try consentResult { withdrawal.readStoredConsentStatus($0) }.purgePending)
+    }
+
     func testHeldAccountingLockCannotPreventWithdrawalOrReviveDeferredSend() throws {
         let main = meter()
         let wrapper = meter(control: false)

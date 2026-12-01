@@ -213,6 +213,10 @@ final class ManagedAppsTests: XCTestCase {
         let offline = try catalog.reconcile(availableSerials:[],enabled:true)
         let untouched = try XCTUnwrap(catalog.records().first { $0.availability == .active })
         XCTAssertFalse(try catalog.isLaunchAllowed(bundleURL:untouched.activeBundleURL,serial:device.serial,packageName:untouched.packageName),"Global availability policy denies even rows beyond the first batch")
+        XCTAssertEqual(offline.count, 64)
+        let nextOffline = try catalog.reconcile(availableSerials: [], enabled: true)
+        XCTAssertEqual(nextOffline.count, 128, "Existing unregisters must release preparation budget for other wrappers")
+        XCTAssertEqual(nextOffline.prefix(64).map(\.id), offline.map(\.id), "Preparation must preserve exact existing receipts")
         try execute(offline)
         let restarted = ManagedAppCatalog(paths:paths)
         for _ in 0..<8 {
@@ -221,6 +225,60 @@ final class ManagedAppsTests: XCTestCase {
         }
         XCTAssertEqual(try restarted.pendingTransitionCount(),0)
         XCTAssertEqual(try restarted.records().filter { $0.location == .inactive }.count,192)
+    }
+
+    func testStableReconcileAndDuplicateCompletionDoNotReplaceCatalogFile() throws {
+        let claim = try catalog.reserve(device: device, application: application, backend: .native)
+        try stage(claim)
+        _ = try catalog.commit(claim)
+        let register = try XCTUnwrap(catalog.reconcile(availableSerials: [device.serial], enabled: true).first)
+        XCTAssertTrue(try catalog.completeRegistration(register))
+        let manifest = paths.privateRoot.appendingPathComponent("catalog.json")
+        let before = try FileManager.default.attributesOfItem(atPath: manifest.path)
+        XCTAssertFalse(try catalog.completeRegistration(register))
+        XCTAssertTrue(try catalog.reconcile(availableSerials: [device.serial], enabled: true).isEmpty)
+        let after = try FileManager.default.attributesOfItem(atPath: manifest.path)
+        for key in [FileAttributeKey.systemFileNumber, .modificationDate] {
+            XCTAssertEqual(before[key] as? NSObject, after[key] as? NSObject, "A no-op must keep the existing catalog file")
+        }
+    }
+
+    func testStablePolicyRepairsInterruptedOwnedRelocationWithoutRewritingJournal() throws {
+        let claim = try catalog.reserve(device: device, application: application, backend: .native)
+        try stage(claim)
+        let record = try catalog.commit(claim)
+        let manager = FileManager.default
+        try manager.createDirectory(at: record.activeBundleURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try manager.moveItem(at: record.inactiveBundleURL, to: record.activeBundleURL)
+        let manifest = paths.privateRoot.appendingPathComponent("catalog.json")
+        let before = try manager.attributesOfItem(atPath: manifest.path)
+        let restarted = ManagedAppCatalog(paths: paths)
+        XCTAssertEqual(try restarted.pendingTransitionCount(), 1)
+        XCTAssertTrue(try restarted.reconcile(availableSerials: [], enabled: false).isEmpty)
+        XCTAssertEqual(try restarted.pendingTransitionCount(), 0)
+        XCTAssertFalse(manager.fileExists(atPath: record.activeBundleURL.path))
+        XCTAssertTrue(manager.fileExists(atPath: record.inactiveBundleURL.path))
+        XCTAssertEqual(try restarted.records().first?.generation, record.generation)
+        let after = try manager.attributesOfItem(atPath: manifest.path)
+        XCTAssertEqual(before[.systemFileNumber] as? NSNumber, after[.systemFileNumber] as? NSNumber)
+    }
+
+    func testRecoveredActiveLocationQueuesNewExactRegistration() throws {
+        let claim = try catalog.reserve(device: device, application: application, backend: .native)
+        try stage(claim)
+        let record = try catalog.commit(claim)
+        let previous = try XCTUnwrap(catalog.reconcile(availableSerials: [device.serial], enabled: true).first)
+        XCTAssertTrue(try catalog.completeRegistration(previous))
+        try FileManager.default.moveItem(at: record.activeBundleURL, to: record.inactiveBundleURL)
+        let restarted = ManagedAppCatalog(paths: paths)
+        let repaired = try XCTUnwrap(restarted.reconcile(availableSerials: [device.serial], enabled: true).first)
+        XCTAssertTrue(repaired.register)
+        XCTAssertNotEqual(repaired.id, previous.id)
+        XCTAssertEqual(repaired.generation, record.generation)
+        XCTAssertEqual(repaired.bundleURL, record.activeBundleURL)
+        XCTAssertTrue(try ManagedAppCatalog(paths: paths).registrationIsCurrent(repaired))
+        XCTAssertTrue(try restarted.completeRegistration(repaired))
+        XCTAssertTrue(try restarted.reconcile(availableSerials: [device.serial], enabled: true).isEmpty)
     }
 
     func testDuplicateCurrentRegisterAcknowledgementIsIdempotent() throws {

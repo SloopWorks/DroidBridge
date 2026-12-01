@@ -20,6 +20,9 @@ def is_macho(path):
     with path.open('rb') as stream:
         return stream.read(4) in MACHO_MAGIC
 
+def require_executable(path):
+    assert path.is_file() and os.access(path, os.X_OK), f'Executable is missing or lacks launch permission at {path}'
+
 def dependencies(path):
     return [line.strip().split(' (', 1)[0]
             for line in run('/usr/bin/otool', '-arch', 'arm64', '-L', str(path)).splitlines()[1:]]
@@ -138,13 +141,15 @@ def stage_player_libraries(runtime, player):
 
 def verify_player_bundle(player):
     player = player.resolve(strict=True)
+    executable = player / 'Contents/MacOS/scrcpy'
+    require_executable(executable)
     library = player / 'Contents/lib'
     assert library.is_dir() and not library.is_symlink(), 'Player Contents/lib must be a real internal directory'
     check_symlinks(player)
     info = plistlib.loads((player / 'Contents/Info.plist').read_bytes())
     assert info.get('CFBundleExecutable') == 'scrcpy', 'unexpected Player executable'
     signature = run('/usr/bin/codesign', '--verify', '--deep', '--strict', str(player))
-    code = verify_machos(player, player / 'Contents/MacOS/scrcpy')
+    code = verify_machos(player, executable)
     inventory = json.loads((player / 'Contents/Resources/dylib-inventory.json').read_text())
     assert inventory['schema'] == 1 and 0 < len(inventory['files']) <= MAX_PLAYER_LIBRARIES
     names = set(); total = 0
@@ -161,13 +166,13 @@ def verify_player_bundle(player):
     assert set(path.name for path in library.iterdir()) == names, 'Player library inventory differs from files'
     assert total == inventory['logical_bytes'] and total <= MAX_PLAYER_LIBRARY_BYTES
     # Every local library must be reachable; no unused code can hide in the closure.
-    reachable = set(); queue = [player / 'Contents/MacOS/scrcpy']
+    reachable = set(); queue = [executable]
     while queue:
         file = queue.pop()
         if file in reachable: continue
         reachable.add(file)
         for dep in dependencies(file):
-            resolved = resolve_dependency(dep, file, player / 'Contents/MacOS/scrcpy', player)
+            resolved = resolve_dependency(dep, file, executable, player)
             if resolved is not None: queue.append(resolved)
     assert reachable == {player / path for path in code}, 'Player contains unreachable Mach-O code'
     return {'codesign': signature, 'machos': code, 'library_inventory': inventory}
@@ -182,6 +187,12 @@ def main():
     mode.add_argument('--stage-player-libraries-from', type=pathlib.Path, metavar='RUNTIME', help='assemble a bounded, byte-preserving local Player dylib closure')
     args = parser.parse_args()
     app = args.app.resolve(); assert app.is_dir() and app.suffix == '.app'
+    runtime = app / 'Contents/Resources/Runtime'
+    if not (args.stage_player_libraries_from or args.player_only):
+        require_executable(app / 'Contents/MacOS/DroidAlly')
+        for name in ('adb', 'scrcpy', 'DroidAllyAudioClient', 'DroidAllyAvailability',
+                     'DroidAllyCompanionBroker', 'DroidAllySupervisor'):
+            require_executable(runtime / 'bin' / name)
     if args.stage_player_libraries_from:
         report = stage_player_libraries(args.stage_player_libraries_from, app)
     elif args.player_only:
@@ -193,25 +204,20 @@ def main():
     else:
         report = {'app': str(app), 'codesign': run('/usr/bin/codesign', '--verify', '--deep', '--strict', str(app)),
                   'dependencies': verify_machos(app, app/'Contents/MacOS/DroidAlly')}
-        runtime=app/'Contents/Resources/Runtime'
         report['adb_portable_inventory']=subprocess.check_output(['python3',str(pathlib.Path(__file__).with_name('stage-adb-runtime.py')),'--adb',str(runtime/'bin/adb')],text=True,stderr=subprocess.STDOUT,timeout=30)
         for binary in ('adb','scrcpy'):
             environment=os.environ.copy(); environment['PATH']='/usr/bin:/bin'; environment['HOME']=str(pathlib.Path.home())
             report[binary]=subprocess.check_output([str(runtime/'bin'/binary),'--version' if binary=='scrcpy' else 'version'],env=environment,text=True,stderr=subprocess.STDOUT)
         assert 'scrcpy 5.0.1' in report['scrcpy']
         audio=runtime/'bin/DroidAllyAudioClient'
-        assert audio.is_file() and os.access(audio,os.X_OK), 'missing audio client'
         report['audio_client']=subprocess.check_output([str(audio),'--version'],env=environment,text=True,stderr=subprocess.STDOUT,timeout=5)
         assert 'scrcpy 5.0.1' in report['audio_client']
         audio_strings=run('/usr/bin/strings',str(audio))
         assert 'DROIDALLY_AUDIO_OUTPUT_READY' in audio_strings and 'DROIDALLY_AUDIO_SCID' in audio_strings
         helper=runtime/'bin/DroidAllyAvailability'
-        assert helper.is_file() and os.access(helper,os.X_OK), 'missing device availability helper'
         report['availability_helper']=subprocess.check_output([str(helper),'--version'],env=environment,text=True,stderr=subprocess.STDOUT,timeout=5)
         assert 'DroidAllyAvailability' in report['availability_helper']
-        assert (runtime/'bin/DroidAllySupervisor').is_file(), 'missing session supervisor'
         broker=runtime/'bin/DroidAllyCompanionBroker'
-        assert broker.is_file() and os.access(broker,os.X_OK), 'missing companion broker'
         report['companion_broker']=subprocess.check_output([str(broker),'--version'],env=environment,text=True,stderr=subprocess.STDOUT,timeout=5)
         assert 'DroidAllyCompanionBroker protocol 1' in report['companion_broker']
         apk=app/'Contents/Resources/Companion/DroidAllyCompanion.apk'

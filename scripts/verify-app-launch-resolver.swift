@@ -4,7 +4,7 @@ import UniformTypeIdentifiers
 import Darwin
 import DroidAllyCore
 
-/// Executes shipping resolver helpers against metadata-only dependency fixtures.
+/// Executes the shipping resolver and wrapper builder against private bundle fixtures.
 /// It never starts an Android session, opens a Mac app or modifies a managed catalog.
 @main struct VerifyAppLaunchResolver {
     static let device = AndroidDevice(serial: "emulator-5580", model: "Resolver fixture")
@@ -125,6 +125,102 @@ import DroidAllyCore
                     "Preparation failure releases its kernel lease for the next attempt")
     }
 
+    static func verifyInstalledHostAndWrapperDocuments(scope: CompanionQAScope, catalog: ManagedAppCatalog) async throws {
+        let fm = FileManager.default
+        let systemPlist = URL(fileURLWithPath: "/System/Applications/Calculator.app/Contents/Info.plist")
+        let attributes = try fm.attributesOfItem(atPath: systemPlist.path)
+        let owner = (attributes[.ownerAccountID] as? NSNumber)?.uint32Value
+        try require(owner != nil && owner != geteuid(), "Installed-host plist fixture belongs to another macOS user")
+        let otherOwnerInfo = try AppLaunchResolver.dictionary(systemPlist, plist: true, owner: .installedHost)
+        try require(otherOwnerInfo["CFBundleIdentifier"] as? String == "com.apple.calculator",
+                    "Installed-host metadata allows another owner under the same path, size and plist checks")
+        try require((try? AppLaunchResolver.dictionary(systemPlist, plist: true)) == nil,
+                    "Personal-wrapper metadata still requires the current user")
+        let symbolicPlist = scope.root.appendingPathComponent("linked-host.plist")
+        try fm.createSymbolicLink(at: symbolicPlist, withDestinationURL: systemPlist)
+        try require((try? AppLaunchResolver.dictionary(symbolicPlist, plist: true, owner: .installedHost)) == nil,
+                    "Installed-host metadata still rejects symbolic links")
+
+        let application = app("bundledhelp")
+        let host = scope.root.appendingPathComponent("DocumentsFixtureHost.app", isDirectory: true)
+        let executable = host.appendingPathComponent("Contents/MacOS/DroidAlly")
+        let hostResources = host.appendingPathComponent("Contents/Resources")
+        try fm.createDirectory(at: executable.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try fm.createDirectory(at: hostResources.appendingPathComponent("Runtime"), withIntermediateDirectories: true)
+        try fm.copyItem(at: URL(fileURLWithPath: "/usr/bin/true"), to: executable)
+        let hostInfo = ["CFBundleIdentifier": "com.sloopworks.droidally.documentsfixture", "CFBundleExecutable": "DroidAlly",
+                        "CFBundleShortVersionString": "1.0.0", "CFBundleVersion": "1"]
+        try PropertyListSerialization.data(fromPropertyList: hostInfo, format: .binary, options: 0)
+            .write(to: host.appendingPathComponent("Contents/Info.plist"))
+        let documents = ["README", "PRIVACY", "BUILD", "SUPPORT"]
+        let icon = try png(size: 512)
+        let destination = AppLaunchResolver.directory(device: device, app: application, backend: .native)
+        let wrapper = try await MacAppWrapper.createOnDemand(application: application, device: device, backend: .native,
+                                                              iconPNG: icon, hostBundleURL: host, destinationRoot: destination)
+        do {
+            let launchIntent = wrapper.appendingPathComponent("Contents/Resources/launch.json")
+            let before = try Data(contentsOf: launchIntent)
+            for name in documents {
+                try Data("Local \(name) fixture\n".utf8).write(to: hostResources.appendingPathComponent("\(name).md"))
+            }
+            let updated = try await MacAppWrapper.createOnDemand(application: application, device: device, backend: .native,
+                                                                  iconPNG: icon, hostBundleURL: host, destinationRoot: destination)
+            try require(updated.path == wrapper.path && (try Data(contentsOf: launchIntent)) == before,
+                        "Updating a wrapper without documents preserves its path and saved launch identity")
+            let bundle = try Bundle(url: wrapper).unwrap("Generated wrapper is not an application bundle")
+            for name in documents {
+                let resource = try bundle.url(forResource: name, withExtension: "md").unwrap("Generated wrapper lacks \(name).md")
+                try require(try Data(contentsOf: resource) == Data(contentsOf: hostResources.appendingPathComponent("\(name).md")),
+                            "Generated wrapper resolves \(name).md through its installed bundle")
+            }
+            let identifier = MacAppWrapper.onDemandIdentifier(device: device, application: application, backend: .native)
+            try require(try await AppBinaryIdentity.matches(wrapper.appendingPathComponent("Contents/MacOS/DroidAlly"),
+                                                            source: executable, identifier: identifier),
+                        "The signed fixture wrapper retains the exact expected executable identity")
+            let reopened = try await AppLaunchResolver.find(device: device, app: application, backend: .native,
+                                                            host: host, catalog: catalog, running: [])
+            try require(reopened?.url.path == wrapper.path && reopened?.running == nil,
+                        "The stopped wrapper passes executable identity and signature checks on re-resolution")
+
+            // The packager selects usage routing in Info.plist. Repackaging can
+            // change that setting with the same executable, version and build.
+            let hostPlist = host.appendingPathComponent("Contents/Info.plist")
+            var reportingInfo = hostInfo
+            reportingInfo["DroidAllyUsageLane"] = "production-v1"
+            reportingInfo["DroidAllyUsageEndpoint"] = "https://usage.sloopworks.com/v1/droidally/usage"
+            try PropertyListSerialization.data(fromPropertyList: reportingInfo, format: .binary, options: 0).write(to: hostPlist)
+            let disabledWrapper = try await AppLaunchResolver.find(device: device, app: application, backend: .native,
+                                                                   host: host, catalog: catalog, running: [])
+            try require(disabledWrapper == nil,
+                        "A reporting host rebuilds a stopped off-lane wrapper with identical version and executable")
+
+            let reportingWrapper = try await MacAppWrapper.createOnDemand(application: application, device: device, backend: .native,
+                                                                         iconPNG: icon, hostBundleURL: host, destinationRoot: destination)
+            let withReporting = try await AppLaunchResolver.find(device: device, app: application, backend: .native,
+                                                                 host: host, catalog: catalog, running: [])
+            let wrapperInfo = try AppLaunchResolver.dictionary(reportingWrapper.appendingPathComponent("Contents/Info.plist"), plist: true)
+            try require(withReporting?.url.path == wrapper.path && wrapperInfo["DroidAllyUsageLane"] as? String == "production-v1"
+                            && wrapperInfo["DroidAllyUsageEndpoint"] as? String == reportingInfo["DroidAllyUsageEndpoint"]
+                            && (try Data(contentsOf: launchIntent)) == before,
+                        "Rebuilt wrapper reuses its path and launch intent with the exact signed usage route")
+
+            try PropertyListSerialization.data(fromPropertyList: hostInfo, format: .binary, options: 0).write(to: hostPlist)
+            let staleReportingWrapper = try await AppLaunchResolver.find(device: device, app: application, backend: .native,
+                                                                         host: host, catalog: catalog, running: [])
+            try require(staleReportingWrapper == nil,
+                        "An off-lane host refuses to launch a stopped reporting wrapper with identical version and executable")
+        } catch {
+            await unregister(wrapper)
+            throw error
+        }
+        await unregister(wrapper)
+    }
+
+    static func unregister(_ wrapper: URL) async {
+        _ = try? await ProcessRunner.run("/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister",
+                                         arguments: ["-u", wrapper.path], timeout: 10)
+    }
+
     static func run(scope: CompanionQAScope) async throws {
         let fm = FileManager.default
         let owner = try CompanionBrokerOwner.live(getpid()).unwrap("Current process identity unavailable")
@@ -218,6 +314,7 @@ import DroidAllyCore
         try require(AppLaunchResolver.usableIcon(try png(size: 512)), "A 512px Android icon is accepted for a Mac wrapper")
         try require(!AppLaunchResolver.usableIcon(Data("not an image".utf8)), "Malformed icon bytes are rejected")
         try await verifyPreparationLease(scope: scope)
+        try await verifyInstalledHostAndWrapperDocuments(scope: scope, catalog: catalog)
         try require(!fm.fileExists(atPath: scope.managedPaths.privateRoot.path) && !fm.fileExists(atPath: scope.managedPaths.activeRoot.path),
                     "Resolver fixture leaves managed catalog and managed apps untouched")
     }

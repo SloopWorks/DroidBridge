@@ -21,18 +21,40 @@ extension LauncherController {
         onboardingStatus.stringValue="Preparing to add \(capturedApps.count) apps from \(device.model)…"
         onboardingAdmissionTask=Task { [weak self] in
             guard let self else { return }
-            defer { self.onboardingPending=false; self.onboardingButton.isEnabled=self.bulkPreference.state == .on && !self.onboarding.isRunning; self.onboardingCancel.isEnabled=self.onboarding.isRunning; self.pumpIcons();self.updateLauncherPresentation() }
+            defer {
+                self.onboardingPending = false
+                self.onboardingAdmissionTask = nil
+                if Task.isCancelled && !self.quitting {
+                    self.onboarding.recordCancelledAdmission(applicationCount: capturedApps.count)
+                }
+                self.onboardingCancel.isEnabled = self.onboarding.isRunning
+                self.pumpIcons()
+                self.updateLauncherPresentation()
+            }
             self.iconQueue.removeAll()
             let pending=Array(self.iconTasks.values); pending.forEach { $0.cancel() }
             for task in pending { await task.value }
             guard !Task.isCancelled, !self.quitting else { return }
-            guard await DeviceReadiness.isReady(device:device,toolchain:self.toolchain) else { self.onboardingStatus.stringValue="The captured device is unavailable or still booting. Connect it, then try again."; return }
+            let ready = await DeviceReadiness.isReady(device: device, toolchain: self.toolchain)
             guard !Task.isCancelled, !self.quitting else { return }
+            guard ready else {
+                self.onboardingStatus.stringValue = "The captured device is unavailable or still booting. Connect it, then try again."
+                return
+            }
             do { try self.onboarding.begin(device:device,applications:capturedApps,backend:chosenBackend) }
             catch { self.onboardingStatus.stringValue=error.localizedDescription }
         }
     }
-    @objc func cancelOnboarding() { onboardingAdmissionTask?.cancel(); onboarding.cancel() }
+    @objc func cancelOnboarding() {
+        if onboardingPending {
+            onboardingAdmissionTask?.cancel()
+            onboardingCancel.isEnabled = false
+            onboardingStatus.stringValue = "Cancelling setup…"
+            onboardingStatus.toolTip = onboardingStatus.stringValue
+            return
+        }
+        onboarding.cancel()
+    }
     @objc func showOnboardingDetails() {
         let alert=NSAlert(); alert.messageText="Device app onboarding results"
         alert.informativeText="\(onboarding.progress.summary)\n\(onboarding.omittedFailures) earlier details omitted; the most recent 100 are retained."

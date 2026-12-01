@@ -5,9 +5,25 @@ import Darwin
 public enum PhoneDisplayState: String, Sendable { case on = "ON", off = "OFF", doze = "DOZE", dozeSuspend = "DOZE_SUSPEND", onSuspend = "ON_SUSPEND", vr = "VR" }
 public enum PhoneDisplayPowerResult: Sendable { case offVerified, onVerified, intentNoLongerRequested }
 
+public enum PhoneDisplayUnsupported: LocalizedError, Equatable {
+    case androidVersion
+    case displayCommands
+
+    public var errorDescription: String? {
+        switch self {
+        case .androidVersion:
+            "Phone screen controls require Android 15 or later. Update Android or use your phone’s power button."
+        case .displayCommands:
+            "This Android device doesn’t support phone screen controls. Use your phone’s power button."
+        }
+    }
+}
+
 /// Operates on Android's physical display 0 only. This is independent of app
 /// streams, and an unsupported or failed power command never stops a session.
 public actor PhoneDisplayPower {
+    public static let minimumAPI = 35
+
     private let preferencesURL: URL
     private let lockDirectory: URL
     private let run: ([String]) async throws -> String
@@ -69,7 +85,10 @@ public actor PhoneDisplayPower {
     }
     private func onCommand(_ device:AndroidDevice) async throws ->String {
         let output=try await command(device,["getprop","ro.build.version.sdk"])
-        guard let api=Int(output.trimmingCharacters(in:.whitespacesAndNewlines)),api>=35 else {throw BridgeError.message("Phone screen controls require Android 15 (API 35) or later")}
+        guard let api=Int(output.trimmingCharacters(in:.whitespacesAndNewlines)),api>0 else {
+            throw BridgeError.message("Couldn’t read the Android version. Check the device connection.")
+        }
+        guard api>=Self.minimumAPI else { throw PhoneDisplayUnsupported.androidVersion }
         let help=try await command(device,["cmd","display","help"])
         guard help.hasPrefix("Display manager commands:") else {throw BridgeError.message("Android did not return recognized display manager help")}
         let advertisesOff=help.range(of:#"(?m)^\s*power-off\s+DISPLAY_ID"#,options:.regularExpression) != nil
@@ -82,7 +101,7 @@ public actor PhoneDisplayPower {
         // newer releases must advertise their command pair. Actuation still
         // requires a positively identified physical display and verified state.
         if api==35,help.range(of:#"(?m)^\s*get-displays(?:\s|$)"#,options:.regularExpression) != nil {return "power-on"}
-        throw BridgeError.message("Android does not advertise supported physical display power controls")
+        throw PhoneDisplayUnsupported.displayCommands
     }
     private func state(_ device:AndroidDevice) async throws ->PhoneDisplayState {
         let output=try await command(device,["cmd","display","get-displays"])

@@ -6,52 +6,131 @@ import DroidAllyStreaming
 /// A video view with one aspect-fit transform shared by drawing and all pointer events.
 @MainActor
 final class AndroidVideoView: NSView {
-    var frameImage: CGImage? { didSet { updateLoading(); needsDisplay = true } }
-    var applicationName = "Android app" { didSet {updateLoading()} }
+    var frameImage: CGImage? {
+        didSet {
+            if (oldValue == nil) != (frameImage == nil) { updatePresentation() }
+            needsDisplay = true
+        }
+    }
+    var applicationName = "Android app" {
+        didSet { setAccessibilityLabel("\(applicationName) Android screen"); needsDisplay = true }
+    }
     var applicationIcon: NSImage?
     let progress = NSProgressIndicator()
-    let revealVideoButton = NSButton(title:"Show Android Screen",target:nil,action:nil)
+    private let statusLabel = NSTextField(wrappingLabelWithString: "")
+    let revealVideoButton = NSButton(title: "Show Android Screen", target: nil, action: nil)
     let retryButton = NSButton(title: "Retry", target: nil, action: nil)
-    var canRetry = false { didSet { retryButton.isHidden = !canRetry } }
+    private enum RecoveryAction { case revealVideo, retry }
+    private var recoveryAction: RecoveryAction? {
+        didSet { if recoveryAction != oldValue { updateRecoveryAction() } }
+    }
+    var canRetry: Bool {
+        get { recoveryAction == .retry }
+        set {
+            if newValue { recoveryAction = .retry }
+            else if canRetry { recoveryAction = nil }
+        }
+    }
     func setRetryTitle(_ title: String) {
         retryButton.title = title
         retryButton.setAccessibilityLabel(title == "Retry" ? "Retry Android connection" : title)
     }
     var onRetry: (() -> Void)?
     @objc private func retry(_ sender: Any?) { onRetry?() }
-    var canRevealVideo = false {didSet {revealVideoButton.isHidden = !canRevealVideo}}
+    var canRevealVideo: Bool {
+        get { recoveryAction == .revealVideo }
+        set {
+            if newValue && !canRetry { recoveryAction = .revealVideo }
+            else if !newValue && canRevealVideo { recoveryAction = nil }
+        }
+    }
     var onRevealVideo: (() -> Void)?
     @objc private func revealVideo(_ sender:Any?) {onRevealVideo?()}
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
+        setAccessibilityElement(true)
+        setAccessibilityRole(.group)
+        setAccessibilityLabel("\(applicationName) Android screen")
         progress.style = .spinning; progress.controlSize = .small
         progress.isDisplayedWhenStopped = false
+        progress.setAccessibilityElement(false)
         addSubview(progress)
+        statusLabel.alignment = .center
+        statusLabel.textColor = .secondaryLabelColor
+        statusLabel.setAccessibilityElement(true)
+        statusLabel.setAccessibilityRole(.staticText)
+        addSubview(statusLabel)
         revealVideoButton.bezelStyle = .rounded;revealVideoButton.target=self;revealVideoButton.action=#selector(revealVideo(_:));revealVideoButton.isHidden=true
         addSubview(revealVideoButton)
         retryButton.bezelStyle = .rounded; retryButton.target = self; retryButton.action = #selector(retry(_:)); retryButton.isHidden = true
         retryButton.setAccessibilityLabel("Retry Android connection")
         addSubview(retryButton)
-        updateLoading()
+        updatePresentation()
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) unavailable") }
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        updateRecoveryAction()
+        updatePresentation()
+    }
     override func layout() {
         super.layout()
-        progress.frame = NSRect(x: bounds.midX - 8, y: bounds.height < 360 ? bounds.height-28 : bounds.midY+86, width: 16, height: 16)
-        revealVideoButton.frame=NSRect(x:max(8,bounds.midX-90),y:min(bounds.midY+125,bounds.height-40),width:min(180,bounds.width-16),height:28)
-        retryButton.frame = revealVideoButton.frame
+        let compact = bounds.height < 360
+        let actionFrame = NSRect(x: max(8, bounds.midX - 90), y: min(bounds.midY + 125, bounds.height - 40), width: max(0, min(180, bounds.width - 16)), height: 28)
+        revealVideoButton.frame = actionFrame
+        retryButton.frame = actionFrame
+        let messageY = bounds.midY + (compact ? -4 : 43)
+        let messageBottom = recoveryAction == nil ? bounds.height - 32 : actionFrame.minY - 8
+        let messageWidth = max(0, bounds.width - 48)
+        statusLabel.font = .systemFont(ofSize: compact ? 11 : 13)
+        let availableHeight = max(0, messageBottom - messageY)
+        if messageWidth > 0, let cell = statusLabel.cell {
+            let fittingHeight = cell.cellSize(forBounds: NSRect(x: 0, y: 0, width: messageWidth, height: availableHeight)).height
+            statusLabel.frame = NSRect(x: 24, y: messageY, width: messageWidth, height: min(fittingHeight, availableHeight))
+        }
+        progress.frame = NSRect(x: bounds.midX - 8, y: min(statusLabel.frame.maxY + 10, bounds.height - 24), width: 16, height: 16)
     }
-    func updateLoading() {
+    private func updateRecoveryAction() {
+        let focusedRecoveryAction = window?.firstResponder === revealVideoButton || window?.firstResponder === retryButton
+        revealVideoButton.isHidden = !canRevealVideo
+        retryButton.isHidden = !canRetry
+        needsLayout = true
+        guard let window else { return }
+        let action = canRetry ? retryButton : (canRevealVideo ? revealVideoButton : nil)
+        window.defaultButtonCell = action?.cell as? NSButtonCell
+        if focusedRecoveryAction || window.firstResponder === window || window.firstResponder === self {
+            if let action {
+                window.makeFirstResponder(action)
+            } else if focusedRecoveryAction {
+                window.makeFirstResponder(acceptsAndroidInput ? self : nil)
+            }
+        }
+    }
+    private func updatePresentation() {
         if frameImage == nil && statusMessage == nil { progress.startAnimation(nil) }
         else { progress.stopAnimation(nil) }
-        setAccessibilityLabel(statusMessage ?? (frameImage == nil ? "Loading \(applicationName)" : applicationName))
+        statusLabel.stringValue = statusMessage ?? loadingMessage
+        statusLabel.toolTip = statusMessage
+        statusLabel.isHidden = acceptsAndroidInput
+        setAccessibilityHelp(acceptsAndroidInput ? "Keyboard input goes to Android when this screen has focus." : nil)
+        if let window {
+            if acceptsAndroidInput && window.firstResponder === window { window.makeFirstResponder(self) }
+            else if !acceptsAndroidInput && window.firstResponder === self { window.makeFirstResponder(nil) }
+        }
+        needsLayout = true
     }
-    var loadingMessage = "Connecting to Android…" { didSet { updateLoading();needsDisplay = true } }
+    var loadingMessage = "Connecting to Android…" { didSet { if loadingMessage != oldValue { updatePresentation() } } }
     var input: ((AndroidInputEvent) -> Void)?
-    override var acceptsFirstResponder: Bool { true }
+    override var acceptsFirstResponder: Bool { acceptsAndroidInput }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     override var isFlipped: Bool { true }
-    var statusMessage: String? { didSet { updateLoading(); needsDisplay = true } }
+    var statusMessage: String? {
+        didSet {
+            guard statusMessage != oldValue else { return }
+            updatePresentation()
+            needsDisplay = true
+        }
+    }
     var acceptsAndroidInput: Bool {frameImage != nil && statusMessage == nil}
     var dragging = false
     var videoRect: NSRect {
@@ -67,9 +146,6 @@ final class AndroidVideoView: NSView {
             icon?.draw(in: NSRect(x: bounds.midX - extent/2, y: bounds.midY - (compact ? 90 : 110), width: extent, height: extent), from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
             let paragraph = NSMutableParagraphStyle(); paragraph.alignment = .center
             (applicationName as NSString).draw(in: NSRect(x: 20, y: bounds.midY + (compact ? -31 : 5), width: max(0,bounds.width - 40), height: compact ? 22 : 30), withAttributes: [.foregroundColor: NSColor.labelColor, .font: NSFont.systemFont(ofSize: compact ? 16 : 22, weight: .semibold), .paragraphStyle: paragraph])
-            let messageY=bounds.midY+(compact ? -4 : 43)
-            let messageHeight=max(0,min(70,bounds.height-messageY-(canRevealVideo ? 48 : 32)))
-            ((statusMessage ?? loadingMessage) as NSString).draw(in: NSRect(x: 24, y: messageY, width: max(0,bounds.width - 48), height: messageHeight), withAttributes: [.foregroundColor: NSColor.secondaryLabelColor, .font: NSFont.systemFont(ofSize: compact ? 11 : 13), .paragraphStyle: paragraph])
             return
         }
         NSColor.black.setFill(); bounds.fill()
@@ -113,7 +189,7 @@ final class AndroidVideoView: NSView {
     }
     func key(_ code: UInt32, action: UInt8 = 0, meta: UInt32 = 0) { guard acceptsAndroidInput else {return};input?(.key(action: action, keycode: code, metastate: meta)) }
     override func keyDown(with event: NSEvent) {
-        guard acceptsAndroidInput else {return}
+        guard acceptsAndroidInput else { super.keyDown(with: event); return }
         if event.modifierFlags.contains(.command) {
             switch event.charactersIgnoringModifiers?.lowercased() {
             case "v": if let text = NSPasteboard.general.string(forType: .string) { input?(.clipboard(text, paste: true)) }
@@ -148,6 +224,7 @@ final class NativeWindowController: NSWindowController, NSWindowDelegate {
     private var initialBlankFrames=0
     private var blankVideoNotice = false
     private var qaMetricsEnabled = false
+    private var qaPreviewFrameProofEnabled = false
     private var qaMetricsSamples = 0
     private var qaMetricsLastTime = Double.leastNormalMagnitude
     private var opticalCorrection: (x:CGFloat,y:CGFloat,width:CGFloat,height:CGFloat)?
@@ -191,8 +268,21 @@ final class NativeWindowController: NSWindowController, NSWindowDelegate {
         video.frameImage = nil; video.statusMessage = nil; video.canRevealVideo = false; video.canRetry = false; video.dragging = false
         video.setRetryTitle("Retry")
         self.session = session
+        video.loadingMessage = session.startupProgress ?? "Connecting to Android…"
         reportedPresentation = false
-        qaMetricsEnabled = CompanionQAScope.current != nil && ProcessInfo.processInfo.arguments.contains("--companion-launch-trace")
+        let scope = CompanionQAScope.current
+        let arguments = scope == nil ? [] : ProcessInfo.processInfo.arguments
+        qaMetricsEnabled = arguments.contains("--companion-launch-trace")
+        qaPreviewFrameProofEnabled = false
+        if arguments.contains("--companion-preview-metrics"),
+           CompanionPreviewObservation.matchesProbe(arguments: arguments, scope: scope),
+           let packageIndex = arguments.firstIndex(of: "--launch"),
+           arguments.indices.contains(packageIndex + 1) {
+            let descriptor = session.descriptor
+            qaPreviewFrameProofEnabled = descriptor.device.serial == scope?.serial
+                && descriptor.configuration.backend == .native
+                && descriptor.application.packageName == arguments[packageIndex + 1]
+        }
         qaMetricsSamples = 0; qaMetricsLastTime = Double.leastNormalMagnitude
         if qaMetricsEnabled {
             let previous = session.onMetrics
@@ -211,7 +301,10 @@ final class NativeWindowController: NSWindowController, NSWindowDelegate {
             self.resizeDisplay()
         }
         video.input = { [weak session] event in session?.sendInput(event) }
-        session.onStartupProgress = { [weak video] message in video?.loadingMessage = message }
+        session.onStartupProgress = { [weak self, weak session] message in
+            guard let self, let session, self.session === session else { return }
+            self.video.loadingMessage = message
+        }
         session.onFrame = { [weak self, weak session] frame in
             guard let self, let session, self.session === session else { return }
             let first = self.video.frameImage == nil
@@ -222,19 +315,30 @@ final class NativeWindowController: NSWindowController, NSWindowDelegate {
                     self.blankNoticeTask=Task { [weak self] in
                         do {try await Task.sleep(for:.seconds(5))} catch {return}
                         guard let self,self.video.frameImage == nil,self.session?.state == .running else {return}
-                        self.video.statusMessage="Android video is blank.\nThe app may still be starting.\nOpen Window → Launcher for diagnostics."
+                        self.video.statusMessage="Android video is blank.\nThe app may still be starting.\nOpen Window → DroidAlly, then choose Help → Diagnostics."
                         self.blankVideoNotice=true;self.video.canRevealVideo=true
                     }
                 }
-                self.video.loadingMessage="Waiting for \(self.video.applicationName) to draw…"
+                self.video.loadingMessage = session.descriptor.configuration.mirrorDeviceScreen
+                    ? "Waiting for Android screen content…" : "Waiting for \(self.video.applicationName) to appear…"
                 return
             }
             if self.blankVideoNotice {self.video.statusMessage=nil;self.blankVideoNotice=false}
             self.video.frameImage = frame;self.pendingBlankFrame=nil;self.video.canRevealVideo=false
             if first {
+                let measuredContentUptime = self.qaPreviewFrameProofEnabled ? ProcessInfo.processInfo.systemUptime : nil
                 self.reportFirstPresentation()
                 self.blankNoticeTask?.cancel();self.blankNoticeTask=nil
-                self.session?.recordClientEvent("native_content_presented",details:["window_number":String(self.window?.windowNumber ?? -1),"initial_blank_frames":String(self.initialBlankFrames)])
+                var details = ["window_number": String(self.window?.windowNumber ?? -1),
+                               "initial_blank_frames": String(self.initialBlankFrames)]
+                if let measuredContentUptime {
+                    // Reuse the ordinary content event instead of logging
+                    // periodic metrics on the measured startup path.
+                    details["frames"] = String(session.metrics.frames)
+                    details["config_fps"] = String(session.descriptor.configuration.maximumFramesPerSecond)
+                    details["uptime"] = String(measuredContentUptime)
+                }
+                session.recordClientEvent("native_content_presented", details: details)
                 self.resizeDisplay()
             }
         }

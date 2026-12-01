@@ -17,6 +17,7 @@ public final class BridgeSession {
     private var externalWindowTask: Task<Void,Never>?
     public var externalWindowFrame: CGRect?
     public var onStartupProgress: ((String) -> Void)?
+    public private(set) var startupProgress: String?
     public var onFrame: ((CGImage) -> Void)?
     public var onState: ((SessionState,String?) -> Void)?
     public var onMetrics: ((SessionMetrics) -> Void)?
@@ -25,6 +26,11 @@ public final class BridgeSession {
     public private(set) var appMovedToDisplay: Int32?
     public private(set) var metrics = SessionMetrics()
     public private(set) var logURL: URL
+    public var eventLogURL: URL { logURL.appendingPathExtension("jsonl") }
+    public static var logDirectory: URL {
+        CompanionQAScope.current?.logDirectory
+            ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs/DroidAlly", isDirectory: true)
+    }
     private let toolchain: Toolchain
     private var process: Process?
     private var externalPortLease: ScrcpyPortLease?
@@ -48,21 +54,27 @@ public final class BridgeSession {
     private var startupTerminalMessage: String?
     public init(descriptor: SessionDescriptor, toolchain: Toolchain) {
         self.descriptor = descriptor; self.toolchain = toolchain
-        let directory = CompanionQAScope.current?.logDirectory ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs/DroidAlly",isDirectory:true)
+        let directory = Self.logDirectory
         try? FileManager.default.createDirectory(at:directory,withIntermediateDirectories:true)
         logURL = directory.appendingPathComponent("session-\(descriptor.id.uuidString).log")
     }
     private func transition(_ value: SessionState, _ message: String? = nil) {
         state = value
+        if value != .starting { startupProgress = nil }
         var event: [String:Any] = ["state":value.rawValue]
         if let message { event["message"] = message }
         appendEvent(event)
         onState?(value,message)
     }
+    private func reportStartupProgress(_ message: String) {
+        guard state == .starting, startupProgress != message else { return }
+        startupProgress = message
+        onStartupProgress?(message)
+    }
     private func appendEvent(_ fields: [String:Any]) {
         var event: [String:Any] = ["timestamp":ISO8601DateFormatter().string(from:Date()),"session":descriptor.id.uuidString,"backend":descriptor.configuration.backend.rawValue,"device":descriptor.device.serial,"package":descriptor.application.packageName]
         fields.forEach { event[$0.key] = $0.value }
-        let eventURL = logURL.appendingPathExtension("jsonl")
+        let eventURL = eventLogURL
         if !FileManager.default.fileExists(atPath:eventURL.path) { FileManager.default.createFile(atPath:eventURL.path,contents:Data()) }
         if let data = try? JSONSerialization.data(withJSONObject:event,options:[.sortedKeys]), let handle = try? FileHandle(forWritingTo:eventURL) {
             _ = try? handle.seekToEnd(); try? handle.write(contentsOf:data+Data([10])); try? handle.close()
@@ -102,14 +114,14 @@ public final class BridgeSession {
             #endif
             try check(token)
             canonicalAliasLease = admittedAlias
-            onStartupProgress?("Preparing Android connection…")
+            reportStartupProgress("Preparing Android connection…")
             let sdk = try await adb(["shell","getprop","ro.build.version.sdk"])
             try check(token)
-            guard let api = Int(sdk.output.trimmingCharacters(in:.whitespacesAndNewlines)) else {
+            guard let api = Int(sdk.output.trimmingCharacters(in:.whitespacesAndNewlines)), api > 0 else {
                 throw BridgeError.message("Cannot verify this device's Android version. DroidAlly requires Android 13 (API 33) or later to keep the software keyboard hidden.")
             }
-            guard api >= 33 else {
-                throw BridgeError.message("DroidAlly requires Android 13 (API 33) or later to keep the software keyboard hidden. This device reports API \(api).")
+            guard api >= AndroidDiscovery.minimumStreamingAPI else {
+                throw BridgeError.message(AndroidDiscovery.streamingUpgradeGuidance(apiLevel: api))
             }
             let videoReadiness = await DeviceVideoReadiness.probe(device: descriptor.device, toolchain: toolchain)
             try check(token)
@@ -118,11 +130,33 @@ public final class BridgeSession {
             guard version.output.contains("scrcpy 5.0.1") else { throw BridgeError.message("DroidAlly requires the bundled scrcpy 5.0.1 client and server") }
             try check(token)
             if !c.mirrorDeviceScreen {
-                onStartupProgress?("Opening \(descriptor.application.name)…")
-                let activity = try await adb(["shell","cmd","package","resolve-activity","--brief","-a","android.intent.action.MAIN","-c","android.intent.category.LAUNCHER",descriptor.application.packageName])
-                guard !activity.output.contains("No activity found"), activity.output.contains("/") else { throw BridgeError.message("Android application has no launchable activity") }
-                try check(token)
+                reportStartupProgress("Opening \(descriptor.application.name)…")
+                var hasLaunchActivity = false
+                let package = descriptor.application.packageName
+                for category in AndroidDiscovery.launchActivityCategories {
+                    let activities = try await adb(["shell", "cmd", "package", "query-activities", "--components", "-a",
+                                                    "android.intent.action.MAIN", "-c", category, "-p", package])
+                    try check(token)
+                    if AndroidDiscovery.hasActivityComponent(activities.output, package: package) {
+                        hasLaunchActivity = true
+                        break
+                    }
+                }
+                guard hasLaunchActivity else {
+                    throw BridgeError.message("Android couldn’t open this app. Check that it’s enabled on the device, then refresh Apps and try again.")
+                }
             }
+            let startup = try await ScrcpyStartupLease.acquire(serial: descriptor.device.serial, onContention: { @MainActor [weak self] in
+                guard let self, self.generation == token, !Task.isCancelled else { return }
+                self.reportStartupProgress("Waiting for another Android window on this device to start. DroidAlly will continue automatically.")
+            }, checkCurrent: { [weak self] in
+                guard let self else { throw CancellationError() }
+                try await self.check(token)
+            })
+            // Native and fallback share this device lease. It covers display
+            // initialization only and must never be inherited by scrcpy.
+            defer { withExtendedLifetime(startup) {} }
+            try Task.checkCancellation(); try check(token)
             if descriptor.configuration.backend == .scrcpy { try await startExternal(token:token) }
             else { try await startNative(token:token) }
         } catch {
@@ -183,11 +217,6 @@ public final class BridgeSession {
         try process.run(); self.process = process
     }
     private func startExternal(token: UUID) async throws {
-        let startup = try await ScrcpyStartupLease.acquire(serial:descriptor.device.serial)
-        // Keep the descriptor alive across awaits; it is CLOEXEC and is not
-        // passed as child stdin, so readiness releases it while the app runs.
-        defer {withExtendedLifetime(startup) {}}
-        try Task.checkCancellation();try check(token)
         var config = descriptor.configuration
         let placement=externalWindowFrame.flatMap { frame -> CGRect? in
             guard [frame.minX,frame.minY,frame.width,frame.height].allSatisfy({$0.isFinite}), (240...4096).contains(frame.width),(240...4096).contains(frame.height) else {return nil}
@@ -209,7 +238,7 @@ public final class BridgeSession {
         if let frame=placement {
             args += ["--window-x=\(Int(frame.minX))","--window-y=\(Int(frame.minY))"]
         }
-        onStartupProgress?("Waiting for \(descriptor.application.name)…")
+        reportStartupProgress(config.mirrorDeviceScreen ? "Waiting for Android video…" : "Waiting for \(descriptor.application.name) to appear…")
         try spawn(toolchain.scrcpy,arguments:args,token:token)
         let url=logURL,package=descriptor.application.packageName
         let deadline=ProcessInfo.processInfo.systemUptime+15
@@ -235,12 +264,51 @@ public final class BridgeSession {
         throw BridgeError.message("Android did not confirm the fallback application and video renderer within 15 seconds. See \(logURL.path)")
     }
 
-    private func watchAppDisplay(token: UUID, display: Int32? = nil) {
+    private struct NativeDisplayAdmission {
+        let display: Int32
+        let snapshot: AppDisplayWatch.Snapshot?
+    }
+
+    /// A decoded frame may show Android's starting window. Keep launch
+    /// admission through a brief best-effort check of the owned activity.
+    /// Dumpsys is optional; its absence cannot fail an otherwise live stream.
+    private func nativeDisplayAdmission(token: UUID) async throws -> NativeDisplayAdmission? {
+        let url = logURL, package = descriptor.application.packageName
+        var display: Int32?
+        for attempt in 0..<4 {
+            try Task.checkCancellation(); try check(token)
+            display = await Task.detached(priority: .utility) {
+                guard let lines = try? AppDisplayWatch.launchOutput(url) else { return nil as Int32? }
+                return AppDisplayWatch.launchedDisplay(lines, package: package)
+            }.value
+            if display != nil { break }
+            if attempt < 3 { try await Task.sleep(for: .milliseconds(150)) }
+        }
+        guard let display else { return nil }
+        try Task.checkCancellation(); try check(token)
+        var snapshot = await AppDisplayWatch.probe(adb: toolchain.adb, environment: toolchain.environment,
+                                                   serial: descriptor.device.serial, package: package, timeout: 0.75)
+        try Task.checkCancellation(); try check(token)
+        if snapshot?.displays.contains(display) == true, snapshot?.drawnDisplays.contains(display) == false {
+            // Allow one retry for a responsive device that is still drawing.
+            // A failed first probe should not add pressure to Android services.
+            try await Task.sleep(for: .milliseconds(350))
+            try check(token)
+            if let next = await AppDisplayWatch.probe(adb: toolchain.adb, environment: toolchain.environment,
+                                                      serial: descriptor.device.serial, package: package, timeout: 0.75) {
+                snapshot = next
+            }
+        }
+        try Task.checkCancellation(); try check(token)
+        return NativeDisplayAdmission(display: display, snapshot: snapshot)
+    }
+
+    private func watchAppDisplay(token: UUID, display: Int32? = nil, admission: NativeDisplayAdmission? = nil) {
         guard !descriptor.configuration.mirrorDeviceScreen else { return }
         let url = logURL, package = descriptor.application.packageName
         let serial = descriptor.device.serial, tools = toolchain
         appDisplayTask = Task { [weak self] in
-            var owned = display
+            var owned = admission?.display ?? display
             // Native video can arrive before the server's app launch receipt.
             for _ in 0..<25 where owned == nil {
                 guard !Task.isCancelled, self?.generation == token else { return }
@@ -254,8 +322,15 @@ public final class BridgeSession {
             self?.appendEvent(["event": "app_display_bound", "display": owned])
             var watch = AppDisplayWatch()
             var initialSamples = 0
+            var useAdmissionSample = admission != nil
             while !Task.isCancelled, self?.generation == token, self?.state == .running {
-                let snapshot = await AppDisplayWatch.probe(adb: tools.adb, environment: tools.environment, serial: serial, package: package)
+                let snapshot: AppDisplayWatch.Snapshot?
+                if useAdmissionSample {
+                    snapshot = admission?.snapshot
+                    useAdmissionSample = false
+                } else {
+                    snapshot = await AppDisplayWatch.probe(adb: tools.adb, environment: tools.environment, serial: serial, package: package)
+                }
                 guard !Task.isCancelled, self?.generation == token, self?.state == .running else { return }
                 if let moved = watch.observe(snapshot, ownedDisplay: owned), let self {
                     self.appendEvent(["event": "app_moved_to_display", "from_display": owned, "to_display": moved.display, "task_id": moved.task.id])
@@ -325,11 +400,18 @@ public final class BridgeSession {
         let remote = receipt.remote; remotePath = remote
         var localForward: String?
         do {
-        onStartupProgress?(descriptor.configuration.mirrorDeviceScreen ? "Preparing device screen…" : "Preparing app display…")
-        _ = try await adb(["push",toolchain.server,remote]); try check(token)
-        let result = try await adb(["forward","tcp:0","localabstract:scrcpy_\(scid)"])
+        reportStartupProgress(descriptor.configuration.mirrorDeviceScreen ? "Preparing device screen…" : "Preparing app display…")
+        // Finish an already-started remote write or forward allocation before
+        // handling caller cancellation. Cleanup needs the exact allocated port.
+        _ = try await Task { try await adb(["push", toolchain.server, remote]) }.value
+        try Task.checkCancellation()
+        try check(token)
+        let result = try await Task { try await adb(["forward", "tcp:0", "localabstract:scrcpy_\(scid)"]) }.value
         guard let port = UInt16(result.output.trimmingCharacters(in:.whitespacesAndNewlines)), port > 0 else { throw BridgeError.message("ADB did not allocate a video port") }
-        localForward = "tcp:\(port)"; try check(token); forward = localForward
+        localForward = "tcp:\(port)"
+        try Task.checkCancellation()
+        try check(token)
+        forward = localForward
         appendEvent(["event": "native_resources", "scid": scid, "forward": "tcp:\(port)"])
         let c = descriptor.configuration
         var arguments = ["-s",descriptor.device.serial,"shell","CLASSPATH=\(remote)","app_process","/","com.genymobile.scrcpy.Server","5.0.1","scid=\(scid)","tunnel_forward=true","audio=false","control=true","video_codec=h264","max_fps=\(c.maximumFramesPerSecond)","video_bit_rate=6000000","clipboard_autosync=false","power_on=false","cleanup=true"]
@@ -359,12 +441,21 @@ public final class BridgeSession {
             self.recoveryReason = (error as? SessionConnectionError)?.recoveryReason
             self.transition(.failed,"\(error.localizedDescription) (\(diagnostic))")
         } }
-        onStartupProgress?("Waiting for \(descriptor.application.name)…")
+        reportStartupProgress(c.mirrorDeviceScreen ? "Waiting for Android video…" : "Waiting for \(descriptor.application.name) to appear…")
         try await transport.start(port:port,package:c.mirrorDeviceScreen ? nil : descriptor.application.packageName)
         try check(token)
         for _ in 0..<150 {
             try check(token)
-            if state == .running { watchAppDisplay(token: token); return }
+            if state == .running {
+                if !c.mirrorDeviceScreen {
+                    let admission = try await nativeDisplayAdmission(token: token)
+                    try check(token)
+                    let drawn = admission.map { $0.snapshot?.drawnDisplays.contains($0.display) == true } ?? false
+                    appendEvent(["event": "native_startup_admission", "reported_drawn": drawn])
+                    watchAppDisplay(token: token, admission: admission)
+                }
+                return
+            }
             try await Task.sleep(nanoseconds:100_000_000)
         }
         let readiness = await DeviceVideoReadiness.probe(device: descriptor.device, toolchain: toolchain)
@@ -414,8 +505,15 @@ public final class BridgeSession {
             if complete, let receipt { try? FileManager.default.removeItem(at:receipt) }
         }
     }
-    public func resize(width: Int, height: Int) { guard state == .running, !descriptor.configuration.mirrorDeviceScreen else { return }; transport?.send(ScrcpyControl.resize(width:width,height:height)) }
-    public func sendInput(_ event: AndroidInputEvent) { guard state == .running else { return }; transport?.send(ScrcpyControl.encode(event)) }
+    public func resize(width: Int, height: Int) {
+        guard state == .running, !descriptor.configuration.mirrorDeviceScreen else { return }
+        transport?.resize(width: width, height: height)
+    }
+
+    public func sendInput(_ event: AndroidInputEvent) {
+        guard state == .running else { return }
+        transport?.send(event)
+    }
     /// Defers application termination until supervised processes and exact
     /// ADB resources have completed cleanup, including an earlier window close.
     public func stopAndWait() async {

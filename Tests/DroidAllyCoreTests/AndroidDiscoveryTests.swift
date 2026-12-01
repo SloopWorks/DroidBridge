@@ -9,6 +9,19 @@ final class AndroidDiscoveryTests: XCTestCase {
   let apps=AndroidDiscovery.parseApplications("[server] INFO: List of apps:\n * Settings                       com.android.settings\n - An unusually long application name\n                                  com.sloopworks.droidally.testapp\n - Test duplicate                 com.sloopworks.droidally.testapp\nINFO: done\n")
   XCTAssertEqual(apps.count,2); XCTAssertEqual(apps[0].name,"An unusually long application name"); XCTAssertEqual(apps[1].packageName,"com.android.settings")
  }
+ func testWrappedAppLabelCanEndInPackageShapedText() {
+  let appLabel = "A long display name for com.example.label"
+  let continuation = String(repeating: " ", count: 34)
+  let apps = AndroidDiscovery.parseApplications("[server] INFO: List of apps:\n - \(appLabel)\n\(continuation)com.example.launchable\n - Short label                  com.example.short\n")
+  XCTAssertEqual(apps.first?.name, appLabel)
+  XCTAssertEqual(apps.map(\.packageName), ["com.example.launchable", "com.example.short"])
+ }
+ func testLaunchProbeRequiresAnExactComponentAndSupportsTvApps() {
+  XCTAssertEqual(AndroidDiscovery.launchActivityCategories.last, "android.intent.category.LEANBACK_LAUNCHER")
+  XCTAssertFalse(AndroidDiscovery.hasActivityComponent("Warning: /path/\ncom.example.tvfake/.Main", package: "com.example.tv"))
+  XCTAssertFalse(AndroidDiscovery.hasActivityComponent("No activities found", package: "com.example.tv"))
+  XCTAssertTrue(AndroidDiscovery.hasActivityComponent("1 activities found:\n  com.example.tv/.Home\n", package: "com.example.tv"))
+ }
  func testHostilePackageAndSerialRejected() {
   for value in ["com.test;id","--foo","com..test","$(id)","com.a/Act", "com.1bad"] { XCTAssertThrowsError(try AndroidDiscovery.validatePackage(value)) }
   for value in ["com.android.settings","org.chromium.webview_shell","com.sloopworks.droidally.testapp"] { XCTAssertNoThrow(try AndroidDiscovery.validatePackage(value)) }

@@ -42,6 +42,7 @@ struct CompanionDesktopPendingPairing: Equatable {
 @MainActor final class CompanionDesktopAdapter {
     weak var launcher: LauncherController?
     let broker: CompanionBrokerIPCClient
+    let fetchRelease: () async throws -> CompanionReleaseMetadata
     private(set) var devices: [CompanionDesktopDevice] = []
     private(set) var pendingPairings: [CompanionDesktopPendingPairing] = []
     private(set) var sessionSnapshot: [[String: CompanionJSON]] = []
@@ -79,7 +80,12 @@ struct CompanionDesktopPendingPairing: Equatable {
     private var commandPollInFlight = false
     private var lastCommandPollMS = -Double.infinity
 
-    init(launcher: LauncherController, broker: CompanionBrokerIPCClient = CompanionBrokerIPCClient()) { self.launcher = launcher; self.broker = broker }
+    init(launcher: LauncherController, broker: CompanionBrokerIPCClient = CompanionBrokerIPCClient(),
+         fetchRelease: @escaping () async throws -> CompanionReleaseMetadata = { try await CompanionReleaseMetadata.fetch() }) {
+        self.launcher = launcher
+        self.broker = broker
+        self.fetchRelease = fetchRelease
+    }
 
     func start(installService: Bool = true) {
         guard !started else { return }; started = true
@@ -130,8 +136,14 @@ struct CompanionDesktopPendingPairing: Equatable {
                     self.hostRegistrationMessage = "This installed DroidAlly app can reopen for phone launch requests."; self.onChange?(); return
                 } catch {
                     guard !Task.isCancelled, !self.stopped else { return }
+                    if let failure = error as? CompanionBoundaryError,
+                       ["invalid_host_path", "unsafe_host_path", "invalid_host_bundle", "invalid_host_signature", "invalid_host_executable"].contains(failure.code) {
+                        self.hostRegistrationMessage = "To launch apps from your phone, install DroidAlly in Applications and open that copy. Mac app windows still work in this copy."
+                        self.onChange?(); return
+                    }
                     if attempt == 7 {
-                        self.hostRegistrationMessage = "Phone launch registration failed: \(String(error.localizedDescription.prefix(250))). Keep DroidAlly open, then choose Retry Mac Launch Registration."; self.onChange?(); return
+                        let detail = String(error.localizedDescription.prefix(250)).trimmingCharacters(in: CharacterSet(charactersIn: " ."))
+                        self.hostRegistrationMessage = "Phone launch registration failed. \(detail). Keep DroidAlly open, then choose Retry Mac Launch Registration."; self.onChange?(); return
                     }
                     do { try await Task.sleep(nanoseconds: UInt64(min(2.0, 0.25 * pow(2.0, Double(attempt))) * 1_000_000_000)) }
                     catch { return }

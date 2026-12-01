@@ -6,13 +6,17 @@ QA_ROOT=$(mktemp -d /private/tmp/droidally-unified-desktop.XXXXXX)
 chmod 700 "$QA_ROOT"
 cleanup() { rm -rf "$QA_ROOT"; }
 trap cleanup EXIT
-EVIDENCE="$PWD/verification/unified-desktop/fixture"
+EVIDENCE="${DROIDALLY_GUI_EVIDENCE:-$PWD/verification/unified-desktop/fixture}"
 mkdir -p "$EVIDENCE"
 rm -f "$EVIDENCE/results.json"
 exec > >(tee "$EVIDENCE/run.log") 2>&1
 printf '%s\n' 'COMMAND: swift build'
-swift build
-BIN=$(swift build --show-bin-path)
+swift_args=(build)
+if [[ -n "${DROIDALLY_GUI_SWIFT_SCRATCH:-}" ]]; then
+    swift_args+=(--scratch-path "$DROIDALLY_GUI_SWIFT_SCRATCH")
+fi
+swift "${swift_args[@]}"
+BIN=$(swift "${swift_args[@]}" --show-bin-path)
 UI_SOURCES=()
 while IFS= read -r QA_SOURCE; do UI_SOURCES+=("$QA_SOURCE"); done < <(rg --files Sources/DroidAlly | rg '\.swift$' | rg -v '/main\.swift$' | sort)
 printf '%s\n' 'COMMAND: swiftc shipping DroidAlly UI sources + isolated unified-desktop fixture'

@@ -19,13 +19,18 @@ public enum CompanionShareAction: String, Sendable {
             throw CompanionBoundaryError("invalid_content", "Choose a supported share action and bounded text.")
         }
         if kind == "share_url" || action == .open {
-            guard kind == "share_url", let url = URL(string: text),
-                  ["https", "http"].contains(url.scheme?.lowercased() ?? ""), url.host?.isEmpty == false,
-                  url.user == nil, url.password == nil else {
+            guard kind == "share_url", webURL(text) != nil else {
                 throw CompanionBoundaryError("invalid_url", "Only HTTP and HTTPS web links without embedded credentials can be opened.")
             }
         }
         return action
+    }
+
+    public static func webURL(_ text: String) -> URL? {
+        guard text.utf8.count <= 8192, let url = URL(string: text),
+              ["https", "http"].contains(url.scheme?.lowercased() ?? ""), url.host?.isEmpty == false,
+              url.user == nil, url.password == nil else { return nil }
+        return url
     }
 }
 

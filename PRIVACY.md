@@ -47,8 +47,10 @@ device, installation, user and session identifiers, Android app names, screen
 contents, input and timestamps. A remote network receiver can see the connecting
 IP address. No remote receiver is configured in the standard package.
 
-A confirmed withdrawal stops future reporting. Settings shows a retry action
-if it cannot confirm the saved choice or clear pending counts.
+A confirmed withdrawal stops future reporting. If an earlier build saved
+permission, choose **Turn Off Saved Usage Reporting** in Settings → Integration
+in the standard package. Settings shows a retry action if it cannot confirm
+the saved choice or clear pending counts.
 Counts that have already been combined into weekly totals cannot be located
 by individual. The private local usage store retains the day of a send attempt
 to enforce the daily limit.

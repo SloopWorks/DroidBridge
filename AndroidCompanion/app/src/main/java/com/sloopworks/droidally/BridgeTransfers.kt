@@ -11,7 +11,6 @@ import java.io.InputStream
 import java.io.RandomAccessFile
 import java.security.MessageDigest
 import java.util.UUID
-import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 
 /** Fixed-size transfer. Local staging and confirmed remote delivery are separate facts. */
@@ -32,8 +31,11 @@ class BridgeTransfers(private val context: Context, private val store: BridgeSto
         val state = java.util.concurrent.atomic.AtomicInteger(0)
         val timedOut = AtomicBoolean(false)
     }
-    private val stagingReads = ConcurrentHashMap<String, StageRead>()
+    private val stagingReads = mutableMapOf<String, StageRead>()
     private companion object {
+        const val STORAGE_LIMIT = 100L * 1024 * 1024
+        const val LIFETIME_MS = 30 * 60_000L
+        val removedStatuses = setOf("cancelled", "failed")
         val daemonThreads = java.util.concurrent.ThreadFactory { task -> Thread(task, "DroidAllyTransferCancellation").apply { isDaemon = true } }
         val deadlines = java.util.concurrent.ScheduledThreadPoolExecutor(1, daemonThreads).apply { removeOnCancelPolicy = true }
         val closeWork = java.util.concurrent.ThreadPoolExecutor(2, 2, 0, java.util.concurrent.TimeUnit.MILLISECONDS,
@@ -61,42 +63,78 @@ class BridgeTransfers(private val context: Context, private val store: BridgeSto
         runCatching {
             val encoded = journal.read() ?: return@runCatching
             val saved = JSONArray(encoded); require(saved.length() <= 32)
+            val now = System.currentTimeMillis()
+            var changed = false
             for (i in 0 until saved.length()) {
                 val value = saved.getJSONObject(i); val path = value.getString("file")
                 require(runCatching { UUID.fromString(path) }.isSuccess)
-                val file = File(root, path); val size = value.getLong("size"); val local = value.getLong("local_bytes")
-                require(size in 0..ProtocolRules.MAX_FILE && local in 0..size && file.canonicalFile.parentFile == root.canonicalFile)
+                val created = value.getLong("created")
+                if (now - created !in 0..LIFETIME_MS) { changed = true; continue }
+                val file = File(root, path); val size = value.getLong("size")
+                var local = value.getLong("local_bytes"); var status = value.getString("status")
+                // Older journals may have saved progress while the provider was still staging.
+                val localLimit = if (status == "staging") ProtocolRules.MAX_FILE else size
+                require(size in 0..ProtocolRules.MAX_FILE && local in 0..localLimit && file.canonicalFile.parentFile == root.canonicalFile)
                 val chunks = mutableMapOf<Int, String>(); val hashes = value.getJSONObject("chunks")
                 require(hashes.length() <= 800)
                 hashes.keys().forEach { chunks[it.toInt()] = hashes.getString(it) }
-                var status = value.getString("status")
-                if (status == "staging") { status = "failed"; file.delete(); file.createNewFile() }
-                else if (status !in listOf("cancelled", "failed")) {
+                if (status == "staging") { changed = true; status = "failed" }
+                if (status in removedStatuses) {
+                    local = 0
+                } else {
                     require(file.isFile && file.length() >= local)
                     if (file.length() != local) RandomAccessFile(file, "rw").use { it.setLength(local) }
                 }
-                records[value.getString("transfer_id")] = Transfer(value.getString("transfer_id"), value.getString("owner"), value.getString("display_name"), value.getString("mime_type"), size, value.getString("sha256"), file, value.getString("direction"), if (status == "failed") 0 else local, value.getInt("next_index"), value.getBoolean("committed"), status, value.optLong("remote_bytes", 0), value.getLong("created"), chunks, batchId = value.optString("batch_id").takeIf { it.isNotEmpty() && it != "null" })
+                val id = value.getString("transfer_id")
+                records[id] = Transfer(id, value.getString("owner"), value.getString("display_name"), value.getString("mime_type"), size,
+                    value.getString("sha256"), file, value.getString("direction"), local, value.getInt("next_index"),
+                    status !in removedStatuses && value.getBoolean("committed"), status, value.optLong("remote_bytes", 0),
+                    created, chunks, batchId = value.optString("batch_id").takeIf { it.isNotEmpty() && it != "null" })
             }
-            require(records.values.sumOf { it.localBytes } <= 100L * 1024 * 1024)
+            // Legacy journals could admit more in-flight bytes than the phone had room for.
+            // Keep verified files and honor older reservations first. Retire excess partial
+            // uploads without hiding the inbox or deleting any previously verified file.
+            var remaining = STORAGE_LIMIT - records.values.filter { it.status != "receiving" }.sumOf { it.localBytes }
+            for (transfer in records.values.filter { it.status == "receiving" }) {
+                if (transfer.size <= remaining) remaining -= transfer.size
+                else {
+                    transfer.status = "failed"; transfer.localBytes = 0; transfer.committed = false
+                    transfer.chunks.clear(); changed = true
+                }
+            }
+            if (changed) persist()
         }.onFailure { healthy = false; records.clear() }
-        if (healthy) { expire(); val owned = records.values.map { it.file.name }.toSet(); root.listFiles()?.filter { it.name !in owned }?.forEach { it.delete() } }
+        if (healthy) {
+            val owned = records.values.filter { it.status !in removedStatuses }.map { it.file.name }.toSet()
+            root.listFiles()?.filter { it.name !in owned }?.forEach { it.delete() }
+        }
     }
     private fun persist() {
         val array = JSONArray(records.values.map { t -> info(t).put("owner", t.owner).put("file", t.file.name).put("created", t.created)
-            .put("local_bytes", t.localBytes).put("remote_bytes", t.remoteBytes).put("chunks", JSONObject(t.chunks.mapKeys { it.key.toString() })) })
+            .put("local_bytes", if (t.status == "staging") 0 else t.localBytes)
+            .put("remote_bytes", t.remoteBytes).put("chunks", JSONObject(t.chunks.mapKeys { it.key.toString() })) })
         journal.write(array.toString())
     }
     @Synchronized private fun expire() {
-        val expired = records.values.filter { System.currentTimeMillis() - it.created !in 0..(30 * 60_000) }
+        val now = System.currentTimeMillis()
+        val expired = records.values.filter { now - it.created !in 0..LIFETIME_MS }
         expired.forEach { it.cancelled.set(true); records.remove(it.id); it.file.delete() }
         if (expired.isNotEmpty()) persist()
     }
     private fun activeCount() = records.values.count { it.status in listOf("staging", "receiving", "ready") }
+    private fun reservedBytes(): Long = stagingReads.size * ProtocolRules.MAX_FILE + records.values.sumOf {
+        when {
+            it.id in stagingReads -> 0L
+            it.status == "receiving" -> it.size
+            it.status in removedStatuses -> it.file.length()
+            else -> it.localBytes
+        }
+    }
     private fun admit(size: Long) {
         if (!healthy) throw BridgeFailure(503, "transfer_journal_unavailable")
         expire()
         if (activeCount() >= 2) throw BridgeFailure(429, "transfer_capacity")
-        if (records.values.sumOf { if (it.status == "staging") ProtocolRules.MAX_FILE else it.localBytes } + size > 100L * 1024 * 1024) throw BridgeFailure(429, "transfer_byte_capacity")
+        if (reservedBytes() + size > STORAGE_LIMIT) throw BridgeFailure(429, "transfer_byte_capacity")
         if (records.size >= 32) {
             val old = records.values.firstOrNull { it.status in listOf("cancelled", "failed", "downloaded") } ?: throw BridgeFailure(429, "transfer_history_capacity")
             records.remove(old.id); old.file.delete()
@@ -112,7 +150,11 @@ class BridgeTransfers(private val context: Context, private val store: BridgeSto
         admit(size)
         val file = File(root, UUID.randomUUID().toString()).apply { createNewFile() }
         val transfer = Transfer(id, owner, name, mime, size, hash, file, "mac_to_phone")
-        records[id] = transfer; persist(); return info(transfer)
+        records[id] = transfer
+        try { persist() } catch (failure: Exception) {
+            records.remove(id); file.delete(); throw failure
+        }
+        return info(transfer)
     }
     @Synchronized private fun owned(id: String, owner: String): Transfer {
         if (!healthy) throw BridgeFailure(503, "transfer_journal_unavailable")
@@ -157,7 +199,14 @@ class BridgeTransfers(private val context: Context, private val store: BridgeSto
         if (complete) require(bytes == t.size && request.getString("sha256") == t.sha)
         t.remoteBytes = bytes; if (complete) t.status = "downloaded"; persist(); return info(t)
     }
-    @Synchronized fun cancel(id: String, owner: String): JSONObject { owned(id, owner); return cancelLocal(id) }
+    @Synchronized fun cancel(id: String, owner: String): JSONObject {
+        val transfer = owned(id, owner)
+        // A delayed Mac cancellation may arrive after the phone confirmed delivery.
+        if (transfer.direction == "mac_to_phone" && transfer.committed && transfer.status == "received") {
+            throw BridgeFailure(409, "transfer_already_committed")
+        }
+        return cancelLocal(id)
+    }
     @Synchronized fun cancelLocal(id: String): JSONObject {
         val t = records[id] ?: throw BridgeFailure(404, "unknown_transfer")
         t.cancelled.set(true); t.status = "cancelled"; t.file.delete(); t.localBytes = 0; persist()
@@ -218,11 +267,13 @@ class BridgeTransfers(private val context: Context, private val store: BridgeSto
         } finally {
             timeout.cancel(false)
             read.stream.set(null)
-            stagingReads.remove(id)
+            // Cancellation can unlink a file while the provider still holds an
+            // open descriptor. Keep its reservation until the reader has exited.
+            synchronized(this) { stagingReads.remove(id) }
         }
     }
     @Synchronized fun listLocal(): JSONArray { expire(); return JSONArray(records.values.map { info(it).put("owner", it.owner).put("can_cancel", it.status !in listOf("cancelled", "failed")) }) }
-    @Synchronized fun received() = JSONArray(records.values.filter { it.direction == "mac_to_phone" && it.committed && !it.cancelled.get() }.map { info(it) })
+    @Synchronized fun received() = JSONArray(records.values.filter { it.status == "received" && it.committed && !it.cancelled.get() }.map { info(it) })
     @Synchronized internal fun sharedFile(id: String): File {
         expire()
         val t = records[id] ?: throw BridgeFailure(404, "unknown_transfer")

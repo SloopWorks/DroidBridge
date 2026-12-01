@@ -19,10 +19,11 @@ HTTP authentication.
   last_seen_at/audio_route/audio_status/profile. Connected requires a fresh
   authenticated per-trust state heartbeat within15seconds and a running service.
   Service running alone does not mean a paired Mac is connected.
-- `catalogRevisionLocal()` and `catalogLocal()`: selected-trust cached immutable
-  generation and launcher items. Call the generation getter before mapping the
-  catalog again. Cache keys include the base catalog and per-trust selection
-  version; unchanged polling does not serialize/render thousands of rows.
+- `catalogLocal(since:)` returns the selected trust's generation and the rows
+  from that same snapshot. An unchanged generation returns no rows.
+  `catalogLocal()` returns the current rows when a consumer needs a full view.
+  Selection generations include the published package catalog and the exact
+  trust's export preferences. Pages and deltas serialize only the requested rows.
 - `chooseExport(package,selected,trustId) -> String`: persists a phone command and
   returns its request UUID before local selection update. `set_export` and
   `catalog_preferences` include monotonic per-trust selection_revision and origin
@@ -35,8 +36,12 @@ HTTP authentication.
   recipient before reading. `staged_bytes` is local preparation; outgoing
   `accepted_bytes` is independently confirmed remote receipt, initially zero.
 - `transfers.listLocal()/cancelLocal(id)`: states staging/ready/receiving/received/
-  downloaded/cancelled/failed; max2 active,50MiB each,100MiB staged,32 history,
-  30minute expiry. A shared scheduler enforces a 30-second preparation budget:
+  downloaded/cancelled/failed. Limits are two active transfers, 50 MiB per file,
+  100 MiB across retained files and reservations, 32 history entries, and
+  30 minutes of retention. Inbound uploads reserve their declared size, and
+  a provider read retains its reservation until that reader exits. Older
+  journals recover verified files and preserve reservations for work that fits.
+  A shared scheduler enforces a 30-second preparation budget.
   cancellation signals provider query/open and closes the registered stream on a
   bounded background executor. Read/EOF and publication checks refuse timed-out
   partial content. At most two staging reader slots remain admitted until their
@@ -90,6 +95,15 @@ prevents replay after retention. Notification reply/dismiss requires the current
 notification/action generation and current permission. Public notification sharing
 and package filters are per approved trust, separately from Android listener access
 and the phone's global opt-in.
+
+Phones advertising `notification_policy_v1` expose authenticated
+`GET /v1/notification-policy`. The reply carries the exact `device_id` and
+`trust_id`, saved `enabled` and sorted `packages`, their `revision`, and the
+separate `phone_sharing_enabled` and `android_access_granted` observations.
+An empty package list permits all notifications allowed by Android and the
+phone's privacy rules. A new Mac sends `expected_revision` in
+`notification_preferences`; a stale revision requires reloading the policy.
+Earlier Mac clients may continue sending the prior command format.
 
 TLS1.2/1.3 and the QR-conveyed exact DER-leaf fingerprint authenticate the local
 server before any HTTP; no plaintext fallback exists. All HTTP reads have a five-second absolute deadline, JSON262144/header16384 byte

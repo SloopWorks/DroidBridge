@@ -16,7 +16,21 @@ DROIDALLY_VERSION=0.2.0 DROIDALLY_BUILD_NUMBER=10 scripts/package.sh
 ```
 
 Build numbers identify a cohort; increment the example for a new release candidate.
-The packaging script builds/signs the Android release with the persistent local signing identity (or verifies an explicit DROIDALLY_COMPANION_APK), builds release Swift sources and the original DEX icon helper, assembles an app bundle, builds the pinned source ADB runtime and copies it with scrcpy, the exact server JAR, the dedicated audio client and their dynamic library dependencies, rewrites library paths in private build staging before app assembly, ad-hoc signs, and creates a DMG and checksums. Android SDK platform 35/build-tools 35.0.0 and JDK 17 must be present during packaging; AndroidCompanion/build.sh uses the checked-in Gradle wrapper. The icon helper uses the same pinned Android build tools as the integration fixture. No Homebrew or SDK dependency should be required by an installed bundle.
+The [Package check workflow](.github/workflows/package-check.yml) runs Swift,
+Android and release-fixture tests on a clean Apple silicon runner, then
+assembles and verifies the ad-hoc QA archives with usage delivery off.
+The workflow verifies its archives on the runner and leaves distribution to
+the separate Developer ID release process.
+
+The packaging script builds and signs the Android release with the persistent local signing identity or verifies an explicit `DROIDALLY_COMPANION_APK`. It builds the Swift app, DEX icon helper and pinned ADB runtime, then copies the scrcpy client, exact server JAR, audio client and runtime builds into the app. It relocates dynamic libraries in private staging before signing and assembling the DMG and ZIP. Packaging requires Android SDK platform 35, build-tools 35.0.0 and JDK 17. Building the public companion from source also requires SDK platform 36 and uses the checked-in Gradle wrapper. The internal diagnostics variant uses SDK platform 37. The installed bundle includes its runtime tools.
+
+For local QA, point `DROIDALLY_OUTPUT_DIR` at a fresh or empty directory to
+get `DroidAlly.app`, the DMG and ZIP, checksums, and evidence together in that
+directory. Complete development cohorts can be rebuilt in place as one atomic
+exchange. The command prints the location of the retained previous cohort. An
+output directory with pre-existing files outside a managed development cohort
+keeps those files and gets the new development build under
+`adhoc/<version>-<build>/`. Use the exact app path printed by the command.
 
 The nested fallback Player owns a bounded, hash-inventoried copy of its transitive libraries in `Player.app/Contents/lib`. Packaging verifies the Player independently and every Mach-O signature before publishing the bundle; an outer `codesign --deep` result alone is insufficient. `scripts/verify-package.py <app> --signatures-only` repeats these checks without executing bundled code.
 
@@ -44,6 +58,11 @@ export DROIDALLY_DEVELOPMENT_TEAM=2XAXFD3872
 export DROIDALLY_NOTARY_PROFILE='<local Keychain profile name>'
 export DROIDALLY_VERSION=0.2.0
 export DROIDALLY_BUILD_NUMBER='<positive build number>'
+export DROIDALLY_COMPANION_APK='/absolute/path/to/approved-companion.apk'
+export DROIDALLY_ANDROID_RELEASE_VERSION_CODE='<approved Android versionCode>'
+export DROIDALLY_ANDROID_RELEASE_CERT_SHA256='<approved production signing certificate SHA-256>'
+export DROIDALLY_ANDROID_RELEASE_APK_SHA256='<approved APK SHA-256>'
+export DROIDALLY_CORRESPONDING_SOURCES='/absolute/path/to/verified-runtime-sources'
 scripts/package.sh
 ```
 
@@ -54,8 +73,20 @@ candidate before running this lane; verification records may remain untracked.
 The app embeds the frozen source commit before signing. Packaging refuses a
 changed source tree or revision, and release metadata/source archives must match
 that signed identity.
-Successful local checks publish artifacts to `dist/`; they do not upload them.
-`DROIDALLY_OUTPUT_DIR` can isolate a candidate in another local directory.
+Use the previously approved Android signing certificate for upgrade continuity
+and the approved hash for the exact APK selected for this Mac release.
+Packaging checks the APK signature, production package name, versionCode and
+release build type on the same bytes it embeds. The public lane requires this
+input explicitly. The local signing helper is used only by the development lane.
+
+Successful local checks publish one immutable candidate at
+`dist/developer-id/<version>-<build>/`. `DROIDALLY_OUTPUT_DIR` changes the local
+parent directory. Choose a new build number for a new signed candidate. The app,
+DMG, ZIP, standalone companion APK, corresponding-source archive, manifest,
+checksums and verification evidence appear together. The manifest binds the
+read-only mounted DMG and the extracted ZIP to the exact app bundle and verifies
+their signatures and stapled tickets. Use the versioned directory when reviewing
+or publishing assets. The packaging command performs local publication only.
 
 The release lane clones the source-built ADB cohort before signing it and updates
 its hashes and provenance. Use the exact `adb` parent directory recorded in
@@ -64,23 +95,61 @@ packaging corresponding source. Preserve that directory until source delivery is
 verified. The original development ADB cohort remains independently usable.
 
 Retain `release-evidence-*`, `release-manifest.json` and `SHA256SUMS` with the
-candidate. A pending or timed-out notarization request is not acceptance. Inspect
-the retained submission ID and Apple's status before submitting again. A positive
-Developer ID run, installed runtime tests and source review are separate gates;
-an ad-hoc regression does not establish any of them.
+candidate. Packaging prints the private staging directory. After upload, the
+notarization helper records the submission ID and archive SHA-256 in
+`<archive>.notary-submission.json` before waiting for Apple. If observation
+stops, rerun the helper with the same archive, staple target and evidence
+directory. It waits on the saved ID and staples only after Apple accepts it.
+
+```sh
+python3 scripts/release_signing.py notarize --path "$staged_archive" \
+  --staple "$staple_target" --evidence "$release_evidence"
+```
+
+For the app submission, the archive is the staging directory’s
+`notarization.zip` and the target is `cohort/DroidAlly.app`. For the DMG
+submission, use the same staged DMG for both arguments. The evidence
+directory is `cohort/release-evidence-<version>-<build>/`. If upload ended
+before an ID could be recorded, check the upload log and Apple’s notarization
+history before attempting another upload. The helper completes the individual
+artifact step. The remaining packaging, Gatekeeper, installed runtime and
+source checks still determine release acceptance.
+[Apple notarization workflow](https://developer.apple.com/documentation/security/customizing-the-notarization-workflow)
 
 ## Moving from DroidBridge development builds
 
-Stop the old companion service before starting DroidAlly's service. If you are
-retiring the old installation, use its Forget Pairing controls on both devices
-and quit its Mac app and wrappers. The old local services use
-`dev.droidbridge.companion.broker` and `app.droidbridge.availability`. Use the
-old build's uninstall instructions to unload its exact jobs and remove its files.
+DroidAlly installs alongside DroidBridge with a new Mac app identity and
+Android package. It starts with its own settings, permissions and pairing.
 
-Install DroidAlly on both devices and approve a new pairing. The Android package
-change creates a separate installation, and the Mac bundle change uses separate
-settings and permissions. Recreate saved app launchers in DroidAlly. Files you
-saved outside either app's private storage remain at their saved destinations.
+1. Open the old apps while their pairing still works. In Handoff on the Mac and
+   Sharing on Android, save any received files you want to keep to a folder
+   outside the app's private storage. Copy received text and saved Android
+   snippets into a document in another app. Files already saved outside the
+   apps stay at their original destinations.
+2. Stop the DroidBridge connection service on Android before starting the new
+   one. Quit DroidBridge, its generated Mac app launchers and its audio hosts.
+   To stop the old Mac helpers for this login, run these commands in Terminal.
+
+   ```sh
+   launchctl bootout "gui/$(id -u)/dev.droidbridge.companion.broker"
+   launchctl bootout "gui/$(id -u)/app.droidbridge.availability"
+   ```
+
+   If a job is absent, there is nothing to unload. Investigate other errors
+   before continuing. Keep the old apps and their data until you have checked
+   DroidAlly.
+3. Install DroidAlly on both devices. In DroidAlly on Android, start the
+   connection service and choose **Pair a new Mac**. On the Mac, open
+   **Devices → Pair Companion** and approve the matching request on Android.
+   Check that both apps show the connection. Restore your settings manually,
+   review sharing and notification permissions, and recreate the Mac app
+   launchers you still use. Private inbox items, snippets, session history,
+   launcher selections and saved trust remain with the old installation.
+4. When you are ready to retire DroidBridge, use **Forget Pairing on This Mac**
+   in the old Mac app and remove its trust in the old Android app's **Trusted
+   Macs**. Revocation can remove inbox items and staged transfers associated
+   with that trust. Quit the old app again and follow its uninstall guide to
+   remove its exact jobs and files. Keep a shared ADB server running.
 
 ## Uninstall
 
@@ -142,14 +211,14 @@ BUILD_PROVENANCE.json. Packaging verifies each signed binary and exact relative
 load closure, copies those bytes unchanged and verifies them again. The installed
 application and private background services need no Homebrew paths.
 
-For public source delivery, collect the exact installed Homebrew recipes/sources
-with `scripts/collect-corresponding-source.py --runtime <packaged Runtime>`, then
-run `scripts/package-corresponding-source.py --commit <exact candidate> --app
-<packaged app> --output <source archive>`. The latter requires the matching source
-ADB provenance, archives and committed build recipes. Generate release installer
-metadata with `scripts/create-release-manifest.py` only after the actual DMG and
-app have been verified. Preserve separate SHA-256 checksums. A successful source
-packaging script does not replace independent distribution review.
+For public source delivery, collect the exact installed Homebrew recipes and
+sources with `scripts/collect-corresponding-source.py --runtime <packaged Runtime>`.
+The Developer ID lane reads `DROIDALLY_CORRESPONDING_SOURCES` or the default
+`.build/corresponding-source`, builds the matching source archive and checks it
+against the signed app and committed recipes before notarization. When running
+installer verification separately, pass the exact `--app`, `--dmg` and `--zip`
+to `scripts/create-release-manifest.py`. Independent distribution and license
+review remain required.
 
 ### Build the Android companion separately
 
@@ -193,9 +262,10 @@ USB authorizations or wireless-debugging pairings. Revoke those debugging grants
 separately if access is no longer wanted. Do not kill the shared ADB server or
 manually prune runtime generations.
 
-For a public release, publish only the exact reviewed artifact/source cohort,
-with its versioned manifest and checksums. The compiled 0.2 delivery controls pin
-the official `v0.2.0` assets; a missing public asset is shown as unavailable.
+For a public release, publish only the exact reviewed artifact and source cohort,
+including its manifest and checksums. The delivery controls look for the manifest
+of the latest official release, then validate its canonical version and installer
+URL. A missing public asset is shown as unavailable.
 Validate the actual unauthenticated HTTPS download and a fresh installed copy
 before marking delivery accepted. Current publication/install status belongs to
 `verification/companion/RELEASE_CANDIDATE.json`, not this build recipe.

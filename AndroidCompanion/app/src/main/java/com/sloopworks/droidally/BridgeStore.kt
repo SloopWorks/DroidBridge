@@ -1,18 +1,15 @@
 package com.sloopworks.droidally
 
+import android.app.NotificationManager
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
-import android.content.pm.PackageManager
-import android.graphics.Bitmap
-import android.graphics.Canvas
 import android.os.BatteryManager
 import android.os.PowerManager
 import android.provider.Settings
-import android.util.Base64
 import org.json.JSONArray
 import org.json.JSONObject
-import java.io.ByteArrayOutputStream
 import java.io.File
 import java.util.LinkedHashMap
 
@@ -39,7 +36,14 @@ class BridgeStore private constructor(val context: Context) {
     private var pairWindowStart = 0L
     private var pairAttempts = 0
     private val receiptsFile = File(context.filesDir, "command-receipts.json")
-    private data class CatalogView(val generation: String, val items: JSONArray, val source: String, val selection: Long)
+    private data class CatalogView(
+        val generation: String,
+        val source: BridgePackageCatalog.Snapshot,
+        val selection: Long,
+        val excluded: Set<String>
+    ) {
+        fun json(entry: BridgePackageCatalog.Entry) = entry.json(entry.packageName !in excluded)
+    }
     private val catalogViews = LinkedHashMap<String, ArrayDeque<CatalogView>>()
     private val commandReceipts = LinkedHashMap<String, String>()
     private var eventBytes = 0
@@ -100,10 +104,8 @@ class BridgeStore private constructor(val context: Context) {
     @Volatile var running = false
     @Volatile var lastError: String? = null
     val state: JSONObject get() = peerStatus()
-    @Volatile private var apps = JSONArray()
-    @Volatile private var revision = "empty"
-    private val icons = object : LinkedHashMap<String, ByteArray>(128, .75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, ByteArray>?) = size > 128
+    private val packageCatalog = BridgePackageCatalog(context) { revision ->
+        event("catalog_changed", JSONObject().put("revision", revision))
     }
     val deviceId: String = prefs.getString("device_id", null) ?: java.util.UUID.randomUUID().toString().also { prefs.edit().putString("device_id", it).apply() }
     fun setting(name: String, default: Boolean = false) = prefs.getBoolean(name, default)
@@ -159,7 +161,7 @@ class BridgeStore private constructor(val context: Context) {
         return JSONObject().put("pairing_id", id).put("status", "pending").put("expires_at", expiry).put("comparison_code", comparison).put("clock_epoch", epoch).put("expires_uptime_ms", pairingDeadline)
     }
     @Synchronized fun pendingPair(): JSONObject? = pendingPair?.takeIf { pairing() != null && it.optString("status") == "pending" }
-    data class PairApproval(val pairingId: String, val trustId: String, val macName: String)
+    data class PairApproval(val pairingId: String, val trustId: String, val macName: String, val expiresAtMs: Long)
     @Synchronized fun approvePair(expectedPairingId: String): PairApproval {
         val pending = pendingPair ?: throw BridgeFailure(409, "pairing_unavailable")
         if (pending.getString("pairing_id") != expectedPairingId) throw BridgeFailure(409, "pairing_changed")
@@ -169,7 +171,7 @@ class BridgeStore private constructor(val context: Context) {
             pending.put("status", "approved").put("response", credential)
         }
         require(pending.getString("status") == "approved")
-        return PairApproval(expectedPairingId, pending.getJSONObject("response").getString("trust_id"), pending.getString("mac_name"))
+        return PairApproval(expectedPairingId, pending.getJSONObject("response").getString("trust_id"), pending.getString("mac_name"), pairingDeadline)
     }
     @Synchronized fun denyPair() { pendingPair = null; pairingSecret = null }
     @Synchronized fun pollPair(id: String, secret: String): JSONObject {
@@ -206,9 +208,9 @@ class BridgeStore private constructor(val context: Context) {
 
     fun hello(): JSONObject = JSONObject().put("protocol_min", 1).put("protocol_max", 1).put("device_id", deviceId)
         .put("device_name", "${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL}")
-        .put("capabilities", JSONArray(listOf("catalog", "icons", "events", "commands", "sessions", "share", "files", "clipboard", "notifications", "notification_replies", "profiles", "diagnostics", "delivery", "state_heartbeat", "clock_anchor_v1", "notification_scope_v2")))
+        .put("capabilities", JSONArray(listOf("catalog", "icons", "events", "commands", "sessions", "share", "files", "clipboard", "notifications", "notification_replies", "profiles", "diagnostics", "delivery", "state_heartbeat", "clock_anchor_v1", "notification_scope_v2", "notification_policy_v1")))
         .put("server_time", java.time.Instant.now().epochSecond).put("server_uptime_ms", android.os.SystemClock.elapsedRealtime()).put("clock_epoch", epoch)
-        .put("catalog_revision", revision).put("pairing_available", pairing() != null).put("permissions", JSONObject().put("notifications", setting("notifications_enabled").toString()).put("clipboard", setting("clipboard_enabled").toString()))
+        .put("catalog_revision", packageCatalog.snapshot.revision).put("pairing_available", pairing() != null).put("permissions", JSONObject().put("notifications", setting("notifications_enabled").toString()).put("clipboard", setting("clipboard_enabled").toString()))
     fun event(kind: String, payload: JSONObject, recipient: String? = null): Long = appendEvent(kind, payload, recipient, false)
     private fun appendEvent(kind: String, payload: JSONObject, recipient: String?, notificationCleanup: Boolean): Long = synchronized(eventLock) {
         require(payload.toString().toByteArray().size <= 70_000)
@@ -233,7 +235,7 @@ class BridgeStore private constructor(val context: Context) {
         val mismatch = requestedEpoch != null && requestedEpoch != epoch
         val gap = mismatch || (events.firstOrNull()?.getLong("sequence")?.let { after < it - 1 || after > sequence } ?: (after > sequence))
         val selected = JSONArray(); var bytes = 0; var next = if (mismatch) 0 else after
-        val notificationRecord = trustId?.let { trusted().optJSONObject(it) }
+        val notificationRecord by lazy(LazyThreadSafetyMode.NONE) { trustId?.let { trusted().optJSONObject(it) } }
         for (event in events) {
             if (!mismatch && event.getLong("sequence") <= after) continue
             // JSONObject.NULL.optString is the literal "null", not the fallback.
@@ -270,28 +272,67 @@ class BridgeStore private constructor(val context: Context) {
     @Synchronized fun allowNotifications(id: String, allowed: Boolean) {
         val value = trusted(); value.getJSONObject(id).put("notifications", allowed); credentials.write(value.toString()); reconcileNotifications()
     }
+    private data class NotificationPreference(val enabled: Boolean, val packages: List<String>) {
+        // Package names cannot contain line breaks. Bind the comparison to this trust.
+        fun revision(trustId: String) = ProtocolRules.hash(
+            (listOf(trustId, enabled.toString()) + packages).joinToString("\n").toByteArray(Charsets.UTF_8)
+        )
+    }
+    private fun notificationPackages(value: JSONArray): List<String> {
+        require(value.length() <= 256)
+        return (0 until value.length()).map { index ->
+            val name = value.get(index)
+            require(name is String && ProtocolRules.packageName(name))
+            name
+        }.distinct().sorted()
+    }
+    private fun notificationPreference(record: JSONObject): NotificationPreference {
+        val enabled = record.opt("notifications") ?: false
+        val packages = record.opt("notification_packages") ?: JSONArray()
+        if (enabled !is Boolean || packages !is JSONArray) throw BridgeFailure(503, "notification_policy_unavailable")
+        val saved = runCatching { notificationPackages(packages) }
+            .getOrElse { throw BridgeFailure(503, "notification_policy_unavailable") }
+        return NotificationPreference(enabled, saved)
+    }
+    @Synchronized fun notificationPolicy(trustId: String): JSONObject {
+        val record = trusted().optJSONObject(trustId) ?: throw SecurityException("Trust revoked")
+        return notificationPolicy(trustId, notificationPreference(record))
+    }
+    private fun notificationPolicy(trustId: String, preference: NotificationPreference): JSONObject {
+        val listener = ComponentName(context, BridgeNotifications::class.java)
+        val access = context.getSystemService(NotificationManager::class.java).isNotificationListenerAccessGranted(listener)
+        return JSONObject().put("device_id", deviceId).put("trust_id", trustId)
+            .put("enabled", preference.enabled).put("packages", JSONArray(preference.packages))
+            .put("revision", preference.revision(trustId))
+            .put("phone_sharing_enabled", setting("notifications_enabled"))
+            .put("android_access_granted", access)
+    }
     private fun removeExposure(key: String, exposure: NotificationExposure, recipients: Set<String>, liveTrusts: Set<String>) {
         for (trust in recipients) {
             if (trust in exposure.delivered && trust in liveTrusts) appendEvent("notification_removed", JSONObject().put("notification_key", key), trust, true)
             exposure.recipients.remove(trust); exposure.delivered.remove(trust)
         }
     }
-    @Synchronized fun publishNotification(key: String, packageName: String, payload: JSONObject?) {
+    @Synchronized internal fun publishNotification(key: String, packageName: String, prepare: () -> JSONObject): Boolean {
         require(key.matches(Regex("[a-f0-9]{64}")))
-        if (payload != null) require(ProtocolRules.packageName(packageName))
+        require(ProtocolRules.packageName(packageName))
         val previous = notificationExposure[key]
+        if (!setting("notifications_enabled") && previous == null) return false
         val records = trusted(); val liveTrusts = records.keys().asSequence().toSet()
-        val recipients = if (payload == null) emptySet() else liveTrusts.filter { allowsNotifications(records.optJSONObject(it), packageName) }.toSet()
+        val recipients = liveTrusts.filter { allowsNotifications(records.optJSONObject(it), packageName) }.toSet()
         if (previous != null) removeExposure(key, previous, previous.recipients.toSet() - recipients, liveTrusts)
-        if (recipients.isEmpty()) { notificationExposure.remove(key); BridgeNotifications.forgetAction(key); return }
-        require(payload != null && payload.getString("notification_key") == key && payload.getString("package_name") == packageName)
+        if (recipients.isEmpty()) { notificationExposure.remove(key); BridgeNotifications.forgetAction(key); return false }
+        // Keep audience, action generation and content admission under the Store monitor.
+        val payload = prepare()
+        require(payload.getString("notification_key") == key && payload.getString("package_name") == packageName)
         val actionId = payload.getString("action_id"); require(ProtocolRules.identifier(actionId))
-        if (previous == null && notificationExposure.size >= 256) {
+        if (previous == null && notificationExposure.size >= BridgeNotifications.MAX_EXPOSURES) {
             val oldest = notificationExposure.entries.first()
             removeExposure(oldest.key, oldest.value, oldest.value.recipients.toSet(), liveTrusts); notificationExposure.remove(oldest.key); BridgeNotifications.forgetAction(oldest.key)
         }
         notificationExposure[key] = NotificationExposure(packageName, actionId, recipients.toMutableSet(), previous?.delivered?.intersect(recipients)?.toMutableSet() ?: mutableSetOf())
         recipients.forEach { event("notification_posted", payload, it) }
+        return true
     }
     @Synchronized fun removeNotification(key: String) {
         val previous = notificationExposure.remove(key) ?: return
@@ -299,11 +340,13 @@ class BridgeStore private constructor(val context: Context) {
         BridgeNotifications.forgetAction(key)
     }
     @Synchronized fun clearNotificationExposure() {
+        if (notificationExposure.isEmpty()) return
         val previous = notificationExposure.toMap(); notificationExposure.clear()
         val liveTrusts = trusted().keys().asSequence().toSet()
         previous.forEach { (key, value) -> removeExposure(key, value, value.recipients.toSet(), liveTrusts); BridgeNotifications.forgetAction(key) }
     }
     @Synchronized private fun reconcileNotifications() {
+        if (notificationExposure.isEmpty()) return
         val records = trusted(); val liveTrusts = records.keys().asSequence().toSet()
         for ((key, exposure) in notificationExposure.toMap()) {
             val removed = exposure.recipients.filter { !allowsNotifications(records.optJSONObject(it), exposure.packageName) }.toSet()
@@ -311,33 +354,27 @@ class BridgeStore private constructor(val context: Context) {
             if (exposure.recipients.isEmpty()) { notificationExposure.remove(key); BridgeNotifications.forgetAction(key) }
         }
     }
-    @Synchronized fun hasNotificationAudience(packageName: String): Boolean {
+    // null permits any eligible package. An empty set skips the Android snapshot.
+    // Each publication still verifies current trust and policy before reading content.
+    @Synchronized internal fun notificationReplayPackages(): Set<String>? {
+        if (!setting("notifications_enabled")) return emptySet()
         val records = trusted()
-        return records.keys().asSequence().any { allowsNotifications(records.optJSONObject(it), packageName) }
+        val packages = mutableSetOf<String>()
+        for (id in records.keys()) {
+            val record = records.optJSONObject(id) ?: continue
+            if (!allowsNotifications(record)) continue
+            val selected = record.optJSONArray("notification_packages") ?: return null
+            if (selected.length() == 0) return null
+            for (index in 0 until selected.length()) packages.add(selected.getString(index))
+        }
+        return packages
     }
     private fun notificationActionAllowed(trust: String, key: String, actionId: String): Boolean {
         val exposure = notificationExposure[key] ?: return false
         return trust in exposure.recipients && exposure.actionId == actionId && notificationsAllowed(trust, exposure.packageName)
     }
-    @Synchronized fun refreshCatalog() {
-        val pm = context.packageManager
-        val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
-        val records = pm.queryIntentActivities(intent, PackageManager.ResolveInfoFlags.of(0)).groupBy { it.activityInfo.packageName }
-            .toSortedMap().entries.take(4096).map { (pkg, candidates) ->
-                val activity = candidates.minBy { it.activityInfo.name }
-                val drawable = activity.loadIcon(pm)
-                val bitmap = Bitmap.createBitmap(128, 128, Bitmap.Config.ARGB_8888)
-                drawable.setBounds(0, 0, 128, 128); drawable.draw(Canvas(bitmap))
-                val output = ByteArrayOutputStream(); bitmap.compress(Bitmap.CompressFormat.PNG, 100, output); bitmap.recycle()
-                val data = output.toByteArray(); val hash = ProtocolRules.hash(data)
-                synchronized(icons) { icons[hash] = data }
-                JSONObject().put("package_name", pkg).put("label", ProtocolRules.catalogLabel(activity.loadLabel(pm).toString()))
-                    .put("activity_name", activity.activityInfo.name).put("icon_sha256", hash).put("export_to_mac", true).put("version_code", pm.getPackageInfo(pkg, 0).longVersionCode).put("launchable", true)
-            }
-        val json = JSONArray(records); val next = ProtocolRules.hash(json.toString().toByteArray())
-        apps = json
-        if (next != revision) { revision = next; event("catalog_changed", JSONObject().put("revision", revision)) }
-    }
+    fun requestCatalogRefresh(packageName: String? = null) = packageCatalog.requestRefresh(packageName)
+    fun refreshCatalog() = packageCatalog.refresh()
     private fun repairExportIntents(trustId: String) {
         var current = prefs.getLong("selection_revision_$trustId", 0)
         val excluded = (prefs.getStringSet("excluded_$trustId", emptySet()) ?: emptySet()).toMutableSet()
@@ -354,40 +391,48 @@ class BridgeStore private constructor(val context: Context) {
         val key = trustId ?: "unpaired"
         val selection = if (trustId == null) 0 else prefs.getLong("selection_revision_$trustId", 0)
         val history = catalogViews.getOrPut(key) { ArrayDeque() }
-        history.lastOrNull()?.takeIf { it.source == revision && it.selection == selection }?.let { return it }
-        val excluded = if (trustId == null) emptySet() else prefs.getStringSet("excluded_$trustId", emptySet()) ?: emptySet()
-        val generation = ProtocolRules.hash((revision + ":" + key + ":" + selection).toByteArray())
-        val items = JSONArray((0 until apps.length()).map { i ->
-            // Keep the complete activity identity in private apps for icon lookup.
-            // Oversized/invalid optional wire metadata is omitted, never truncated.
-            JSONObject(apps.getJSONObject(i).toString()).apply {
-                if (ProtocolRules.catalogActivityName(optString("activity_name")) == null) remove("activity_name")
-                put("export_to_mac", getString("package_name") !in excluded)
-            }
-        })
-        val view = CatalogView(generation, items, revision, selection); history.addLast(view)
+        val source = packageCatalog.snapshot
+        history.lastOrNull()?.takeIf { it.source === source && it.selection == selection }?.let { return it }
+        val excluded = if (trustId == null) emptySet() else prefs.getStringSet("excluded_$trustId", emptySet())?.toSet().orEmpty()
+        val generation = ProtocolRules.hash((source.revision + ":" + key + ":" + selection).toByteArray())
+        val view = CatalogView(generation, source, selection, excluded); history.addLast(view)
         while (history.size > 2) history.removeFirst()
         while (catalogViews.size > 9) catalogViews.remove(catalogViews.keys.first())
         return view
     }
-    @Synchronized fun catalog(cursor: String, limit: Int, trustId: String? = selectedTrust()): JSONObject {
+    fun catalog(cursor: String, limit: Int, trustId: String? = selectedTrust()): JSONObject {
         val snapshot = catalogView(trustId); val parts = cursor.split(':')
         if (cursor.isNotEmpty() && (parts.size != 2 || parts[0] != snapshot.generation)) throw BridgeFailure(409, "stale_cursor")
         val offset = if (cursor.isEmpty()) 0 else parts[1].toInt()
-        require(offset >= 0 && offset <= snapshot.items.length() && limit in 1..64)
+        val entries = snapshot.source.entries
+        require(offset >= 0 && offset <= entries.size && limit in 1..64)
         val values = JSONArray()
-        for (i in offset until minOf(offset + limit, snapshot.items.length())) values.put(snapshot.items.getJSONObject(i))
-        return JSONObject().put("generation", snapshot.generation).put("items", values).put("next_cursor", if (offset + limit < snapshot.items.length()) "${snapshot.generation}:${offset + limit}" else JSONObject.NULL)
+        for (i in offset until minOf(offset + limit, entries.size)) values.put(snapshot.json(entries[i]))
+        return JSONObject().put("generation", snapshot.generation).put("items", values).put("next_cursor", if (offset + limit < entries.size) "${snapshot.generation}:${offset + limit}" else JSONObject.NULL)
     }
-    @Synchronized fun catalogChanges(after: String, trustId: String? = selectedTrust()): JSONObject {
-        val currentView = catalogView(trustId)
+    fun catalogChanges(after: String, trustId: String? = selectedTrust()): JSONObject {
+        val (currentView, oldView) = synchronized(this) {
+            catalogView(trustId) to catalogViews[trustId ?: "unpaired"]?.firstOrNull { it.generation == after }
+        }
         if (after == currentView.generation) return JSONObject().put("generation", currentView.generation).put("items", JSONArray()).put("deleted", JSONArray())
-        val oldView = catalogViews[trustId ?: "unpaired"]?.firstOrNull { it.generation == after } ?: throw BridgeFailure(409, "stale_cursor")
-        fun mapped(array: JSONArray) = (0 until array.length()).associate { array.getJSONObject(it).getString("package_name") to array.getJSONObject(it) }
-        val old = mapped(oldView.items); val current = mapped(currentView.items)
-        val changed = current.values.filter { old[it.getString("package_name")]?.toString() != it.toString() }; val deleted = old.keys - current.keys
-        if (changed.size + deleted.size > 64) throw BridgeFailure(409, "stale_cursor")
-        return JSONObject().put("generation", currentView.generation).put("items", JSONArray(changed)).put("deleted", JSONArray(deleted.toList()))
+        oldView ?: throw BridgeFailure(409, "stale_cursor")
+        val old = oldView.source.byPackage
+        val current = currentView.source.byPackage
+        val deleted = old.keys - current.keys
+        if (deleted.size > 64) throw BridgeFailure(409, "stale_cursor")
+        val changed = JSONArray()
+        for ((pkg, entry) in current) {
+            val before = old[pkg]
+            if (before == entry && (pkg in oldView.excluded) == (pkg in currentView.excluded)) continue
+            // Activity names outside the bounded wire representation still define
+            // local icon lookup, but don't cause a redundant network delta.
+            val row = currentView.json(entry)
+            if (before == null || row.toString() != oldView.json(before).toString()) {
+                if (changed.length() + deleted.size >= 64) throw BridgeFailure(409, "stale_cursor")
+                changed.put(row)
+            }
+        }
+        return JSONObject().put("generation", currentView.generation).put("items", changed).put("deleted", JSONArray(deleted.toList()))
     }
     private fun savePhoneCommands() { phoneJournal.write(JSONArray(outcomes.values.toList()).toString()) }
     @Synchronized fun phoneCommand(kind: String, payload: JSONObject, recipientTrustId: String? = null): String {
@@ -590,8 +635,11 @@ class BridgeStore private constructor(val context: Context) {
         if (snapshot != null) { result.put("last_seen_at", snapshot.getString("last_seen_at")); listOf("audio_route", "audio_status", "profile").forEach { key -> if (snapshot.has(key)) result.put(key, snapshot.get(key)) } }
         return result
     }
-    fun catalogLocal(): JSONArray = catalogView(selectedTrust()).items
-    fun catalogRevisionLocal(): String = catalogView(selectedTrust()).generation
+    fun catalogLocal(): JSONArray = catalogView(selectedTrust()).let { JSONArray(it.source.entries.map(it::json)) }
+    fun catalogLocal(since: String): Pair<String, JSONArray?> {
+        val view = catalogView(selectedTrust())
+        return view.generation to if (view.generation == since) null else JSONArray(view.source.entries.map(view::json))
+    }
     @Synchronized fun chooseExport(pkg: String, enabled: Boolean, trustId: String = selectedTrust() ?: throw IllegalArgumentException("Choose a trusted Mac")): String {
         require(ProtocolRules.packageName(pkg) && trusted().has(trustId))
         val revision = prefs.getLong("selection_revision_$trustId", 0) + 1
@@ -611,23 +659,7 @@ class BridgeStore private constructor(val context: Context) {
         event("catalog_preferences", result, trustId)
         return result
     }
-    fun icon(hash: String): ByteArray? {
-        require(hash.matches(Regex("[a-f0-9]{64}")))
-        synchronized(icons) { icons[hash]?.let { return it } }
-        // The bounded memory cache may evict an icon; recreate only the exact catalog-bound drawable.
-        val records = apps
-        for (i in 0 until records.length()) {
-            val app = records.getJSONObject(i)
-            if (app.getString("icon_sha256") == hash) {
-                val drawable = context.packageManager.getActivityIcon(android.content.ComponentName(app.getString("package_name"), app.getString("activity_name")))
-                val bitmap = Bitmap.createBitmap(128, 128, Bitmap.Config.ARGB_8888)
-                drawable.setBounds(0, 0, 128, 128); drawable.draw(Canvas(bitmap))
-                val output = ByteArrayOutputStream(); bitmap.compress(Bitmap.CompressFormat.PNG, 100, output); bitmap.recycle()
-                return output.toByteArray().takeIf { ProtocolRules.hash(it) == hash }
-            }
-        }
-        return null
-    }
+    fun icon(hash: String): ByteArray? = packageCatalog.icon(hash)
     private fun expireReceived() {
         val now = java.time.Instant.now()
         received.entries.removeAll { (_, item) -> runCatching { java.time.Instant.parse(item.getString("created_at")).isBefore(now.minusSeconds(1800)) }.getOrDefault(true) }
@@ -680,11 +712,28 @@ class BridgeStore private constructor(val context: Context) {
         val now = java.time.Instant.now()
         val nowUptime = android.os.SystemClock.elapsedRealtime()
         require(kind in listOf("clipboard_text", "share_text", "share_url", "notification_reply", "dismiss_notification", "set_profile", "set_export", "notification_preferences", "ping"))
+        var notificationChange: NotificationPreference? = null
         when (kind) {
             "set_profile" -> require(payload.getString("profile") in listOf("balanced", "responsive", "battery"))
             "notification_reply" -> { val text = payload.get("text"); require(text is String && text.length <= 4096 && text.toByteArray(Charsets.UTF_8).size in 1..4096) }
             "set_export" -> { require(ProtocolRules.packageName(payload.getString("package_name"))); require(payload.get("selected") is Boolean) }
-            "notification_preferences" -> { require(payload.get("enabled") is Boolean); val packages = payload.getJSONArray("packages"); require(packages.length() <= 256); for (i in 0 until packages.length()) require(ProtocolRules.packageName(packages.getString(i))); if (payload.getBoolean("enabled")) require(setting("notifications_enabled")) { "Enable notification sharing on phone" } }
+            "notification_preferences" -> {
+                val enabled = payload.get("enabled")
+                require(enabled is Boolean)
+                notificationChange = NotificationPreference(enabled, notificationPackages(payload.getJSONArray("packages")))
+                if (payload.has("expected_revision")) {
+                    val expected = payload.get("expected_revision")
+                    require(expected is String && expected.matches(Regex("[a-f0-9]{64}")))
+                    val record = trusted().optJSONObject(trustId) ?: throw SecurityException("Trust revoked")
+                    if (expected != notificationPreference(record).revision(trustId)) {
+                        throw BridgeFailure(409, "notification_policy_changed")
+                    }
+                }
+                if (enabled && !setting("notifications_enabled")) {
+                    if (payload.has("expected_revision")) throw BridgeFailure(409, "notification_sharing_off")
+                    throw IllegalArgumentException("Enable notification sharing on phone")
+                }
+            }
         }
         val stale = commandReceipts.filterValues { runCatching { receiptIsStale(JSONObject(it), nowUptime) }.getOrDefault(false) }.keys
         stale.forEach { commandReceipts.remove(it) }
@@ -704,7 +753,15 @@ class BridgeStore private constructor(val context: Context) {
             "notification_reply" -> { require(notificationActionAllowed(trustId, payload.getString("notification_key"), payload.getString("action_id"))); BridgeNotifications.reply(context, payload.getString("notification_key"), payload.getString("action_id"), payload.getString("text")) }
             "dismiss_notification" -> { require(notificationActionAllowed(trustId, payload.getString("notification_key"), payload.getString("action_id"))); BridgeNotifications.dismiss(payload.getString("notification_key"), payload.getString("action_id")) }
             "set_profile" -> profile(payload.getString("profile"))
-            "notification_preferences" -> { val value = trusted(); value.getJSONObject(trustId).put("notifications", payload.getBoolean("enabled")).put("notification_packages", payload.getJSONArray("packages")); credentials.write(value.toString()); reconcileNotifications() }
+            "notification_preferences" -> {
+                val change = checkNotNull(notificationChange)
+                val value = trusted()
+                value.getJSONObject(trustId).put("notifications", change.enabled)
+                    .put("notification_packages", JSONArray(change.packages))
+                credentials.write(value.toString())
+                reconcileNotifications()
+                if (payload.has("expected_revision")) effectResult.put("revision", change.revision(trustId))
+            }
             "set_export" -> { effectResult = applyExportLocal(payload.getString("package_name"), payload.getBoolean("selected"), trustId, id) }
         }
         receipt.put("status", "applied").put("result", effectResult); commandReceipts[id] = receipt.toString(); persistReceipts()

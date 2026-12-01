@@ -1,6 +1,7 @@
 import AppKit
 import DroidAllyCore
 import DroidAllyStreaming
+import UserNotifications
 
 /// Shipping AppKit screens with an anonymous in-process NSXPC peer. No ADB,
 /// launch agent, phone credential, user's clipboard or persistent policy writes.
@@ -21,6 +22,10 @@ private final class FixtureBroker: NSObject, NSXPCListenerDelegate, CompanionBro
     private var renamed = false
     private var activeTrustID = "9bf0e385-15bd-4d61-9650-26221a8af695"
     private var notificationChoices: [Bool] = []
+    private var notificationPolicies: [String: (enabled: Bool, packages: [String])] = [:]
+    private var badNotificationReceipt = false
+    private var nextNotificationReadDelay: TimeInterval = 0
+    private var notificationPolicyAvailable = true
     private var notificationOriginTrust: String? = "9bf0e385-15bd-4d61-9650-26221a8af695"
     private var registrationFailures = 0
     private var queuedCommands: [[String: CompanionJSON]] = []
@@ -37,6 +42,20 @@ private final class FixtureBroker: NSObject, NSXPCListenerDelegate, CompanionBro
     func omitNotificationTrust() { lock.lock(); notificationOriginTrust = nil; lock.unlock() }
     func setTrustID(_ id: String) { lock.lock(); activeTrustID = id; lock.unlock() }
     func notificationRequests() -> [Bool] { lock.lock(); defer { lock.unlock() }; return notificationChoices }
+    func setNotificationPolicy(enabled: Bool, packages: [String]) {
+        lock.lock(); defer { lock.unlock() }
+        notificationPolicies[activeTrustID] = (enabled, packages.sorted())
+    }
+    func corruptNextNotificationReceipt() { lock.lock(); badNotificationReceipt = true; lock.unlock() }
+    func delayNextNotificationRead(_ delay: TimeInterval) { lock.lock(); nextNotificationReadDelay = delay; lock.unlock() }
+    func setNotificationPolicyAvailable(_ available: Bool) { lock.lock(); notificationPolicyAvailable = available; lock.unlock() }
+    private func currentNotificationPolicy() -> [String: CompanionJSON] {
+        let preference = notificationPolicies[activeTrustID] ?? (enabled: false, packages: [])
+        let fields = [activeTrustID, String(preference.enabled)] + preference.packages
+        return ["device_id": .string(device), "trust_id": .string(activeTrustID), "enabled": .bool(preference.enabled),
+                "packages": .array(preference.packages.map(CompanionJSON.string)), "revision": .string(CompanionClient.sha256(Data(fields.joined(separator: "\n").utf8))),
+                "phone_sharing_enabled": .bool(true), "android_access_granted": .bool(true)]
+    }
     func failRegistrations(_ count: Int) { lock.lock(); registrationFailures = count; lock.unlock() }
     func enqueue(_ command: [String: CompanionJSON], admission: String = "accepted", executionGranted: Bool = true) { lock.lock(); queuedCommands.append(command); let id = command["id"]!.string!; admissionStatuses[id] = admission; admissionGrants[id] = executionGranted; lock.unlock() }
     func admissionCalled(_ id: String) -> Bool { lock.lock(); defer { lock.unlock() }; return admissionCalls.contains(id) }
@@ -55,9 +74,26 @@ private final class FixtureBroker: NSObject, NSXPCListenerDelegate, CompanionBro
             let p = input.payload
             var data: [String: CompanionJSON] = [:]
             switch input.operation {
+            case "notification_policy_get":
+                guard p["expected_trust_id"]?.string == activeTrustID else { throw CompanionBoundaryError("trust_superseded", "Exact original trust required") }
+                data = currentNotificationPolicy()
+                let delay = nextNotificationReadDelay; nextNotificationReadDelay = 0
+                if delay > 0 { lock.unlock(); Thread.sleep(forTimeInterval: delay); lock.lock() }
             case "notification_preferences":
                 guard p["expected_trust_id"]?.string == activeTrustID else { throw CompanionBoundaryError("trust_superseded", "Exact original trust required") }
-                notificationChoices.append(p["payload"]?.object?["enabled"]?.bool == true); data = ["status": .string("applied")]
+                let requested = p["payload"]?.object ?? [:]
+                guard requested["expected_revision"] == currentNotificationPolicy()["revision"] else {
+                    throw CompanionBoundaryError("notification_policy_changed", "The phone's saved settings changed")
+                }
+                let enabled = requested["enabled"]?.bool == true
+                notificationChoices.append(enabled)
+                if badNotificationReceipt {
+                    badNotificationReceipt = false
+                    data = ["status": .string("applied"), "request_id": .string(UUID().uuidString), "result": .object(currentNotificationPolicy())]
+                } else {
+                    notificationPolicies[activeTrustID] = (enabled, requested["packages"]?.array?.compactMap(\.string).sorted() ?? [])
+                    data = ["status": .string("applied"), "request_id": .string(input.requestID.uuidString), "result": .object(currentNotificationPolicy())]
+                }
             case "session_publish":
                 guard p["command_protocol"]?.number == 2 else { throw CompanionBoundaryError("legacy_host", "Current adapter must advertise command execution protocol2") }
             case "command_poll": data = ["commands": .array(queuedCommands.isEmpty ? [] : [.object(queuedCommands.removeFirst())])]
@@ -74,7 +110,9 @@ private final class FixtureBroker: NSObject, NSXPCListenerDelegate, CompanionBro
             case "status":
                 let delay = nextStatusDelay; nextStatusDelay = 0
                 if delay > 0 { lock.unlock(); Thread.sleep(forTimeInterval: delay); lock.lock() }
-                data = ["devices": .array([.object(["device_id": .string(device), "device_name": .string("QA Phone with a Long Readable Name"), "serial": .string("qa-companion-ui"), "aliases": .array([.string("qa-companion-ui")]), "connected": .bool(companionConnected), "paired": .bool(true), "profile": .string("balanced"), "capabilities": .array(["catalog", "icons", "share", "clipboard", "notifications", "notification_scope_v2", "profiles"].map(CompanionJSON.string))])]), "sessions": .array([.object(["session_id": .string("6803ee5e-496c-413e-ac22-e740b23043eb"), "device_id": .string(device), "label": .string("Independent wrapper fixture"), "backend": .string("native"), "phase": .string("running")])])]
+                let capabilities = ["catalog", "icons", "share", "clipboard", "notifications", "notification_scope_v2", "profiles"] +
+                    (notificationPolicyAvailable ? [CompanionNotificationPolicy.capability] : [])
+                data = ["devices": .array([.object(["device_id": .string(device), "device_name": .string("QA Phone with a Long Readable Name"), "serial": .string("qa-companion-ui"), "aliases": .array([.string("qa-companion-ui")]), "connected": .bool(companionConnected), "paired": .bool(true), "profile": .string("balanced"), "capabilities": .array(capabilities.map(CompanionJSON.string))])]), "sessions": .array([.object(["session_id": .string("6803ee5e-496c-413e-ac22-e740b23043eb"), "device_id": .string(device), "label": .string("Independent wrapper fixture"), "backend": .string("native"), "phase": .string("running")])])]
             case "export_selection_get": data = ["selection": .object([:])]
             case "recover_pairing":
                 guard p["device_id"]?.string == device else { throw CompanionBoundaryError("invalid_recovery", "Recovery must target the exact pending phone") }
@@ -119,8 +157,15 @@ private final class FixtureBroker: NSObject, NSXPCListenerDelegate, CompanionBro
 
 @main struct VerifyCompanionGUI {
     @MainActor static func main() {
-        NSApplication.shared.setActivationPolicy(.regular); NSApplication.shared.finishLaunching()
-        Task { @MainActor in do { try await run(); print("PASS: companion native UI, bounded catalog, action receipt and file transfer fixtures"); fflush(stdout); exit(0) } catch { fputs("FAIL: companion GUI \(error)\n", stderr); exit(1) } }
+        let policyOnly = ProcessInfo.processInfo.arguments.contains("--notification-policy-only")
+        NSApplication.shared.setActivationPolicy(policyOnly ? .accessory : .regular); NSApplication.shared.finishLaunching()
+        Task { @MainActor in do {
+            try await run()
+            if policyOnly { print("PASS: phone notification settings read-back, draft isolation and exact receipt UI") }
+            else if ProcessInfo.processInfo.arguments.contains("--notification-permission-only") { print("PASS: Mac notification permission UI, failures, retries and lifecycle fences") }
+            else { print("PASS: companion native UI, bounded catalog, action receipt and file transfer fixtures") }
+            fflush(stdout); exit(0)
+        } catch { fputs("FAIL: companion GUI \(error)\n", stderr); exit(1) } }
         NSApplication.shared.run()
     }
     static func require(_ value: Bool, _ message: String) throws { if !value { throw BridgeError.message(message) } }
@@ -136,6 +181,13 @@ private final class FixtureBroker: NSObject, NSXPCListenerDelegate, CompanionBro
     @MainActor static func run() async throws {
         let output = URL(fileURLWithPath: ProcessInfo.processInfo.environment["DROIDALLY_GUI_EVIDENCE"] ?? URL(fileURLWithPath: FileManager.default.currentDirectoryPath).appendingPathComponent("verification/companion/macos-ui").path)
         try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
+        if ProcessInfo.processInfo.arguments.contains("--notification-policy-only") {
+            try await verifyNotificationSharingPolicy(output: output)
+            return
+        }
+        try await verifyMacNotificationPermission(output: output)
+        if ProcessInfo.processInfo.arguments.contains("--notification-permission-only") { return }
+        try await verifyNotificationSharingPolicy(output: output)
         let peer = FixtureBroker(), listener = NSXPCListener.anonymous(); listener.delegate = peer; listener.resume(); defer { listener.invalidate() }
         let broker = CompanionBrokerIPCClient(endpoint: listener.endpoint, nonce: "fixture-nonce")
         let launcher = LauncherController(); launcher.onboardingPending = true
@@ -214,35 +266,36 @@ private final class FixtureBroker: NSObject, NSXPCListenerDelegate, CompanionBro
         stop.performClick(nil); try await wait { peer.operations.contains("command_status") }
         try require(peer.operations.contains("host_command"), "Stop did not dispatch to broker-local exact-owner command")
         let transfer = CompanionTransfers(broker: broker)
+        let transferPhone = try XCT(adapter.devices.first { $0.id == peer.device }, "Paired fixture phone missing")
         let source = output.appendingPathComponent(".fixture-source"), saved = output.appendingPathComponent(".fixture-received"), pendingSaved = output.appendingPathComponent(".fixture-confirmation-pending")
         defer { try? FileManager.default.removeItem(at: source); try? FileManager.default.removeItem(at: saved); try? FileManager.default.removeItem(at: pendingSaved) }
         let fixture = Data((0..<160_123).map { UInt8($0 % 251) }); try fixture.write(to: source)
         transfer.send(source, device: peer.device); try await wait { !transfer.running }
         try require(transfer.message.contains("received and verified"), "Upload did not confirm actual final hash: \(transfer.message)")
-        transfer.receive(["transfer_id": .string(UUID().uuidString), "size": .number(Double(fixture.count)), "sha256": .string(CompanionClient.sha256(fixture))], destination: saved, device: peer.device)
+        transfer.receive(["transfer_id": .string(UUID().uuidString), "size": .number(Double(fixture.count)), "sha256": .string(CompanionClient.sha256(fixture))], destination: saved, phone: transferPhone)
         try await wait { !transfer.running }; try require((try? Data(contentsOf: saved)) == fixture, "Downloaded fixture bytes differ")
         try require(transfer.message.contains("SHA-256 verification"), "Download incorrectly reported completion")
         try require(transfer.savedDestination == saved && !transfer.confirmationPending, "Verified saved destination was not retained for explicit reveal")
         peer.failNextDownloadReceipt()
-        transfer.receive(["transfer_id": .string(UUID().uuidString), "size": .number(Double(fixture.count)), "sha256": .string(CompanionClient.sha256(fixture))], destination: pendingSaved, device: peer.device)
+        transfer.receive(["transfer_id": .string(UUID().uuidString), "size": .number(Double(fixture.count)), "sha256": .string(CompanionClient.sha256(fixture))], destination: pendingSaved, phone: transferPhone)
         try await wait { !transfer.running }
         try require(transfer.confirmationPending && transfer.savedDestination == pendingSaved && transfer.message.contains("Phone confirmation is pending"), "Confirmation refusal hid the already verified saved file")
         try require((try? Data(contentsOf: pendingSaved)) == fixture, "Confirmation refusal damaged the published bytes")
         let downloadsBeforeRetry = peer.count("transfer_download")
-        transfer.retryConfirmation(); try await wait { !transfer.running }
+        transfer.retryConfirmation(for: transferPhone); try await wait { !transfer.running }
         let receiptIDs = peer.receiptIDs()
         try require(!transfer.confirmationPending && transfer.message.contains("previously saved file") && receiptIDs.count == 3 && receiptIDs[1] == receiptIDs[2], "Confirmation retry did not reuse the exact receipt identity")
         try require(peer.count("transfer_download") == downloadsBeforeRetry && transfer.savedDestination == pendingSaved && (try? Data(contentsOf: pendingSaved)) == fixture, "Confirmation retry redownloaded or changed the saved destination")
         let recoveryEvidence: [String: Any] = ["passed": true, "scope": "Shipping CompanionTransfers controller over anonymous NSXPC fixture; system Save dialog, Finder selection and live-phone transport are separate checks", "verified_bytes": fixture.count, "saved_destination_retained": true, "retained_during_confirmation_refusal": true, "same_receipt_identity_on_retry": true, "no_redownload_on_retry": true]
         try JSONSerialization.data(withJSONObject: recoveryEvidence, options: [.prettyPrinted, .sortedKeys]).write(to: output.appendingPathComponent("verified-file-recovery.json"))
-        let wireless = CompanionWirelessSetup(tools: Toolchain()); wireless.showWindow(nil)
+        let wireless = CompanionWirelessSetup(tools: Toolchain(), usbDevice: nil); wireless.showWindow(nil)
         let wirelessWindow = try XCT(wireless.window, "Wireless setup missing"), wirelessContent = try XCT(wireless.window?.contentView, "Wireless content missing")
         wirelessWindow.setContentSize(NSSize(width: 500, height: 380))
         let pair = try XCT(descendants(wirelessContent).compactMap { $0 as? NSButton }.first { $0.title == "Pair" }, "Native ADB pairing action missing")
         pair.performClick(nil); wirelessContent.layoutSubtreeIfNeeded(); try capture(wirelessContent, to: output.appendingPathComponent("wireless-narrow-validation.png"))
         try require(descendants(wirelessContent).compactMap { $0 as? NSScrollView }.contains { $0.hasVerticalScroller }, "Wireless setup cannot scroll its long explanations")
         wireless.close()
-        let scanner = CompanionPairingScanner(); scanner.showWindow(nil); scanner.window?.setContentSize(NSSize(width: 480, height: 380))
+        let scanner = CompanionPairingScanner(serial: "qa-companion-ui"); scanner.showWindow(nil); scanner.window?.setContentSize(NSSize(width: 480, height: 380))
         let scannerContent = try XCT(scanner.window?.contentView, "Scanner missing")
         let use = try XCT(descendants(scannerContent).compactMap { $0 as? NSButton }.first { $0.title == "Use Pairing Link" }, "Manual pairing alternate missing")
         use.performClick(nil); scannerContent.layoutSubtreeIfNeeded(); try capture(scannerContent, to: output.appendingPathComponent("scanner-narrow-validation.png"))
@@ -293,138 +346,6 @@ private final class FixtureBroker: NSObject, NSXPCListenerDelegate, CompanionBro
         try require(peer.acknowledgment(wrongBootID)?["result"]?.object?["code"]?.string == "command_expired" && launcher.sessions.isEmpty, "A deadline from another boot caused an effect")
         try JSONEncoder().encode([expiredID, completedID, validID, wrongBootID].compactMap(peer.acknowledgment)).write(to: output.appendingPathComponent("adapter-admission-receipts.json"))
         window.makeKeyAndOrderFront(nil); adapter.catalogVisibilityChanged()
-        // A native permission sheet can suspend indefinitely. Exercise the
-        // shipping controller with a deferred authorization callback and real
-        // anonymous NSXPC, without requesting any OS permission in this fixture.
-        var authorization: CheckedContinuation<Bool, Error>?
-        let permissionController = CompanionWindowController(adapter: adapter, authorizeNotifications: {
-            try await withCheckedThrowingContinuation { authorization = $0 }
-        })
-        let permissionWindowContent = try XCT(permissionController.window?.contentView, "Notification controller missing")
-        let permissionTabs = try XCT(descendants(permissionWindowContent).compactMap { $0 as? NSTabView }.first, "Notification tabs missing")
-        permissionTabs.selectTabViewItem(at: 4)
-        let permissionContent = try XCT(permissionTabs.tabViewItems[4].view, "Notification content missing")
-        let mirror = try XCT(descendants(permissionContent).compactMap { $0 as? NSButton }.first { $0.title == "Mirror permitted phone notifications" }, "Notification opt-in missing")
-        let applyNotifications = try XCT(descendants(permissionContent).compactMap { $0 as? NSButton }.first { $0.title == "Apply Notification Filters" }, "Notification apply missing")
-        let notificationBefore = peer.notificationRequests().count
-        mirror.performClick(nil); try await wait { authorization != nil }
-        mirror.performClick(nil) // Supersede while the first authorization awaits.
-        authorization?.resume(returning: true); authorization = nil
-        try await Task.sleep(nanoseconds: 150_000_000)
-        try require(peer.notificationRequests().count == notificationBefore, "Late permission approval sent a superseded enabled preference")
-        applyNotifications.performClick(nil)
-        try await wait { peer.notificationRequests().count == notificationBefore + 1 }
-        try require(peer.notificationRequests().last == false, "Explicit retry did not apply the current disabled choice")
-        mirror.performClick(nil); try await wait { authorization != nil }
-        peer.setTrustID(UUID().uuidString.lowercased()); try await adapter.refreshStatus()
-        authorization?.resume(returning: true); authorization = nil
-        try await Task.sleep(nanoseconds: 150_000_000)
-        try require(peer.notificationRequests().count == notificationBefore + 1, "Late approval crossed a replaced phone trust identity")
-        mirror.state = .off; mirror.performClick(nil); try await wait { authorization != nil }
-        let notificationFilter = try XCT(descendants(permissionContent).compactMap { $0 as? NSTextField }.first { $0.accessibilityLabel() == "Advanced notification package allowlist" }, "Notification filter missing")
-        notificationFilter.stringValue = "invalid package"
-        permissionController.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification, object: notificationFilter))
-        authorization?.resume(returning: true); authorization = nil
-        try await Task.sleep(nanoseconds: 150_000_000)
-        try require(peer.notificationRequests().count == notificationBefore + 1, "Invalid edited allowlist resurrected a prior all-app preference")
-        notificationFilter.stringValue = ""
-        mirror.state = .off; mirror.performClick(nil); try await wait { authorization != nil }
-        permissionController.showWindow(nil); permissionController.window?.performClose(nil)
-        permissionController.showWindow(nil) // Reopening must not revive the old intent.
-        authorization?.resume(returning: true); authorization = nil
-        try await Task.sleep(nanoseconds: 150_000_000)
-        try require(peer.notificationRequests().count == notificationBefore + 1, "Red-close/reopen revived a pending notification authorization")
-        // A stopped controller must never publish a preference after its sheet
-        // finishes, even when the OS callback does not honor task cancellation.
-        mirror.state = .off; mirror.performClick(nil); try await wait { authorization != nil }
-        permissionController.shutdown(); authorization?.resume(returning: true); authorization = nil
-        try await Task.sleep(nanoseconds: 150_000_000)
-        try require(peer.notificationRequests().count == notificationBefore + 1, "A shutdown controller published a late notification preference")
-        permissionController.window?.orderOut(nil)
-        let deniedController = CompanionWindowController(adapter: adapter, authorizeNotifications: { false })
-        let deniedTabs = try XCT(descendants(try XCT(deniedController.window?.contentView, "Denied controller missing")).compactMap { $0 as? NSTabView }.first, "Denied tabs missing")
-        deniedTabs.selectTabViewItem(at: 4)
-        let deniedMirror = try XCT(descendants(try XCT(deniedTabs.tabViewItems[4].view, "Denied notification content missing")).compactMap { $0 as? NSButton }.first { $0.title == "Mirror permitted phone notifications" }, "Denied opt-in missing")
-        deniedMirror.performClick(nil); try await wait { peer.notificationRequests().count == notificationBefore + 2 }
-        try require(peer.notificationRequests().last == true, "Denied banner permission incorrectly disabled the explicitly requested in-app notification list")
-        deniedController.shutdown(); deniedController.window?.orderOut(nil)
-        // Actual macOS Denied may throw from requestAuthorization. Continue
-        // in-app preferences only after an independently read Denied status.
-        var deniedStatus: CheckedContinuation<Bool, Never>?
-        let throwingController = CompanionWindowController(adapter: adapter, authorizeNotifications: {
-            throw CompanionBoundaryError("os_denied", "Notifications are not allowed for this application")
-        }, notificationsDenied: { await withCheckedContinuation { deniedStatus = $0 } })
-        let throwingRoot = try XCT(throwingController.window?.contentView, "Denied-throws window content missing")
-        let throwingTabs = try XCT(descendants(throwingRoot).compactMap { $0 as? NSTabView }.first, "Denied-throws tabs missing")
-        throwingTabs.selectTabViewItem(at: 4)
-        let throwingAlerts = try XCT(throwingTabs.tabViewItems[4].view, "Denied-throws alerts content missing")
-        let throwingMirror = try XCT(descendants(throwingAlerts).compactMap { $0 as? NSButton }.first { $0.title == "Mirror permitted phone notifications" }, "Denied-throws opt-in missing")
-        let throwingBefore = peer.notificationRequests().count
-        throwingMirror.performClick(nil); try await wait { deniedStatus != nil }
-        deniedStatus?.resume(returning: true); deniedStatus = nil
-        try await wait { peer.notificationRequests().count == throwingBefore + 1 }
-        try require(peer.notificationRequests().last == true, "Thrown Denied blocked explicit in-app sharing")
-        throwingMirror.state = .off; throwingMirror.performClick(nil); try await wait { deniedStatus != nil }
-        throwingController.showWindow(nil); throwingController.window?.performClose(nil)
-        deniedStatus?.resume(returning: true); deniedStatus = nil
-        try await Task.sleep(nanoseconds: 100_000_000)
-        try require(peer.notificationRequests().count == throwingBefore + 1, "Late Denied read crossed window close")
-        throwingController.showWindow(nil); throwingMirror.state = .off; throwingMirror.performClick(nil); try await wait { deniedStatus != nil }
-        peer.setTrustID(UUID().uuidString.lowercased()); try await adapter.refreshStatus()
-        deniedStatus?.resume(returning: true); deniedStatus = nil
-        try await Task.sleep(nanoseconds: 100_000_000)
-        try require(peer.notificationRequests().count == throwingBefore + 1, "Late Denied read crossed trust replacement")
-        throwingMirror.state = .off; throwingMirror.performClick(nil); try await wait { deniedStatus != nil }
-        deniedStatus?.resume(returning: false); deniedStatus = nil
-        try await Task.sleep(nanoseconds: 100_000_000)
-        try require(peer.notificationRequests().count == throwingBefore + 1, "Non-Denied authorization error was silently accepted")
-        throwingMirror.state = .off; throwingMirror.performClick(nil); try await wait { deniedStatus != nil }
-        let throwingFilter = try XCT(descendants(throwingAlerts).compactMap { $0 as? NSTextField }.first { $0.accessibilityLabel() == "Advanced notification package allowlist" }, "Denied-throws filter missing")
-        throwingFilter.stringValue = "invalid edited package"
-        throwingController.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification, object: throwingFilter))
-        deniedStatus?.resume(returning: true); deniedStatus = nil
-        try await Task.sleep(nanoseconds: 100_000_000)
-        try require(peer.notificationRequests().count == throwingBefore + 1, "Late Denied read overwrote an edited invalid filter")
-        throwingController.shutdown(); throwingController.window?.orderOut(nil)
-        var settingsContinuation: CheckedContinuation<Bool, Never>?
-        var postContinuation: CheckedContinuation<Void, Error>?
-        var postedIdentifiers: [String] = [], removedIdentifiers: [String] = []
-        let bannerController = CompanionWindowController(adapter: adapter, authorizeNotifications: { false }, notificationsAuthorized: {
-            await withCheckedContinuation { settingsContinuation = $0 }
-        }, postNotification: { request in
-            postedIdentifiers.append(request.identifier)
-            try await withCheckedThrowingContinuation { postContinuation = $0 }
-        }, removeNotifications: { removedIdentifiers += $0 })
-        let bannerTabs = try XCT(descendants(try XCT(bannerController.window?.contentView, "Banner controller missing")).compactMap { $0 as? NSTabView }.first, "Banner tabs missing")
-        bannerTabs.selectTabViewItem(at: 4)
-        let bannerMirror = try XCT(descendants(try XCT(bannerTabs.tabViewItems[4].view, "Banner content missing")).compactMap { $0 as? NSButton }.first { $0.title == "Mirror permitted phone notifications" }, "Banner opt-in missing")
-        peer.captureNotificationTrust(); await bannerController.loadInbox(force: true)
-        bannerMirror.state = .on
-        let staleSettings = Task { await bannerController.showNotifications() }
-        try await wait { settingsContinuation != nil }; bannerMirror.state = .off
-        settingsContinuation?.resume(returning: true); settingsContinuation = nil; await staleSettings.value
-        try require(postedIdentifiers.isEmpty, "Late settings callback posted a banner after opt-out")
-        bannerMirror.state = .on
-        let staleAdd = Task { await bannerController.showNotifications() }
-        try await wait { settingsContinuation != nil }; settingsContinuation?.resume(returning: true); settingsContinuation = nil
-        try await wait { postContinuation != nil }
-        bannerController.showWindow(nil); bannerController.window?.performClose(nil); bannerController.showWindow(nil)
-        postContinuation?.resume(); postContinuation = nil; await staleAdd.value
-        try require(postedIdentifiers.count == 1 && removedIdentifiers == postedIdentifiers, "A banner completing after close/reopen was not retracted by its exact identifier")
-        let staleTrust = Task { await bannerController.showNotifications() }
-        try await wait { settingsContinuation != nil }; peer.setTrustID(UUID().uuidString.lowercased()); try await adapter.refreshStatus()
-        settingsContinuation?.resume(returning: true); settingsContinuation = nil; await staleTrust.value
-        try require(postedIdentifiers.count == 1, "A late notification-settings callback crossed a replaced trust")
-        try require(bannerMirror.state == .off, "Trust replacement did not reset local banner opt-in")
-        let historicalContent = try XCT(bannerTabs.tabViewItems[4].view, "Historical content missing")
-        try require(!descendants(historicalContent).compactMap { $0 as? NSButton }.contains { $0.title == "Dismiss on Phone" || $0.title == "Reply…" }, "Old-trust inbox row retained phone actions")
-        peer.omitNotificationTrust(); await bannerController.loadInbox(force: true)
-        bannerMirror.state = .on
-        let missingOrigin = Task { await bannerController.showNotifications() }
-        try await wait { settingsContinuation != nil }; settingsContinuation?.resume(returning: true); settingsContinuation = nil; await missingOrigin.value
-        try require(postedIdentifiers.count == 1, "An originless historical inbox row posted a banner")
-        bannerController.shutdown(); bannerController.window?.orderOut(nil)
-        try JSONSerialization.data(withJSONObject: ["passed": true, "scope": "Shipping AppKit controller + deferred authorization/settings/add seams + anonymous NSXPC; no OS permission requested", "superseded_approval_no_rpc": true, "explicit_off_retry_applied": true, "replaced_trust_no_rpc": true, "invalid_edited_allowlist_no_rpc": true, "red_close_reopen_no_rpc": true, "shutdown_late_approval_no_rpc": true, "denied_banners_preserve_explicit_in_app_list": true, "late_settings_opt_out_no_banner": true, "late_add_close_reopen_exact_retraction": true, "late_settings_replaced_trust_no_banner": true], options: [.prettyPrinted, .sortedKeys]).write(to: output.appendingPathComponent("notification-authorization-fences.json"))
         await adapter.shutdown(); window.orderOut(nil); launcher.window?.orderOut(nil)
         // Model the installed reconnect race with an authorized current ADB
         // device and a stale disconnected broker cache. No real Android effect
@@ -464,6 +385,223 @@ private final class FixtureBroker: NSObject, NSXPCListenerDelegate, CompanionBro
         try JSONSerialization.data(withJSONObject: ["passed": true, "scope": "Shipping adapter over anonymous NSXPC with authorized ADB fixture; no installed transport claim", "stale_cache_refreshed_once_before_effect": true, "still_disconnected_zero_effects": true, "expired_during_refresh_zero_effects": true, "shutdown_during_refresh_zero_effects": true], options: [.prettyPrinted, .sortedKeys]).write(to: output.appendingPathComponent("reconnect-command-cache.json"))
         let result: [String: Any] = ["passed": true, "scope": "Shipping AppKit + anonymous NSXPC fixture; no Android or installed-app acceptance", "surfaces": 8, "catalog_count": 1000, "local_search": true, "exact_owner_command_route": true, "explicit_pending_pairing_recovery": true, "registration_transient_retry": true, "registration_exhaustion_attempts": 8, "registration_result_survives_status_read": true, "post_readiness_admission_refused_without_session": true, "chunked_file_roundtrip_bytes": fixture.count, "sha256_match": true, "camera_capture_verified": false, "phone_pairing_verified": false, "physical_focus_verified": false, "clipboard_read": false, "setup_narrow_validation_scroll": true, "captures": captures + ["wireless-narrow-validation.png", "scanner-narrow-validation.png"]]
         try JSONSerialization.data(withJSONObject: result, options: [.prettyPrinted, .sortedKeys]).write(to: output.appendingPathComponent("results.json"))
+    }
+    @MainActor static func verifyNotificationSharingPolicy(output: URL) async throws {
+        let peer = FixtureBroker()
+        peer.setNotificationPolicy(enabled: true, packages: ["com.sloopworks.droidally.fixture"])
+        let listener = NSXPCListener.anonymous()
+        listener.delegate = peer
+        listener.resume()
+        defer { listener.invalidate() }
+        let broker = CompanionBrokerIPCClient(endpoint: listener.endpoint, nonce: "fixture-nonce")
+        let launcher = LauncherController()
+        launcher.onboardingPending = true
+        let adapter = CompanionDesktopAdapter(launcher: launcher, broker: broker)
+        try await adapter.refreshStatus()
+        var macPermissionRequests = 0, macPermissionGranted = false, posted: [String] = []
+        let controller = CompanionWindowController(adapter: adapter, embedded: true, authorizeNotifications: {
+            macPermissionRequests += 1
+            return false
+        }, notificationsAuthorized: { macPermissionGranted }, postNotification: { posted.append($0.identifier) }, removeNotifications: { _ in })
+        let host = NSWindow(contentRect: .init(x: -5000, y: -5000, width: 900, height: 700),
+                            styleMask: [.titled], backing: .buffered, defer: false)
+        host.setFrameOrigin(.init(x: -5000, y: -5000))
+        host.alphaValue = 0
+        host.contentView = controller.embeddedView(for: .notifications)
+        host.orderBack(nil)
+        defer { controller.shutdown(); host.orderOut(nil) }
+        let serial = "qa-companion-ui"
+        controller.setHostContext(window: host, activePage: .notifications, selectedSerial: serial)
+        let content = try XCT(host.contentView, "Notification content missing")
+        try await wait {
+            descendants(content).compactMap { $0 as? NSButton }
+                .contains { $0.title == "Mirror permitted phone notifications" && $0.isEnabled }
+        }
+        let buttons = descendants(content).compactMap { $0 as? NSButton }
+        let mirror = try XCT(buttons.first { $0.title == "Mirror permitted phone notifications" }, "Notification switch missing")
+        let apply = try XCT(buttons.first { $0.title == "Apply Notification Settings" }, "Notification apply missing")
+        let reload = try XCT(buttons.first { $0.title == "Reload Saved Settings" }, "Notification reload missing")
+        let discard = try XCT(buttons.first { $0.title == "Discard Changes" }, "Notification discard missing")
+        let fields = descendants(content).compactMap { $0 as? NSTextField }
+        let status = try XCT(fields.first { $0.accessibilityLabel() == "Saved phone notification settings" }, "Saved policy status missing")
+        let filter = try XCT(fields.first { $0.accessibilityLabel() == "Advanced notification package allowlist" }, "Notification package field missing")
+        let table = try XCT(descendants(content).compactMap { $0 as? NSTableView }.first { $0.accessibilityLabel() == "Apps permitted to mirror notifications" }, "Notification app filter table missing")
+        func edit(_ packages: String) {
+            filter.stringValue = packages
+            controller.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification, object: filter))
+        }
+        try require(mirror.state == .on && filter.stringValue == "com.sloopworks.droidally.fixture" && !apply.isEnabled && peer.notificationRequests().isEmpty, "Opening the page did not restore its saved phone policy as read-only")
+        let decoder = JSONDecoder(); decoder.keyDecodingStrategy = .convertFromSnakeCase
+        let app = try decoder.decode(CompanionApp.self, from: Data(#"{"package_name":"dev.example.checkbox","label":"Checkbox app"}"#.utf8))
+        let phone = try XCT(adapter.devices.first, "No fixture trust")
+        controller.acceptCatalog(.init(generation: "fixture", apps: [app], selection: [:]), phone: phone, complete: true)
+        edit("dev.example.manual, com.sloopworks.droidally.fixture")
+        let cell = try XCT(controller.tableView(table, viewFor: table.tableColumns.first, row: 0), "App checkbox row missing")
+        let checkbox = try XCT(descendants(cell).compactMap { $0 as? NSButton }.first, "App checkbox missing")
+        checkbox.performClick(nil)
+        try require(Set(filter.stringValue.components(separatedBy: ", ")) == ["dev.example.manual", "com.sloopworks.droidally.fixture", "dev.example.checkbox"], "Using a checkbox discarded the manually entered package filter")
+        mirror.performClick(nil)
+        try require(apply.isEnabled && status.stringValue.contains("Sharing on") && peer.notificationRequests().isEmpty, "An unsaved switch changed or appeared to change the saved policy")
+        await controller.loadInbox(force: true)
+        macPermissionGranted = true
+        await controller.showNotifications()
+        try require(posted.count == 1, "The unapplied draft affected banner delivery")
+        macPermissionGranted = false
+        apply.performClick(nil)
+        try await wait { status.stringValue.contains("Changes saved on the phone") }
+        try require(peer.notificationRequests() == [false] && mirror.state == .off && !apply.isEnabled && macPermissionRequests == 0, "Applying phone settings did not confirm the exact choice independently of Mac permission")
+        mirror.performClick(nil)
+        peer.corruptNextNotificationReceipt()
+        apply.performClick(nil)
+        try await wait { status.stringValue.contains("Sharing off") && status.stringValue.contains("Couldn’t confirm the save") }
+        try require(apply.isEnabled && mirror.state == .on && macPermissionRequests == 0, "Rejected receipt acquired applied state or lost the draft")
+        edit("invalid package")
+        try require(!apply.isEnabled && status.stringValue.contains("valid Android package names"), "Invalid package input had no recovery")
+        edit("dev.example.pending")
+        peer.setNotificationPolicy(enabled: true, packages: ["dev.example.phone"])
+        apply.performClick(nil)
+        try await wait { status.stringValue.contains("The phone changed") && discard.isEnabled }
+        try require(!apply.isEnabled && filter.stringValue == "dev.example.pending", "A stale request overwrote newer phone settings or lost the user's draft")
+        discard.performClick(nil)
+        try require(filter.stringValue == "dev.example.phone" && mirror.state == .on && !apply.isEnabled, "Discard did not restore the newer saved policy")
+        controller.hostWindowClosed()
+        controller.setHostContext(window: host, activePage: .notifications, selectedSerial: serial)
+        try await wait { mirror.isEnabled && filter.stringValue == "dev.example.phone" }
+        let priorReads = peer.count("notification_policy_get")
+        peer.delayNextNotificationRead(0.3)
+        reload.performClick(nil)
+        try await wait { peer.count("notification_policy_get") > priorReads }
+        peer.setTrustID(UUID().uuidString.lowercased())
+        peer.setNotificationPolicy(enabled: false, packages: ["dev.example.replacement"])
+        try await adapter.refreshStatus()
+        try await wait { mirror.isEnabled && filter.stringValue == "dev.example.replacement" }
+        try await Task.sleep(nanoseconds: 400_000_000)
+        try require(mirror.state == .off && filter.stringValue == "dev.example.replacement", "An old trust's delayed read crossed the replacement")
+        peer.setConnected(false); try await adapter.refreshStatus()
+        try require(!mirror.isEnabled && !apply.isEnabled && status.stringValue.contains("Reconnect"), "Offline editing had no recovery")
+        peer.setConnected(true); peer.setNotificationPolicyAvailable(false); try await adapter.refreshStatus()
+        try require(!mirror.isEnabled && !apply.isEnabled && status.stringValue.contains("Update Android Companion"), "An older companion allowed an unverified edit")
+        try require(macPermissionRequests == 0, "Phone settings asked for macOS notification permission")
+        let evidence = ["saved_policy_read": true, "checkbox_and_manual_merge": true, "draft_does_not_gate_banners": true, "exact_ack_only": true,
+                        "conflict_recovers_without_overwrite": true, "reopen_reloads": true, "replacement_fence": true, "legacy_offline_guidance": true,
+                        "no_mac_permission_request": true]
+        try JSONEncoder().encode(evidence).write(to: output.appendingPathComponent("notification-policy-ui.json"))
+    }
+    @MainActor static func verifyMacNotificationPermission(output: URL) async throws {
+        var snapshot = MacNotificationPermissionSnapshot(authorization: .denied)
+        var readCount = 0, requestCount = 0, openCount = 0
+        var opens = true, readFails = false, requestFails = false, denyOnFailure = false
+        let pane = MacNotificationPermissionView(readSettings: {
+            readCount += 1
+            if readFails { throw BridgeError.message("Fixture read failure") }
+            return snapshot
+        }, requestAuthorization: {
+            requestCount += 1
+            if requestFails {
+                if denyOnFailure { snapshot = .init(authorization: .denied) }
+                throw BridgeError.message("Fixture authorization failure")
+            }
+            snapshot = .init(authorization: .authorized)
+            return true
+        }, openSettings: { openCount += 1; return opens })
+        defer { pane.shutdown() }
+        let fields = descendants(pane).compactMap { $0 as? NSTextField }
+        let status = try XCT(fields.first { $0.accessibilityLabel() == "Mac notification permission status" }, "Mac status missing")
+        let buttons = descendants(pane).compactMap { $0 as? NSButton }
+        let check = try XCT(buttons.first { $0.title == "Check Mac Notification Permission" }, "Mac check missing")
+        let allow = try XCT(buttons.first { $0.title == "Allow Mac Notifications…" }, "Mac request missing")
+        let settings = try XCT(buttons.first { $0.title == "Open Mac Notification Settings…" }, "Mac settings missing")
+        let host = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 420, height: 350), styleMask: [.titled], backing: .buffered, defer: false)
+        host.title = "Notification permission fixture"; host.contentView = NSView()
+        host.contentView!.addSubview(pane); pane.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([pane.leadingAnchor.constraint(equalTo: host.contentView!.leadingAnchor, constant: 18), pane.trailingAnchor.constraint(equalTo: host.contentView!.trailingAnchor, constant: -18), pane.topAnchor.constraint(equalTo: host.contentView!.topAnchor, constant: 18)])
+        host.orderFront(nil); defer { host.orderOut(nil) }
+        pane.setActive(true)
+        try await wait { status.stringValue.contains("Denied") }
+        try require(allow.isHidden && requestCount == 0, "Viewing permission requested authorization or offered another denied prompt")
+        check.performClick(nil)
+        try require(status.stringValue == "Checking Mac notification permission…" && !check.isEnabled, "Checking has no immediate feedback")
+        try await wait { check.isEnabled && status.stringValue.contains("Denied") }
+        try require(status.stringValue.contains("Last checked:"), "Completed permission check lacks a visible receipt")
+        try require(requestCount == 0, "Checking requested authorization")
+        host.contentView!.layoutSubtreeIfNeeded()
+        let statusFrame = status.convert(status.bounds, to: host.contentView), checkFrame = check.convert(check.bounds, to: host.contentView)
+        print("Permission fixture geometry: content=\(host.contentView!.bounds), pane=\(pane.frame), status=\(statusFrame), check=\(checkFrame)")
+        try require(statusFrame.minY >= checkFrame.maxY && host.contentView!.bounds.contains(statusFrame), "Permission result is not visible above its control at narrow width")
+        settings.performClick(nil)
+        try require(openCount == 1 && status.stringValue.contains("Opened System Settings") && requestCount == 0, "Settings did not provide directions or changed permission")
+        snapshot = .init(authorization: .authorized, alerts: .disabled, style: .none)
+        NotificationCenter.default.post(name: NSApplication.didBecomeActiveNotification, object: NSApplication.shared)
+        try await wait { status.stringValue.contains("banners and alerts are off") }
+        try require(requestCount == 0, "Returning from Settings requested authorization")
+        opens = false; settings.performClick(nil)
+        try require(status.stringValue.contains("Couldn’t open") && status.stringValue.contains("manually"), "Settings open failure lacks recovery")
+        readFails = true; check.performClick(nil)
+        try await wait { check.isEnabled && status.stringValue.contains("Couldn’t check") }
+        readFails = false; snapshot = .init(authorization: .notDetermined); check.performClick(nil)
+        try await wait { !allow.isHidden && allow.isEnabled }
+        try require(requestCount == 0, "Not-requested check prompted without explicit action")
+        requestFails = true; allow.performClick(nil)
+        try await wait { allow.isEnabled && status.stringValue.contains("Couldn’t request") }
+        requestFails = false; allow.performClick(nil)
+        try await wait { check.isEnabled && allow.isHidden && status.stringValue.contains("Mac notifications: Allowed.") }
+        try require(requestCount == 2, "Explicit authorization action was not exactly once per click")
+        snapshot = .init(authorization: .notDetermined); check.performClick(nil)
+        try await wait { !allow.isHidden && allow.isEnabled }
+        requestFails = true; denyOnFailure = true; allow.performClick(nil)
+        try await wait { check.isEnabled && allow.isHidden && status.stringValue.contains("Denied") }
+        for (authorization, expected) in [(UNAuthorizationStatus.provisional, "Delivered quietly")] {
+            snapshot = .init(authorization: authorization); check.performClick(nil)
+            try await wait { check.isEnabled && status.stringValue.contains(expected) }
+        }
+        let readsBeforeLeaving = readCount
+        pane.setActive(false)
+        NotificationCenter.default.post(name: NSApplication.didBecomeActiveNotification, object: NSApplication.shared)
+        await Task.yield()
+        try require(readCount == readsBeforeLeaving, "Hidden permission pane performed an activation read")
+
+        var pendingReads: [CheckedContinuation<MacNotificationPermissionSnapshot, Error>] = []
+        let delayed = MacNotificationPermissionView(readSettings: {
+            try await withCheckedThrowingContinuation { pendingReads.append($0) }
+        }, openSettings: { false }, readTimeout: 80_000_000)
+        defer { delayed.shutdown() }
+        let delayedStatus = try XCT(descendants(delayed).compactMap { $0 as? NSTextField }.first { $0.accessibilityLabel() == "Mac notification permission status" }, "Delayed status missing")
+        let delayedCheck = try XCT(descendants(delayed).compactMap { $0 as? NSButton }.first { $0.title == check.title }, "Delayed check missing")
+        delayed.setActive(true)
+        try await wait { pendingReads.count == 1 && delayedStatus.stringValue.contains("timed out") }
+        try require(delayedCheck.isEnabled, "Timed-out read cannot be retried")
+        delayedCheck.performClick(nil); try await wait { pendingReads.count == 2 }
+        pendingReads[1].resume(returning: .init(authorization: .denied))
+        try await wait { delayedStatus.stringValue.contains("Denied") }
+        pendingReads[0].resume(returning: .init(authorization: .authorized)); await Task.yield()
+        try require(delayedStatus.stringValue.contains("Denied"), "Late timed-out read overwrote a newer result")
+        delayedCheck.performClick(nil); try await wait { pendingReads.count == 3 }
+        delayed.setActive(false)
+        pendingReads[2].resume(returning: .init(authorization: .authorized)); await Task.yield()
+        try require(!delayedStatus.stringValue.contains("Allowed"), "Closed pane accepted a late permission result")
+        delayed.setActive(true); try await wait { pendingReads.count == 4 }
+        delayed.shutdown()
+        let stoppedStatus = delayedStatus.stringValue
+        pendingReads[3].resume(returning: .init(authorization: .authorized)); await Task.yield()
+        try require(delayedStatus.stringValue == stoppedStatus, "Shutdown accepted a late permission result")
+        var permissionReply: CheckedContinuation<Bool, Error>?
+        var authorizationReads = 0
+        let pendingAuthorization = MacNotificationPermissionView(readSettings: {
+            authorizationReads += 1; return .init(authorization: .notDetermined)
+        }, requestAuthorization: {
+            try await withCheckedThrowingContinuation { permissionReply = $0 }
+        })
+        defer { pendingAuthorization.shutdown() }
+        let pendingAllow = try XCT(descendants(pendingAuthorization).compactMap { $0 as? NSButton }.first { $0.title == allow.title }, "Deferred Allow missing")
+        pendingAuthorization.setActive(true); try await wait { !pendingAllow.isHidden }
+        pendingAllow.performClick(nil); try await wait { permissionReply != nil }
+        try require(!pendingAllow.isEnabled, "Pending system prompt allows a duplicate request")
+        pendingAuthorization.setActive(false)
+        permissionReply!.resume(returning: true); await Task.yield()
+        pendingAuthorization.shutdown()
+        try require(authorizationReads == 1, "Late authorization started a read after leaving the page")
+        let evidence: [String: Any] = ["passed": true, "scope": "Shipping AppKit permission view with injected OS boundaries; no OS permission changed", "check_never_requests": true, "immediate_visible_feedback": true, "denied_has_settings_recovery": true, "settings_failure_recovery": true, "refresh_on_return": true, "allowed_without_banners": true, "explicit_authorization_only": true, "read_and_request_errors": true, "timeout_retry_and_stale_result_fences": true, "hidden_and_shutdown_fences": true, "late_authorization_fenced": true]
+        try JSONSerialization.data(withJSONObject: evidence, options: [.prettyPrinted, .sortedKeys]).write(to: output.appendingPathComponent("mac-notification-permission.json"))
     }
     static func XCT<T>(_ value: T?, _ message: String) throws -> T { guard let value else { throw BridgeError.message(message) }; return value }
 }

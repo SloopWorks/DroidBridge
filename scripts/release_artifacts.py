@@ -1,0 +1,311 @@
+#!/usr/bin/env python3
+"""Validate release inputs and publish a complete local artifact directory."""
+import argparse
+from contextlib import contextmanager
+import ctypes
+import fcntl
+import hashlib
+import json
+import os
+from pathlib import Path, PurePosixPath
+import plistlib
+import re
+import shutil
+import stat
+import subprocess
+import sys
+import tempfile
+import zipfile
+
+from release_signing import RELEASE_TEAM_ID, digest, run
+
+APP_NAME = 'DroidAlly.app'
+COMPANION_PACKAGE = 'com.sloopworks.droidally'
+RELEASE_VERSION_PATTERN = r'(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)'
+MAX_INSTALLER_BYTES = 268_435_456
+ADHOC_MARKER = '.droidally-adhoc-cohort.json'
+
+
+def companion_approval(environ=None):
+    env = os.environ if environ is None else environ
+    if not env.get('DROIDALLY_COMPANION_APK'):
+        raise ValueError('Developer ID packaging requires an approved DROIDALLY_COMPANION_APK')
+    fields = {'version_code': ('DROIDALLY_ANDROID_RELEASE_VERSION_CODE', r'[1-9][0-9]{0,9}'),
+              'certificate_sha256': ('DROIDALLY_ANDROID_RELEASE_CERT_SHA256', r'[a-fA-F0-9]{64}'),
+              'apk_sha256': ('DROIDALLY_ANDROID_RELEASE_APK_SHA256', r'[a-fA-F0-9]{64}')}
+    approved = {}
+    for field, (setting, pattern) in fields.items():
+        value = env.get(setting, '')
+        if not re.fullmatch(pattern, value):
+            raise ValueError(f'Developer ID packaging requires the approved value of {setting}')
+        approved[field] = value.lower()
+    return approved
+
+
+def verify_companion_apk(apk, build_tools, approval=None):
+    apk_hash = digest(apk)
+    if approval is not None and apk_hash != approval['apk_sha256']:
+        raise ValueError('Companion APK does not match the approved APK SHA-256')
+    signature_options = ['--print-certs', '--verbose'] if approval is not None else []
+    signing = run([build_tools / 'apksigner', 'verify', *signature_options, apk])
+    if approval is not None:
+        certificates = re.findall(r'^Signer #\d+ certificate SHA-256 digest: ([a-fA-F0-9]{64})$',
+                                  signing, re.MULTILINE)
+        if [cert.lower() for cert in certificates] != [approval['certificate_sha256']]:
+            raise ValueError('Companion APK signature does not match the approved production certificate')
+    badging = run([build_tools / 'aapt', 'dump', 'badging', apk])
+    package = re.search(r"^package: name='([^']+)' versionCode='([0-9]+)' versionName='([^']*)'",
+                        badging, re.MULTILINE)
+    if package is None or package[1] != COMPANION_PACKAGE:
+        raise ValueError(f'Companion APK must use the production package {COMPANION_PACKAGE}')
+    if approval is not None and package[2] != approval['version_code']:
+        raise ValueError('Companion APK versionCode does not match the approved release')
+    if re.search(r'^application-debuggable(?:\s|$)', badging, re.MULTILINE):
+        raise ValueError('Companion APK must be a non-debuggable release build')
+    return {**(approval or {}), 'apk_sha256': apk_hash, 'package': package[1],
+            'version_code': package[2], 'version_name': package[3]}
+
+
+def app_inventory(app):
+    if app.is_symlink() or not app.is_dir():
+        raise ValueError(f'Expected a real {APP_NAME} directory')
+    app = app.resolve(strict=True)
+    inventory = {}
+    for entry in sorted(app.rglob('*')):
+        name = entry.relative_to(app).as_posix()
+        mode = entry.lstat().st_mode
+        if stat.S_ISLNK(mode):
+            target = os.readlink(entry)
+            if os.path.isabs(target) or not entry.resolve(strict=True).is_relative_to(app):
+                raise ValueError(f'Bundle symlink leaves the app: {name}')
+            identity = ('link', target)
+        elif stat.S_ISREG(mode):
+            # Compare launch permissions and bytes regardless of mount UID/GID.
+            identity = ('file', stat.S_IMODE(mode), entry.stat().st_size, digest(entry))
+        elif stat.S_ISDIR(mode):
+            identity = ('directory',)
+        else:
+            raise ValueError(f'Unsupported app bundle entry: {name}')
+        inventory[name] = identity
+    return inventory
+
+
+def inventory_digest(inventory):
+    return hashlib.sha256(json.dumps(inventory, sort_keys=True).encode()).hexdigest()
+
+
+def validate_zip_layout(archive, inventory):
+    # ditto restores AppleDouble metadata during extraction. Admit only files
+    # corresponding to the expected app, with its exact relative link targets.
+    with zipfile.ZipFile(archive) as zipped:
+        expected = {f'{APP_NAME}/{name}': value for name, value in inventory.items()}
+        expected[APP_NAME] = ('directory',)
+        seen = set()
+        for member in zipped.infolist():
+            name = member.filename.removesuffix('/')
+            if name in seen or PurePosixPath(name).as_posix() != name:
+                raise ValueError('ZIP contains a noncanonical or duplicate entry')
+            seen.add(name)
+            mode = member.external_attr >> 16
+            if name.startswith('__MACOSX/') and not member.is_dir():
+                path = PurePosixPath(name).relative_to('__MACOSX')
+                if (not path.name.startswith('._') or
+                        str(path.with_name(path.name[2:])) not in expected or not stat.S_ISREG(mode)):
+                    raise ValueError(f'ZIP contains unexpected metadata: {name}')
+            elif name == '__MACOSX' or name.startswith('__MACOSX/'):
+                directory = name.removeprefix('__MACOSX/')
+                if not member.is_dir() or (name != '__MACOSX' and expected.get(directory) != ('directory',)):
+                    raise ValueError(f'ZIP contains an unexpected metadata directory: {name}')
+            else:
+                value = expected.get(name)
+                if value is None:
+                    raise ValueError(f'ZIP contains an unexpected app entry: {name}')
+                matches = (value[0] == 'directory' and member.is_dir() or
+                           value[0] == 'file' and stat.S_ISREG(mode) and member.file_size == value[2] or
+                           value[0] == 'link' and stat.S_ISLNK(mode) and
+                           member.file_size == len(os.fsencode(value[1])) and zipped.read(member) == os.fsencode(value[1]))
+                if not matches:
+                    raise ValueError(f'ZIP app entry has a different type or link target: {name}')
+        if not expected.keys() <= seen:
+            raise ValueError('ZIP is missing app bundle entries')
+
+
+@contextmanager
+def mounted_app(dmg):
+    with tempfile.TemporaryDirectory(prefix='droidally-verify-dmg-') as directory:
+        mount = Path(directory) / 'mounted'
+        mount.mkdir()
+        run(['/usr/bin/hdiutil', 'attach', '-readonly', '-nobrowse', '-noautoopen', '-mountpoint', mount, dmg])
+        try:
+            applications = mount / 'Applications'
+            if not applications.is_symlink() or os.readlink(applications) != '/Applications':
+                raise ValueError('DMG is missing its Applications installation shortcut')
+            yield mount / APP_NAME
+        finally:
+            run(['/usr/bin/hdiutil', 'detach', mount])
+
+
+def verify_archives(app, dmg, archive, verify_app):
+    for installer in (dmg, archive):
+        if installer.is_symlink() or not installer.is_file() or not 0 < installer.stat().st_size <= MAX_INSTALLER_BYTES:
+            raise ValueError(f'Installer must be a regular file within the delivery size budget: {installer.name}')
+    hashes = {path: digest(path) for path in (dmg, archive)}
+    inventory = app_inventory(app)
+
+    def verify_copy(candidate, label):
+        actual = app_inventory(candidate)
+        if actual != inventory:
+            difference = sorted(name for name in actual.keys() | inventory.keys() if actual.get(name) != inventory.get(name))
+            raise ValueError(f'{label} app differs from the signed candidate at {difference[0]}')
+        verify_app(candidate)
+
+    verify_app(app)
+    with mounted_app(dmg) as candidate:
+        verify_copy(candidate, 'DMG')
+    validate_zip_layout(archive, inventory)
+    with tempfile.TemporaryDirectory(prefix='droidally-verify-zip-') as directory:
+        run(['/usr/bin/ditto', '-x', '-k', archive, directory])
+        verify_copy(Path(directory) / APP_NAME, 'ZIP')
+    if any(digest(path) != value for path, value in hashes.items()):
+        raise ValueError('Installer bytes changed during verification')
+    return {'app_inventory_sha256': inventory_digest(inventory),
+            'app_entries': len(inventory), 'dmg_sha256': hashes[dmg], 'zip_sha256': hashes[archive]}
+
+
+def rename_directory(source, destination, *, exchange=False):
+    # A same-volume Darwin rename commits the directory at once. EXCL also
+    # refuses an existing empty directory, unlike ordinary POSIX rename.
+    rename = ctypes.CDLL(None, use_errno=True).renamex_np
+    rename.argtypes = [ctypes.c_char_p, ctypes.c_char_p, ctypes.c_uint]
+    rename.restype = ctypes.c_int
+    flag = 0x00000002 if exchange else 0x00000004  # RENAME_SWAP or RENAME_EXCL
+    if rename(os.fsencode(source), os.fsencode(destination), flag) != 0:
+        code = ctypes.get_errno()
+        raise OSError(code, os.strerror(code), str(destination))
+
+
+def is_flat_adhoc_output(output):
+    if not output.exists():
+        return True
+    children = {path.name for path in output.iterdir()}
+    if not children:
+        return True
+    try:
+        marker = json.loads((output / ADHOC_MARKER).read_text())
+        return (marker['mode'] == 'adhoc' and set(marker['entries']) | {ADHOC_MARKER} == children)
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
+
+
+def publish_cohort(source, output, signing, version, build):
+    if output.is_symlink():
+        raise ValueError('Choose a real directory for DROIDALLY_OUTPUT_DIR')
+    output = output.resolve()
+    if not source.is_dir() or output.exists() and not output.is_dir():
+        raise ValueError('The package stage and output must be directories')
+    dmg, archive = f'DroidAlly-{version}-arm64.dmg', f'DroidAlly-{version}-arm64.zip'
+    assets = {dmg, archive}
+    if signing == 'developer-id':
+        assets.update({'DroidAllyCompanion.apk', 'release-manifest.json', f'DroidAlly-{version}-corresponding-source.tar.gz'})
+    evidence = f'release-evidence-{version}-{build}'
+    entries = assets | {APP_NAME, 'SHA256SUMS', evidence}
+    if {entry.name for entry in source.iterdir()} != entries:
+        raise ValueError('Package stage does not contain exactly the expected delivery cohort')
+    inventory = app_inventory(source)
+    hashes = {name: inventory[name][3] for name in assets if inventory.get(name, (None,))[0] == 'file'}
+    checksums = [f'{value}  {name}' for name, value in hashes.items()]
+    if len(hashes) != len(assets) or sorted((source / 'SHA256SUMS').read_text().splitlines()) != sorted(checksums):
+        raise ValueError('Package stage checksums do not describe the exact delivery cohort')
+    app_entries = {name.removeprefix(APP_NAME + '/'): identity for name, identity in inventory.items()
+                   if name.startswith(APP_NAME + '/')}
+    verified = json.loads((source / evidence / 'archive-verification.json').read_text())
+    expected_signing = 'developer_id_notarized' if signing == 'developer-id' else 'ad_hoc_not_notarized'
+    for field, value in {'version': version, 'build': build, 'signing': expected_signing,
+                         'app_inventory_sha256': inventory_digest(app_entries), 'dmg_sha256': hashes[dmg],
+                         'zip_sha256': hashes[archive]}.items():
+        if verified.get(field) != value:
+            raise ValueError('Package stage differs from its verified app or delivery archives')
+    if signing == 'developer-id':
+        if verified.get('team_id') != RELEASE_TEAM_ID:
+            raise ValueError(f'Public delivery requires the verified signing team {RELEASE_TEAM_ID}')
+        if verified.get('manifest_sha256') != hashes['release-manifest.json']:
+            raise ValueError('Release manifest differs from the verified cohort')
+        manifest = json.loads((source / 'release-manifest.json').read_text())
+        apk = json.loads((source / evidence / 'companion-input.json').read_text())
+        corresponding = json.loads((source / evidence / 'corresponding-source.json').read_text())
+        expected_manifest = {key: verified.get(key) for key in ('version', 'build', 'signing', 'source_commit', 'team_id')}
+        expected_manifest['sha256'] = hashes[dmg]
+        embedded_apk = app_entries.get('Contents/Resources/Companion/DroidAllyCompanion.apk')
+        if any(manifest.get(field) != value for field, value in expected_manifest.items()):
+            raise ValueError('Release manifest differs from the verified cohort')
+        if (embedded_apk is None or embedded_apk[0] != 'file' or
+                embedded_apk[3] != hashes['DroidAllyCompanion.apk'] or apk.get('apk_sha256') != hashes['DroidAllyCompanion.apk']):
+            raise ValueError('Standalone or embedded companion APK differs from the approved APK')
+        if (corresponding.get('droidally_commit') != verified.get('source_commit') or
+                corresponding.get('archive_sha256') != hashes[f'DroidAlly-{version}-corresponding-source.tar.gz']):
+            raise ValueError('Corresponding source differs from the verified source cohort')
+    output.parent.mkdir(parents=True, exist_ok=True)
+    # Both lanes share a lock so a development directory exchange cannot move
+    # a concurrent signed publisher's output root.
+    acquired = os.open(output.parent, os.O_RDONLY)
+    try:
+        fcntl.flock(acquired, fcntl.LOCK_EX)
+        flat = signing == 'adhoc' and is_flat_adhoc_output(output)
+        destination = output if flat else output / signing / f'{version}-{build}'
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        directory = Path(tempfile.mkdtemp(prefix=f'.{destination.name}.droidally-package-', dir=destination.parent))
+        staged = directory / 'candidate'
+        staged_inode = None
+        try:
+            run(['/usr/bin/ditto', source, staged], timeout=300)
+            if app_inventory(staged) != inventory:
+                raise ValueError('Package bytes changed while copying to the output filesystem')
+            staged_inode = staged.stat().st_ino
+            if flat:
+                marker = {'mode': signing, 'version': version, 'build': build, 'entries': sorted(entries)}
+                (staged / ADHOC_MARKER).write_text(json.dumps(marker, indent=2) + '\n')
+            if flat and destination.exists():
+                rename_directory(staged, destination, exchange=True)
+            else:
+                rename_directory(staged, destination)
+        finally:
+            if staged_inode is None or not staged.exists() or staged.stat().st_ino == staged_inode or not any(staged.iterdir()):
+                shutil.rmtree(directory)
+            else:
+                print(f'Previous local cohort retained at {staged}', file=sys.stderr)
+        return destination
+    finally:
+        os.close(acquired)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    commands = parser.add_subparsers(dest='operation', required=True)
+    commands.add_parser('check-companion-approval')
+    apk = commands.add_parser('verify-companion')
+    apk.add_argument('--apk', type=Path, required=True)
+    apk.add_argument('--build-tools', type=Path, required=True)
+    apk.add_argument('--require-approved', action='store_true')
+    publish = commands.add_parser('publish')
+    publish.add_argument('--source', type=Path, required=True)
+    publish.add_argument('--output', type=Path, required=True)
+    publish.add_argument('--signing', choices=['adhoc', 'developer-id'], required=True)
+    publish.add_argument('--version', required=True)
+    publish.add_argument('--build', required=True)
+    args = parser.parse_args()
+    if args.operation == 'check-companion-approval':
+        companion_approval()
+    elif args.operation == 'verify-companion':
+        approval = companion_approval() if args.require_approved else None
+        print(json.dumps(verify_companion_apk(args.apk, args.build_tools, approval), indent=2))
+    else:
+        if not re.fullmatch(RELEASE_VERSION_PATTERN, args.version) or not re.fullmatch(r'[1-9][0-9]*', args.build):
+            raise ValueError('Invalid package version/build')
+        print(publish_cohort(args.source, args.output, args.signing, args.version, args.build))
+
+
+if __name__ == '__main__':
+    try:
+        main()
+    except (OSError, ValueError, subprocess.CalledProcessError, subprocess.TimeoutExpired) as error:
+        raise SystemExit(str(error))

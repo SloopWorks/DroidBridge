@@ -16,7 +16,7 @@ import DroidAllyCore
         let adb = URL(fileURLWithPath: try option("--adb")), installed = URL(fileURLWithPath: try option("--installed-app"))
         let brokerSource = URL(fileURLWithPath: try option("--broker")), output = URL(fileURLWithPath: try option("--output"))
         let domain = "gui/\(geteuid())", job = domain + "/" + CompanionBrokerIPC.serviceName
-        let plistURL = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/LaunchAgents/" + CompanionBrokerIPC.serviceName + ".plist")
+        let plistURL = CompanionBrokerIPC.launchAgentURL
         guard !FileManager.default.fileExists(atPath: plistURL.path) else { throw BridgeError.message("A broker plist already exists; preserve it.") }
         if FileManager.default.fileExists(atPath: scope.brokerDirectory.path) {
             guard CommandLine.arguments.contains("--resume-empty-fixture"),

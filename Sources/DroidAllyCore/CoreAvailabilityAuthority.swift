@@ -6,7 +6,7 @@ import Darwin
 public enum CoreAvailabilityAuthority {
     public static var label: String { "com.sloopworks.droidally.availability" + (CompanionQAScope.current.map { ".qa." + $0.serviceSuffix } ?? "") }
     public static var plistURL: URL {
-        if let scope = CompanionQAScope.current { return scope.root.appendingPathComponent("LaunchAgents/" + label + ".plist") }
+        if let scope = CompanionQAScope.current { return scope.launchAgentDirectory.appendingPathComponent(label + ".plist") }
         return FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/LaunchAgents/" + label + ".plist")
     }
     public static func requireCompanionPolicySafe(paths: ManagedAppsPaths = .userDefault) async throws {
@@ -22,9 +22,11 @@ public enum CoreAvailabilityAuthority {
               plist["Label"] as? String == label, let arguments = plist["ProgramArguments"] as? [String], let first = arguments.first else {
             throw BridgeError.message("Availability service configuration could not be verified.")
         }
-        let executable = URL(fileURLWithPath: first).standardizedFileURL
-        let parent = paths.privateRoot.appendingPathComponent("availability/generations").standardizedFileURL
-        guard executable.lastPathComponent == "DroidAllyAvailability", executable.deletingLastPathComponent().deletingLastPathComponent().path == parent.path,
+        // Compare the exact paths written by the installer. Foundation's
+        // standardization can rewrite a canonical /private/tmp path to /tmp.
+        let executable = URL(fileURLWithPath: first)
+        let parent = paths.privateRoot.appendingPathComponent("availability/generations")
+        guard first == executable.path, executable.lastPathComponent == "DroidAllyAvailability", executable.deletingLastPathComponent().deletingLastPathComponent().path == parent.path,
               AvailabilityRuntimeStore.validIdentity(executable.deletingLastPathComponent().lastPathComponent) else { throw BridgeError.message("Availability service executable is outside its owned runtime store.") }
         try AvailabilityRuntimeStore.validateGeneration(executable.deletingLastPathComponent(), identity: executable.deletingLastPathComponent().lastPathComponent)
         _ = try await ProcessRunner.run("/usr/bin/codesign", arguments: ["--verify", "--strict", executable.path], timeout: 10)

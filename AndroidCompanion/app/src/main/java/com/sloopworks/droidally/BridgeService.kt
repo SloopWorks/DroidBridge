@@ -9,39 +9,69 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.res.Configuration
 import android.os.IBinder
+import android.os.SystemClock
 import android.service.quicksettings.TileService
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
+internal fun connectionStartupMessage(failure: Throwable): String = when (failure) {
+    is CompanionSocketBindException -> "DroidAlly couldn’t open its local connection port. If DroidBridge is still running on this phone, open it and tap Stop connection service. Then tap Start connection service in DroidAlly."
+    else -> "Connection service could not start. Tap Start connection service to retry."
+}
+
 class BridgeService : Service() {
+    private val startedAtMs = SystemClock.elapsedRealtime()
     private val closing = java.util.concurrent.atomic.AtomicBoolean(false)
     @Volatile private var server: BridgeHttpServer? = null
     private val work = Executors.newSingleThreadScheduledExecutor()
     private var notificationFingerprint: String? = null
     private val changes = object : BroadcastReceiver() {
-        override fun onReceive(context: Context, intent: Intent) { if (!closing.get()) work.execute { runCatching { BridgeStore.get(context).refreshCatalog() } } }
+        override fun onReceive(context: Context, intent: Intent) {
+            if (closing.get() || intent.action == Intent.ACTION_PACKAGE_REMOVED &&
+                intent.getBooleanExtra(Intent.EXTRA_REPLACING, false)) return
+            BridgeStore.get(context).requestCatalogRefresh(intent.data?.schemeSpecificPart)
+        }
     }
     override fun onCreate() {
         super.onCreate()
-        getSystemService(NotificationManager::class.java).createNotificationChannel(NotificationChannel("connection", "Mac connection", NotificationManager.IMPORTANCE_LOW))
-        // Foreground admission happens immediately; state remains Waiting until authenticated heartbeat.
-        startForeground(1, notification("Starting", "Preparing local companion connection", 0, 0))
-        registerReceiver(changes, IntentFilter().apply {
-            addAction(Intent.ACTION_PACKAGE_ADDED); addAction(Intent.ACTION_PACKAGE_REMOVED); addAction(Intent.ACTION_PACKAGE_CHANGED); addDataScheme("package")
-        })
+        try {
+            getSystemService(NotificationManager::class.java).createNotificationChannel(NotificationChannel("connection", "Mac connection", NotificationManager.IMPORTANCE_LOW))
+            // Foreground admission happens immediately; state remains Waiting until authenticated heartbeat.
+            startForeground(1, notification("Starting", "Preparing local companion connection", 0, 0))
+            registerReceiver(changes, IntentFilter().apply {
+                addAction(Intent.ACTION_PACKAGE_ADDED); addAction(Intent.ACTION_PACKAGE_REMOVED); addAction(Intent.ACTION_PACKAGE_CHANGED); addDataScheme("package")
+            })
+        } catch (failure: Exception) {
+            failStart(failure)
+            return
+        }
         work.execute {
             val store = BridgeStore.get(this)
             runCatching {
-                store.refreshCatalog(); if (closing.get()) return@execute
+                if (closing.get()) return@execute
                 val created = BridgeHttpServer(store); server = created
                 if (closing.get()) { created.close(); return@execute }
                 created.start(); store.running = true
                 if (closing.get()) { store.running = false; created.close(); return@execute }
-                store.lastError = null; refreshPresentation()
-            }.onFailure { store.lastError = "Connection service unavailable. Stop and try again."; stopSelf() }
+                store.lastError = null
+                store.requestCatalogRefresh()
+                refreshPresentation()
+            }.onFailure(::failStart)
         }
         work.scheduleWithFixedDelay({ if (!closing.get()) runCatching { refreshPresentation() } }, 2, 2, TimeUnit.SECONDS)
+    }
+    private fun failStart(failure: Throwable) {
+        if (closing.get()) return
+        val message = connectionStartupMessage(failure)
+        startupFailure = ConnectionStartupFailure(startedAtMs, message)
+        BridgeStore.get(this).lastError = message
+        stopSelf()
+    }
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        if (!closing.get()) BridgeStore.get(this).requestCatalogRefresh()
     }
     private fun notification(title: String, detail: String, progress: Int, total: Int): Notification {
         val connection = QuickAccess.intent(this).setAction(QuickAccess.CONNECTION)
@@ -85,4 +115,8 @@ class BridgeService : Service() {
         super.onDestroy()
     }
     override fun onBind(intent: Intent?): IBinder? = null
+    companion object {
+        @Volatile internal var startupFailure: ConnectionStartupFailure? = null
+            private set
+    }
 }

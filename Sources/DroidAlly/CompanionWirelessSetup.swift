@@ -4,7 +4,8 @@ import DroidAllyCore
 
 @MainActor final class CompanionWirelessSetup: NSWindowController, NSWindowDelegate {
     private let tools: Toolchain
-    private let usbDevice: AndroidDevice?
+    private let selectedDevice: @MainActor () -> AndroidDevice?
+    private var presentedUSBDevice: AndroidDevice?
     private let savedPhones = NSPopUpButton()
     private var profiles: [CompanionWirelessProfile] = []
     private let qrImage = NSImageView()
@@ -24,11 +25,11 @@ import DroidAllyCore
     private let status = NSTextField(wrappingLabelWithString: "Both devices must be on the same network.")
     private var operation: Task<Void, Never>?
     private var profileLoad: Task<Void, Never>?
-    var onConnected: ((String?) -> Void)?
+    var onConnected: ((String) -> Void)?
 
-    init(tools: Toolchain, usbDevice: AndroidDevice?) {
+    init(tools: Toolchain, selectedDevice: @escaping @MainActor () -> AndroidDevice? = { nil }) {
         self.tools = tools
-        self.usbDevice = usbDevice
+        self.selectedDevice = selectedDevice
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 630, height: 600), styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
         window.title = "Connect over Wi-Fi"
         window.contentMinSize = NSSize(width: 490, height: 380)
@@ -51,8 +52,9 @@ import DroidAllyCore
             button.target = self; button.action = action; button.bezelStyle = .rounded
         }
         qrButton.keyEquivalent = "\r"
-        usbButton.isHidden = usbDevice == nil
-        usbButton.toolTip = "Enable Wireless debugging on your selected phone and keep USB plugged in until connected."
+        usbButton.isHidden = true
+        usbButton.setAccessibilityIdentifier("wireless.setup.usb")
+        usbButton.cell?.lineBreakMode = .byTruncatingTail
         cancelButton.isEnabled = false
         let actions = NSStackView(views: [qrButton, usbButton, cancelButton]); actions.spacing = 8
         saved.orientation = .vertical; saved.alignment = .leading; saved.spacing = 6
@@ -76,7 +78,7 @@ import DroidAllyCore
             view.widthAnchor.constraint(equalTo: manual.widthAnchor).isActive = true
         }
         manual.isHidden = true
-        let note = NSTextField(wrappingLabelWithString: "Wireless debugging authorizes this Mac to control Android apps. DroidAlly remembers paired phones and reconnects while the Mac app is open. Companion pairing is separate.")
+        let note = NSTextField(wrappingLabelWithString: "Wireless debugging authorizes this Mac to control Android apps. DroidAlly can reconnect to saved phones while the Mac app is open. Companion pairing is separate.")
         note.font = .systemFont(ofSize: 11); note.textColor = .secondaryLabelColor
         status.maximumNumberOfLines = 0; status.lineBreakMode = .byWordWrapping
         status.setAccessibilityLabel("Wireless connection result")
@@ -90,11 +92,13 @@ import DroidAllyCore
         }
         NSLayoutConstraint.activate([document.widthAnchor.constraint(equalTo: scroll.contentView.widthAnchor), content.leadingAnchor.constraint(equalTo: document.leadingAnchor, constant: 22), content.trailingAnchor.constraint(equalTo: document.trailingAnchor, constant: -22), content.topAnchor.constraint(equalTo: document.topAnchor, constant: 22), content.bottomAnchor.constraint(equalTo: document.bottomAnchor, constant: -22)])
         for view in content.arrangedSubviews where view !== manualButton { view.widthAnchor.constraint(equalTo: content.widthAnchor).isActive = true }
+        refreshUSBTarget()
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
     func open() {
+        refreshUSBTarget()
         showWindow(nil)
         window?.makeKeyAndOrderFront(nil)
         profileLoad?.cancel()
@@ -102,7 +106,7 @@ import DroidAllyCore
             guard let self else { return }
             await self.reloadProfiles()
             guard !Task.isCancelled, self.window?.isVisible == true, self.operation == nil,
-                  self.profiles.isEmpty, self.usbDevice == nil, self.manual.isHidden else { return }
+                  self.profiles.isEmpty, self.presentedUSBDevice == nil, self.manual.isHidden else { return }
             self.showQR()
         }
     }
@@ -152,7 +156,10 @@ import DroidAllyCore
                 try Task.checkCancellation()
                 self.showConnected(connected.serial)
             } catch is CancellationError { throw CancellationError() }
-            catch { self.status.stringValue = "Android approved this Mac, but the Wi-Fi connection could not be verified. Keep Wireless debugging on and retry with a new QR code or USB. \(error.localizedDescription)" }
+            catch {
+                try Task.checkCancellation()
+                self.status.stringValue = "Android approved this Mac, but the Wi-Fi connection could not be verified. Keep Wireless debugging on and retry with a new QR code or USB. \(error.localizedDescription)"
+            }
         }
     }
 
@@ -167,14 +174,40 @@ import DroidAllyCore
     }
 
     @objc private func useUSB() {
-        guard let usbDevice else { return }
-        start("Checking the selected USB phone. Keep USB attached and turn on Wireless debugging on Android.") {
+        guard operation == nil else { return }
+        guard let usbDevice = currentUSBDevice, usbDevice == presentedUSBDevice else {
+            refreshUSBTarget()
+            status.stringValue = presentedUSBDevice.map { "The selected USB phone changed to \($0.model). Choose it again to start Wi-Fi setup." }
+                ?? "Connect a phone over USB and approve Android’s USB debugging prompt, or use the QR code or Manual Setup."
+            return
+        }
+        start("Checking \(usbDevice.model) over USB. Keep USB attached and turn on Wireless debugging on Android.") {
             let result = try await CompanionWirelessReconnect.connectUsingUSB(adb: self.tools.adb, serial: usbDevice.serial)
             try Task.checkCancellation()
             try await CompanionWirelessReconnect.shared.remember(serviceInstance: result.serviceInstance, label: usbDevice.model, connection: result.connection)
             await self.reloadProfiles()
             self.showConnected(result.connection.serial)
         }
+    }
+
+    private var currentUSBDevice: AndroidDevice? {
+        guard let device = selectedDevice(), device.state == "device", device.usb == true else { return nil }
+        return device
+    }
+
+    func refreshUSBTarget() {
+        let idle = operation == nil
+        if idle {
+            let device = currentUSBDevice
+            if device != presentedUSBDevice {
+                presentedUSBDevice = device
+                usbButton.isHidden = device == nil
+                usbButton.title = device.map { "Set Up \($0.model) over USB" } ?? "Use Connected USB Phone"
+                usbButton.setAccessibilityLabel(device.map { "Set up \($0.model) over USB for Wi-Fi debugging" })
+                usbButton.toolTip = device.map { "Enable Wireless debugging on \($0.model) and keep USB plugged in until connected." }
+            }
+        }
+        usbButton.isEnabled = idle && presentedUSBDevice != nil
     }
 
     @objc private func reconnect() {
@@ -191,6 +224,7 @@ import DroidAllyCore
         start("Removing this phone from DroidAlly’s saved list…") {
             try await CompanionWirelessReconnect.shared.forget(serviceInstance: profile.serviceInstance)
             await self.reloadProfiles()
+            try Task.checkCancellation()
             self.status.stringValue = "Removed from DroidAlly. To revoke debugging access, forget this Mac in Android’s Wireless debugging settings."
         }
     }
@@ -199,13 +233,22 @@ import DroidAllyCore
         manual.isHidden.toggle()
         manualButton.title = manual.isHidden ? "Manual Setup…" : "Hide Manual Setup"
         if !manual.isHidden {
-            cancel()
+            let previous = operation
+            stopOperation()
             status.stringValue = "Use the pairing address and code only if the QR or USB shortcut is unavailable."
-            window?.makeFirstResponder(address)
-        } else { code.stringValue = "" }
+            Task { [weak self] in
+                await previous?.value
+                guard let self, self.window?.isVisible == true, !self.manual.isHidden, self.operation == nil else { return }
+                self.window?.makeFirstResponder(self.address)
+            }
+        } else {
+            code.stringValue = ""
+            if operation != nil { cancel() }
+        }
     }
 
     @objc private func pair() {
+        guard operation == nil else { return }
         do {
             let endpoint = try CompanionWirelessEndpoint(address.stringValue)
             let secret = code.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -225,6 +268,7 @@ import DroidAllyCore
                     } catch is CancellationError { throw CancellationError() }
                     catch { /* The explicit connection address is the fallback. */ }
                 }
+                try Task.checkCancellation()
                 self.status.stringValue = "Paired. Enter the connection address shown on the main Wireless debugging screen."
                 self.window?.makeFirstResponder(self.connection)
             }
@@ -232,19 +276,21 @@ import DroidAllyCore
     }
 
     @objc private func connect() {
+        guard operation == nil else { return }
         do {
             let endpoint = try CompanionWirelessEndpoint(connection.stringValue)
             start("Connecting to Android over Wi-Fi…") {
-                _ = try await CompanionWirelessADB.connect(adb: self.tools.adb, endpoint: endpoint)
-                try Task.checkCancellation()
-                self.showConnected(nil)
+                let serial = try await CompanionWirelessADB.connectManually(adb: self.tools.adb, endpoint: endpoint)
+                self.showConnected(serial, saved: false)
             }
         } catch { status.stringValue = error.localizedDescription }
     }
 
-    private func showConnected(_ serial: String?) {
+    private func showConnected(_ serial: String, saved: Bool = true) {
         guard !Task.isCancelled else { return }
-        status.stringValue = "Connected over Wi-Fi. You can unplug USB when ready. Close any active USB app windows before reopening them over Wi-Fi."
+        status.stringValue = saved
+            ? "Connected over Wi-Fi. You can unplug USB when ready. Close any active USB app windows before reopening them over Wi-Fi."
+            : "Connected over Wi-Fi for one-time use. Use the QR code or USB in this window to save the phone for automatic reconnect."
         onConnected?(serial)
     }
 
@@ -255,7 +301,9 @@ import DroidAllyCore
 
     private func updateControls() {
         let idle = operation == nil
-        for button in [qrButton, usbButton, pairButton, connectButton] { button.isEnabled = idle }
+        for button in [qrButton, pairButton, connectButton] { button.isEnabled = idle }
+        refreshUSBTarget()
+        for field in [address, code, connection] { field.isEnabled = idle }
         reconnectButton.isEnabled = idle && selectedProfile != nil
         forgetButton.isEnabled = idle && selectedProfile != nil
         savedPhones.isEnabled = idle
@@ -269,16 +317,23 @@ import DroidAllyCore
             guard let self else { return }
             defer { self.clearQR(); self.operation = nil; self.updateControls() }
             do { try await action() }
-            catch is CancellationError {
-                if self.window?.isVisible == true, self.manual.isHidden { self.status.stringValue = "Cancelled. Show a new QR code or reconnect a saved phone." }
-            }
-            catch { self.status.stringValue = error.localizedDescription }
+            catch is CancellationError {}
+            catch { if !Task.isCancelled { self.status.stringValue = error.localizedDescription } }
         }
         updateControls()
     }
 
-    @objc func cancel() { operation?.cancel(); clearQR() }
-    func shutdown() { profileLoad?.cancel(); cancel(); code.stringValue = "" }
+    @objc private func cancel() {
+        guard operation != nil else { return }
+        stopOperation()
+        status.stringValue = manual.isHidden
+            ? "Cancelled. Show a new QR code or open Manual Setup."
+            : "Cancelled. Enter the current pairing code, or use the connection address if Android already paired this Mac."
+    }
+
+    private func stopOperation() { operation?.cancel(); clearQR() }
+    func shutdown() { profileLoad?.cancel(); stopOperation(); code.stringValue = "" }
     func shutdownAndWait() async { shutdown(); await profileLoad?.value; await operation?.value }
+    func windowDidBecomeKey(_ notification: Notification) { refreshUSBTarget() }
     func windowWillClose(_ notification: Notification) { shutdown() }
 }

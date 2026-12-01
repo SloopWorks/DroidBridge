@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Developer ID signing/notarization helpers. Never create or export credentials."""
 import argparse
+import fcntl
 import hashlib
 import json
 import os
@@ -9,6 +10,8 @@ import re
 import shutil
 import subprocess
 import tempfile
+
+RELEASE_TEAM_ID = '2XAXFD3872'
 
 
 def run(argv, timeout=90):
@@ -47,8 +50,8 @@ def configuration(environ=None):
     if mode == 'developer-id':
         if not re.fullmatch(r'[A-Fa-f0-9]{40}', identity):
             raise ValueError('Release signing needs a certificate SHA-1 fingerprint in DROIDALLY_SIGNING_IDENTITY')
-        if not re.fullmatch(r'[A-Z0-9]{10}', team):
-            raise ValueError('Release signing needs DROIDALLY_DEVELOPMENT_TEAM')
+        if team != RELEASE_TEAM_ID:
+            raise ValueError(f'Release signing needs DROIDALLY_DEVELOPMENT_TEAM={RELEASE_TEAM_ID}')
         if not re.fullmatch(r'[A-Za-z0-9_.-]{1,128}', profile):
             raise ValueError('Release signing needs a Keychain profile name in DROIDALLY_NOTARY_PROFILE')
     return {'mode': mode, 'identity': identity.upper(), 'team': team, 'profile': profile}
@@ -57,14 +60,26 @@ def configuration(environ=None):
 def preflight(config):
     if config['mode'] == 'adhoc':
         return
-    listing = run(['/usr/bin/security', 'find-identity', '-v', '-p', 'codesigning'])
+    try:
+        listing = run(['/usr/bin/security', 'find-identity', '-v', '-p', 'codesigning'])
+    except subprocess.TimeoutExpired:
+        raise ValueError('Developer ID lookup timed out. Open Keychain Access, unlock the login Keychain, and retry.') from None
+    except (OSError, subprocess.CalledProcessError):
+        raise ValueError('Developer ID lookup failed. Open Keychain Access, unlock the login Keychain, and retry.') from None
     matches = re.findall(r'\b([A-Fa-f0-9]{40}) "(Developer ID Application:[^"\n]+)"', listing)
     if not any(key.upper() == config['identity'] and name.endswith('(' + config['team'] + ')')
                for key, name in matches):
-        raise ValueError('The selected Developer ID Application identity/private key is not available for the expected team')
+        raise ValueError('The selected Developer ID Application identity/private key is unavailable for the expected team. '
+                         'Check the identity in the unlocked login Keychain and confirm DROIDALLY_SIGNING_IDENTITY matches its fingerprint.')
     # Reads submission history only; detects missing/expired credentials before building.
-    run(['/usr/bin/xcrun', 'notarytool', 'history', '--keychain-profile', config['profile'],
-         '--output-format', 'json'], timeout=45)
+    try:
+        run(['/usr/bin/xcrun', 'notarytool', 'history', '--keychain-profile', config['profile'],
+             '--output-format', 'json'], timeout=45)
+    except subprocess.TimeoutExpired:
+        raise ValueError('Notarization history check timed out. Check network access to Apple’s notarization service and retry.') from None
+    except (OSError, subprocess.CalledProcessError):
+        raise ValueError('Notarization history check failed. Unlock the login Keychain, check the profile named by '
+                         'DROIDALLY_NOTARY_PROFILE and its access to Apple’s notarization service, then retry.') from None
 
 
 def verify(path, team, hardened=True):
@@ -139,34 +154,110 @@ def prepare_adb(source, destination, config):
             shutil.rmtree(stage)
 
 
+def _notary_output(command, log, timeout, on_failure):
+    try:
+        result = subprocess.run(command, capture_output=True, text=True, timeout=timeout)
+    except subprocess.TimeoutExpired as error:
+        chunks = (error.stdout, error.stderr)
+        log.write_text(''.join(value.decode('utf-8', errors='replace') if isinstance(value, bytes)
+                               else value or '' for value in chunks))
+        raise ValueError(on_failure) from None
+    log.write_text(result.stdout + result.stderr)
+    if result.returncode:
+        raise ValueError(on_failure)
+    try:
+        data = json.loads(result.stdout)
+    except (TypeError, ValueError):
+        raise ValueError(on_failure) from None
+    if not isinstance(data, dict):
+        raise ValueError(on_failure)
+    return data
+
+
+def _submission_id(value):
+    pattern = r'[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}'
+    return value.lower() if isinstance(value, str) and re.fullmatch(pattern, value, re.IGNORECASE) else None
+
+
+def _write_notary_state(path, state):
+    with tempfile.NamedTemporaryFile(mode='w', dir=path.parent, prefix='.notary-', delete=False) as stream:
+        temporary = Path(stream.name)
+        try:
+            json.dump(state, stream)
+            stream.write('\n')
+            stream.flush()
+            os.fsync(stream.fileno())
+            temporary.replace(path)
+        finally:
+            temporary.unlink(missing_ok=True)
+
+
 def notarize(archive, staple_target, evidence, config):
     if config['mode'] != 'developer-id':
         raise ValueError('Notarization requires explicit developer-id mode')
+    archive = archive.resolve(strict=True)
+    staple_target = staple_target.resolve(strict=True)
     evidence.mkdir(parents=True, exist_ok=True)
-    command = ['/usr/bin/xcrun', 'notarytool', 'submit', str(archive), '--keychain-profile',
-               config['profile'], '--wait', '--timeout', '15m', '--output-format', 'json']
-    try:
-        process = subprocess.run(command, capture_output=True, text=True, timeout=960)
-    except subprocess.TimeoutExpired as error:
-        # Apple's job can still be live after local observation times out. Keep
-        # any returned submission ID; the operator must inspect it, not resubmit.
-        partial = error.stdout or b''
-        if isinstance(partial, bytes): partial = partial.decode('utf-8', errors='replace')
-        (evidence / (archive.name + '.notary-timeout.log')).write_text(partial)
-        raise ValueError('Notary observation timed out. Inspect the retained submission ID/history before retrying.') from error
-    receipt = process.stdout
-    (evidence / (archive.name + '.notary.log')).write_text(receipt + process.stderr)
-    # Keep both accepted and rejected/pending submission output before deciding
-    # whether to publish. Never turn a failed command into a notarization claim.
-    if process.returncode:
-        raise ValueError('Notary command failed or timed out; inspect its retained output/history before retrying')
-    (evidence / (archive.name + '.notary.json')).write_text(receipt)
-    result = json.loads(receipt)
+    state_path = evidence / (archive.name + '.notary-submission.json')
+    with (evidence / (archive.name + '.notary.lock')).open('ab') as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise ValueError('Notarization for this staged artifact is already running.') from None
+        _notarize_staged(archive, staple_target, evidence, state_path, config)
+
+
+def _notarize_staged(archive, staple_target, evidence, state_path, config):
+    archive_hash = digest(archive)
+    identity = {'schema': 1, 'team': config['team'], 'archive_path': str(archive),
+                'staple_target': str(staple_target)}
+    options = ['--keychain-profile', config['profile'], '--output-format', 'json']
+    upload_unknown = ('No submission ID was confirmed. Inspect Apple’s notarization history and the upload '
+                      f'log before submitting again. Retained evidence is in {evidence}.')
+    if state_path.exists():
+        try:
+            state = json.loads(state_path.read_text())
+        except (OSError, ValueError):
+            raise ValueError(f'The retained notarization receipt is unreadable. Inspect {state_path} before resubmitting.') from None
+        if (not isinstance(state, dict) or any(state.get(key) != value for key, value in identity.items())
+                or archive_hash not in (state.get('archive_sha256'), state.get('stapled_archive_sha256'))):
+            raise ValueError('The retained notarization receipt belongs to a different archive, target or team.')
+        submission_id = _submission_id(state.get('submission_id'))
+        if submission_id is None:
+            raise ValueError(upload_unknown)
+        if archive_hash == state.get('stapled_archive_sha256'):
+            validation = run(['/usr/bin/xcrun', 'stapler', 'validate', staple_target])
+            (evidence / (archive.name + '.stapler.log')).write_text(validation)
+            return
+    else:
+        # The server may receive the upload even when the local command loses
+        # its reply. A second invocation must reuse a confirmed ID or stop.
+        state = {**identity, 'archive_sha256': archive_hash, 'submission_id': None}
+        _write_notary_state(state_path, state)
+        uploaded = _notary_output(['/usr/bin/xcrun', 'notarytool', 'submit', str(archive), *options],
+                                  evidence / (archive.name + '.notary-upload.log'), 300, upload_unknown)
+        submission_id = _submission_id(uploaded.get('id'))
+        if submission_id is None:
+            raise ValueError(upload_unknown)
+        state['submission_id'] = submission_id
+        _write_notary_state(state_path, state)
+
+    wait_failure = (f'Apple has not confirmed submission {submission_id}. Rerun notarize with the same staged '
+                    f'artifact and evidence directory to check that submission. Evidence is in {evidence}.')
+    result = _notary_output(['/usr/bin/xcrun', 'notarytool', 'wait', submission_id, '--timeout', '15m', *options],
+                            evidence / (archive.name + '.notary.log'), 960, wait_failure)
+    (evidence / (archive.name + '.notary.json')).write_text(json.dumps(result, indent=2) + '\n')
+    if _submission_id(result.get('id')) != submission_id:
+        raise ValueError('Apple’s response did not identify the saved submission. Inspect the retained receipt.')
     if result.get('status') != 'Accepted':
-        raise ValueError('Apple did not accept the notarization submission; see the retained receipt')
-    if not re.fullmatch(r'[A-Fa-f0-9-]{36}', result.get('id', '')):
-        raise ValueError('Notary response is missing a submission identity')
+        raise ValueError(f'Apple has not accepted submission {submission_id}. Inspect its status and notary log.')
+    if digest(archive) != state['archive_sha256']:
+        raise ValueError('The notarization archive changed while Apple processed it. Restore the submitted bytes.')
     run(['/usr/bin/xcrun', 'stapler', 'staple', staple_target])
+    # Stapling a DMG changes its bytes. Record that exact result before
+    # validating so a validation interruption cannot trigger a new upload.
+    state['stapled_archive_sha256'] = digest(archive)
+    _write_notary_state(state_path, state)
     validation = run(['/usr/bin/xcrun', 'stapler', 'validate', staple_target])
     (evidence / (archive.name + '.stapler.log')).write_text(validation)
 
@@ -185,6 +276,8 @@ def main():
     config = configuration()
     if args.operation == 'preflight':
         preflight(config)
+        if config['mode'] == 'developer-id':
+            print('Developer ID identity found. Apple submission history is accessible. Confirm signing key authorization before signing.')
     elif args.operation == 'source-revision':
         print(source_revision(Path(__file__).resolve().parents[1]))
     elif args.operation == 'sign' and args.path:

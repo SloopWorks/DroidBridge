@@ -14,10 +14,11 @@ final class PhoneDisplayPowerTests:XCTestCase {
         var state="ON",commands:[[String]]=[]
         var apply=true
         var displayHelp:String?
+        var apiOutput = "35\n"
         var afterOff:(() throws ->Void)?
         func run(_ args:[String]) throws ->String {
             commands.append(args)
-            if args.contains("getprop") {return "35\n"}
+            if args.contains("getprop") {return apiOutput}
             if args.contains("help"),let displayHelp {return displayHelp}
             if args.contains("help") {return "Display manager commands:\n  power-off DISPLAY_ID\n  power-on DISPLAY_ID\n"}
             if args.contains("power-off") {if apply {state="OFF"};try afterOff?();return ""}
@@ -25,6 +26,7 @@ final class PhoneDisplayPowerTests:XCTestCase {
             return "Display id 4: DisplayInfo{state ON, committedState ON, type VIRTUAL}\nDisplay id 0: DisplayInfo{state \(state), committedState ON, type INTERNAL}\n"
         }
         func configure(apply:Bool=true,state:String?=nil,displayHelp:String?=nil,afterOff:(() throws ->Void)?=nil) {self.apply=apply;self.afterOff=afterOff;self.displayHelp=displayHelp;if let state {self.state=state}}
+        func setAPIOutput(_ value: String) { apiOutput = value }
     }
     func service(_ fixture:Fixture,timeout:Double=5) ->PhoneDisplayPower {
         PhoneDisplayPower(preferencesURL:preferences,lockDirectory:locks,lockTimeout:timeout,run:{try await fixture.run($0)})
@@ -93,6 +95,41 @@ final class PhoneDisplayPowerTests:XCTestCase {
         _=try await service(fixture).setScreenOffIfRequested(device:device)
         let state=await fixture.state;XCTAssertEqual(state,"OFF")
         let commands=await fixture.commands;XCTAssertTrue(commands.contains{$0.contains("power-off")})
+    }
+
+    func testUnsupportedDisplayIsDistinguishedFromAnUnreadableAndroidVersion() async throws {
+        try requestOff()
+        let fixture = Fixture()
+        let power = service(fixture)
+        await fixture.setAPIOutput("34\n")
+        do {
+            _ = try await power.setScreenOffIfRequested(device: device)
+            XCTFail("Android 14 must refuse the phone screen request.")
+        } catch let error as PhoneDisplayUnsupported {
+            XCTAssertEqual(error, .androidVersion)
+        }
+        let firstProbe = await fixture.commands
+        XCTAssertEqual(firstProbe, [["-s", device.serial, "shell", "getprop", "ro.build.version.sdk"]])
+
+        await fixture.setAPIOutput("unknown")
+        do {
+            _ = try await power.setScreenOffIfRequested(device: device)
+            XCTFail("An unknown Android version must refuse actuation.")
+        } catch {
+            XCTAssertNil(error as? PhoneDisplayUnsupported)
+            XCTAssertTrue(error.localizedDescription.contains("Check the device connection"))
+        }
+
+        await fixture.setAPIOutput("36\n")
+        await fixture.configure(displayHelp: "Display manager commands:\n  get-displays\n")
+        do {
+            _ = try await power.setScreenOffIfRequested(device: device)
+            XCTFail("A newer device needs the advertised Android command pair.")
+        } catch let error as PhoneDisplayUnsupported {
+            XCTAssertEqual(error, .displayCommands)
+        }
+        let probes = await fixture.commands
+        XCTAssertTrue(probes.allSatisfy { $0.contains("getprop") || $0.last == "help" })
     }
 
     func testCapturedStockAPI35HelpWithoutPowerCommandsSupportsVerifiedOffAndOn() async throws {

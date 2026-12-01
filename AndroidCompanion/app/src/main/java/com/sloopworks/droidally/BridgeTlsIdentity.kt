@@ -2,7 +2,9 @@ package com.sloopworks.droidally
 
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
+import java.io.IOException
 import java.math.BigInteger
+import java.net.BindException
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.Socket
@@ -19,6 +21,8 @@ import javax.net.ssl.SSLEngine
 import javax.net.ssl.SSLServerSocket
 import javax.net.ssl.X509ExtendedKeyManager
 import javax.security.auth.x500.X500Principal
+
+internal class CompanionSocketBindException(cause: BindException) : IOException("Could not bind the companion loopback socket", cause)
 
 /** Installation-stable TLS identity. Existing invalid identities fail closed; never rotate silently. */
 object BridgeTlsIdentity {
@@ -80,7 +84,9 @@ object BridgeTlsIdentity {
     }
     fun certificate(): X509Certificate = entry().certificate
     fun serverPin(): String = ProtocolRules.hash(certificate().encoded)
-    fun serverSocket(): SSLServerSocket {
+    internal const val companionPort = 37841
+
+    internal fun serverSocket(port: Int = companionPort): SSLServerSocket {
         val material = entry()
         val chain = arrayOf(material.certificate)
         val manager = object : X509ExtendedKeyManager() {
@@ -93,14 +99,27 @@ object BridgeTlsIdentity {
             override fun getPrivateKey(alias: String?): PrivateKey? = if (alias == ALIAS) material.privateKey else null
         }
         val context = SSLContext.getInstance("TLS").apply { init(arrayOf(manager), null, SecureRandom()) }
-        return (context.serverSocketFactory.createServerSocket() as SSLServerSocket).apply {
-            enabledProtocols = supportedProtocols.filter { it in setOf("TLSv1.2", "TLSv1.3") }.toTypedArray()
-            require(enabledProtocols.isNotEmpty())
-            val permitted = setOf("TLS_AES_128_GCM_SHA256", "TLS_AES_256_GCM_SHA384", "TLS_CHACHA20_POLY1305_SHA256",
-                "TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256", "TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384", "TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256")
-            enabledCipherSuites = supportedCipherSuites.filter { it in permitted }.toTypedArray()
-            require(enabledCipherSuites.isNotEmpty()); needClientAuth = false
-            bind(InetSocketAddress(InetAddress.getByName("127.0.0.1"), 37841), 8)
+        return bindCompanionSocket(context.serverSocketFactory.createServerSocket() as SSLServerSocket, port)
+    }
+
+    internal fun bindCompanionSocket(socket: SSLServerSocket, port: Int): SSLServerSocket {
+        try {
+            return socket.apply {
+                enabledProtocols = supportedProtocols.filter { it in setOf("TLSv1.2", "TLSv1.3") }.toTypedArray()
+                require(enabledProtocols.isNotEmpty())
+                val permitted = setOf("TLS_AES_128_GCM_SHA256", "TLS_AES_256_GCM_SHA384", "TLS_CHACHA20_POLY1305_SHA256",
+                    "TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256", "TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384", "TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256")
+                enabledCipherSuites = supportedCipherSuites.filter { it in permitted }.toTypedArray()
+                require(enabledCipherSuites.isNotEmpty()); needClientAuth = false
+                try {
+                    bind(InetSocketAddress(InetAddress.getByName("127.0.0.1"), port), 8)
+                } catch (failure: BindException) {
+                    throw CompanionSocketBindException(failure)
+                }
+            }
+        } catch (failure: Throwable) {
+            runCatching { socket.close() }
+            throw failure
         }
     }
 }

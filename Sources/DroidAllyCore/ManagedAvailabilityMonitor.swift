@@ -50,7 +50,7 @@ public actor ManagedAvailabilityMonitor {
         catch { enabled = false; messages.append("Preferences unavailable; managed apps remain hidden") }
         if enabled {
             do {
-                let serials = Array(Set(try catalog.records().map(\.deviceSerial))).sorted()
+                let serials = try catalog.deviceSerials()
                 if !serials.isEmpty {
                     let connected = Dictionary((try await devices()).filter { $0.state == "device" }.map { ($0.serial,$0) },uniquingKeysWith:{ first,_ in first })
                     let observed = now()
@@ -78,26 +78,34 @@ public actor ManagedAvailabilityMonitor {
         if (try? DroidAllyPreferences.load(url:preferencesURL).bulkWrapperOnboardingEnabled) != true {
             enabled=false; ready.removeAll(); verified.removeAll()
         }
-        var pending = 0
         let deadline = now().addingTimeInterval(2)
         var attempted = 0
         var transitions = 0
+        var snapshot: ManagedAppCatalog.AvailabilityReconciliation?
+        var needsReconciliation = true
+        func refreshPreference() {
+            if enabled && (try? DroidAllyPreferences.load(url:preferencesURL).bulkWrapperOnboardingEnabled) != true {
+                enabled=false; ready.removeAll(); verified.removeAll()
+                needsReconciliation=true
+            }
+        }
         do {
             // Waves allow unregister acknowledgement to publish a new location,
             // then register it. A finite batch continues promptly next cycle.
             for _ in 0..<3 {
-                if enabled && (try? DroidAllyPreferences.load(url:preferencesURL).bulkWrapperOnboardingEnabled) != true { enabled=false;ready.removeAll();verified.removeAll() }
-                let beforeMoves=try catalog.pendingTransitionCount()
-                let actions = try catalog.reconcile(availableSerials: ready,enabled: enabled)
-                let afterMoves=try catalog.pendingTransitionCount()
-                transitions += max(0,beforeMoves-afterMoves)
-                pending = actions.count + afterMoves
+                refreshPreference()
+                let wave = try catalog.reconcileAvailability(availableSerials: ready, enabled: enabled)
+                snapshot = wave
+                transitions += wave.transitions
+                needsReconciliation = wave.transitions > 0 && wave.pendingTransitions > 0
                 var completed: [ManagedAppRegistrationAction] = []
-                let liveIDs = Set(actions.map(\.id))
+                let liveIDs = Set(wave.actions.map(\.id))
                 registrationRetry = registrationRetry.filter { liveIDs.contains($0.key) }
-                for action in actions {
+                for action in wave.actions {
                     guard !Task.isCancelled, attempted < 64, now() < deadline else { break }
-                    if enabled && (try? DroidAllyPreferences.load(url:preferencesURL).bulkWrapperOnboardingEnabled) != true { enabled=false;ready.removeAll();verified.removeAll();break }
+                    let wasEnabled = enabled
+                    refreshPreference()
+                    if wasEnabled && !enabled { break }
                     if let retry = registrationRetry[action.id], now() < retry.1 { continue }
                     attempted += 1
                     do {
@@ -117,21 +125,22 @@ public actor ManagedAvailabilityMonitor {
                 if !completed.isEmpty {
                     let catalog=self.catalog, effects=completed
                     _ = try await Task.detached { try catalog.completeRegistrations(effects) }.value
+                    needsReconciliation = true
                 }
-                if attempted >= 64 || now() >= deadline || Task.isCancelled { break }
+                if !needsReconciliation || attempted >= 64 || now() >= deadline || Task.isCancelled { break }
             }
-            if enabled && (try? DroidAllyPreferences.load(url:preferencesURL).bulkWrapperOnboardingEnabled) != true { enabled=false;ready.removeAll();verified.removeAll() }
-            let beforeMoves=try catalog.pendingTransitionCount()
-            let actions=try catalog.reconcile(availableSerials:ready,enabled:enabled)
-            let afterMoves=try catalog.pendingTransitionCount()
-            transitions += max(0,beforeMoves-afterMoves)
-            pending=actions.count+afterMoves
+            refreshPreference()
+            if needsReconciliation && !Task.isCancelled {
+                let latest = try catalog.reconcileAvailability(availableSerials: ready, enabled: enabled)
+                snapshot = latest
+                transitions += latest.transitions
+            }
         } catch { messages.append("Managed app availability could not be reconciled: \(error.localizedDescription)") }
-        do {
-            let issues=try catalog.issues()
-            for issue in issues.prefix(7) { messages.append("\(issue.key.split(separator:":").last.map(String.init) ?? "Device app"): \(String(issue.message.prefix(400)))") }
-            if issues.count>7 {messages.append("\(issues.count-7) additional managed app repairs are waiting for retry")}
-        } catch {messages.append("Managed app repair diagnostics are unavailable")}
+        let pending = snapshot.map { $0.actions.count + $0.pendingTransitions } ?? 0
+        if let snapshot {
+            for issue in snapshot.issues { messages.append("\(issue.key.split(separator:":").last.map(String.init) ?? "Device app"): \(String(issue.message.prefix(400)))") }
+            if snapshot.issueCount > snapshot.issues.count { messages.append("\(snapshot.issueCount - snapshot.issues.count) additional managed app repairs are waiting for retry") }
+        }
         var result=ManagedAvailabilityCycle(enabled: enabled,probed: probed,available: ready.count,registrations: registrations,pendingRegistrations: pending,messages: Array(messages.prefix(8)))
         result.transitions=transitions
         return result

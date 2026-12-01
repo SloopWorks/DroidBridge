@@ -1,12 +1,26 @@
 #!/usr/bin/env python3
 """Real local signature checks and hostile release-configuration regressions."""
 import os
+import fcntl
+import json
+from contextlib import redirect_stdout
+from io import StringIO
 from pathlib import Path
 import subprocess
 import tempfile
 import unittest
+from unittest.mock import patch
 
-from release_signing import configuration, preflight, run, sign, source_revision, verify
+from release_signing import configuration, digest, main, notarize, preflight, run, sign, source_revision, verify
+
+
+PREFLIGHT_CONFIG = {
+    'DROIDALLY_SIGNING_MODE': 'developer-id',
+    'DROIDALLY_SIGNING_IDENTITY': '0' * 40,
+    'DROIDALLY_DEVELOPMENT_TEAM': '2XAXFD3872',
+    'DROIDALLY_NOTARY_PROFILE': 'fixture-profile',
+}
+IDENTITY_LISTING = '1) ' + ('0' * 40) + ' "Developer ID Application: Fixture (2XAXFD3872)"\n'
 
 
 class ReleaseSigningTests(unittest.TestCase):
@@ -38,15 +52,59 @@ class ReleaseSigningTests(unittest.TestCase):
             {'DROIDALLY_SIGNING_MODE': 'developer-id'},
             {'DROIDALLY_SIGNING_MODE': 'developer-id', 'DROIDALLY_SIGNING_IDENTITY': '-'},
             {'DROIDALLY_SIGNING_MODE': 'developer-id', 'DROIDALLY_SIGNING_IDENTITY': 'a' * 40,
-             'DROIDALLY_DEVELOPMENT_TEAM': 'AAAAAAAAAA', 'DROIDALLY_NOTARY_PROFILE': '../unsafe'},
+             'DROIDALLY_DEVELOPMENT_TEAM': '2XAXFD3872', 'DROIDALLY_NOTARY_PROFILE': '../unsafe'},
         ]:
             with self.subTest(values=values), self.assertRaises(ValueError):
                 configuration(values)
         config = configuration({'DROIDALLY_SIGNING_MODE': 'developer-id',
-            'DROIDALLY_SIGNING_IDENTITY': '0' * 40, 'DROIDALLY_DEVELOPMENT_TEAM': 'AAAAAAAAAA',
+            'DROIDALLY_SIGNING_IDENTITY': '0' * 40, 'DROIDALLY_DEVELOPMENT_TEAM': '2XAXFD3872',
             'DROIDALLY_NOTARY_PROFILE': 'not-a-real-release-profile'})
-        with self.assertRaises(ValueError):
+        with patch('release_signing.run', return_value='  0 valid identities found\n') as listing, \
+                self.assertRaisesRegex(ValueError, 'identity/private key'):
             preflight(config)
+        listing.assert_called_once_with(['/usr/bin/security', 'find-identity', '-v', '-p', 'codesigning'])
+
+    def test_public_release_requires_the_team_trusted_by_both_clients(self):
+        with self.assertRaisesRegex(ValueError, '2XAXFD3872'):
+            configuration({'DROIDALLY_SIGNING_MODE': 'developer-id',
+                           'DROIDALLY_SIGNING_IDENTITY': '0' * 40,
+                           'DROIDALLY_DEVELOPMENT_TEAM': 'AAAAAAAAAA',
+                           'DROIDALLY_NOTARY_PROFILE': 'not-a-real-release-profile'})
+
+    def test_identity_lookup_errors_name_the_keychain_recovery_step(self):
+        for failure in [subprocess.CalledProcessError(1, ['/usr/bin/security']),
+                        subprocess.TimeoutExpired(['/usr/bin/security'], 90)]:
+            with self.subTest(failure=type(failure)), patch('release_signing.run', side_effect=failure) as command:
+                with self.assertRaisesRegex(ValueError, r'Developer ID lookup .*unlock the login Keychain'):
+                    preflight(configuration(PREFLIGHT_CONFIG))
+                command.assert_called_once()
+
+    def test_profile_failure_explains_recovery_without_revealing_command_output(self):
+        output = 'fixture private diagnostic text'
+        failure = subprocess.CalledProcessError(1, ['/usr/bin/xcrun'], output=output)
+        with patch('release_signing.run', side_effect=[IDENTITY_LISTING, failure]) as commands:
+            with self.assertRaisesRegex(ValueError, 'check the profile named by DROIDALLY_NOTARY_PROFILE') as error:
+                preflight(configuration(PREFLIGHT_CONFIG))
+        self.assertEqual(commands.call_count, 2)
+        self.assertNotIn(output, str(error.exception))
+        self.assertNotIn(PREFLIGHT_CONFIG['DROIDALLY_NOTARY_PROFILE'], str(error.exception))
+
+    def test_notarization_history_timeout_names_service_access(self):
+        failure = subprocess.TimeoutExpired(['/usr/bin/xcrun'], 45)
+        with patch('release_signing.run', side_effect=[IDENTITY_LISTING, failure]):
+            with self.assertRaisesRegex(ValueError, 'history check timed out.*access to Apple'):
+                preflight(configuration(PREFLIGHT_CONFIG))
+
+    def test_preflight_reports_identity_and_history_without_claiming_signing_access(self):
+        output = StringIO()
+        with patch.dict(os.environ, PREFLIGHT_CONFIG, clear=True), patch('sys.argv', ['release_signing.py', 'preflight']), \
+                patch('release_signing.run', side_effect=[IDENTITY_LISTING, '{"history": []}']) as commands, \
+                redirect_stdout(output):
+            main()
+        self.assertEqual(commands.call_count, 2)
+        self.assertIn('Developer ID identity found', output.getvalue())
+        self.assertIn('submission history is accessible', output.getvalue())
+        self.assertIn('Confirm signing key authorization', output.getvalue())
 
     def test_real_adhoc_code_is_not_a_developer_id_release(self):
         with tempfile.TemporaryDirectory(prefix='droidally-signing-test-') as directory:
@@ -69,6 +127,108 @@ class ReleaseSigningTests(unittest.TestCase):
             self.assertNotEqual(result.returncode, 0)
             self.assertIn('certificate SHA-1 fingerprint', result.stderr)
             self.assertFalse(output.exists())
+
+
+class NotarizationRecoveryTests(unittest.TestCase):
+    submission = '4024ead8-ab6c-4831-8ab9-6b22b4f4ae37'
+
+    def setUp(self):
+        storage = tempfile.TemporaryDirectory(prefix='droidally-notary-unit-')
+        self.addCleanup(storage.cleanup)
+        root = Path(storage.name).resolve()
+        self.archive = root / 'candidate.dmg'
+        self.archive.write_bytes(b'exact signed fixture')
+        self.evidence = root / 'evidence'
+        self.journal = self.evidence / 'candidate.dmg.notary-submission.json'
+        self.config = configuration(PREFLIGHT_CONFIG)
+
+    def response(self, status=None, submission=None):
+        data = {'id': submission or self.submission}
+        if status is not None:
+            data['status'] = status
+        return subprocess.CompletedProcess([], 0, stdout=json.dumps(data), stderr='')
+
+    def test_wait_timeout_resumes_exact_submission_without_a_second_upload(self):
+        def first_attempt(command, **options):
+            state = json.loads(self.journal.read_text())
+            if command[2] == 'submit':
+                self.assertNotIn('--wait', command)
+                self.assertIsNone(state['submission_id'])
+                self.assertEqual(state['archive_sha256'], digest(self.archive))
+                return self.response()
+            self.assertEqual(command[2:4], ['wait', self.submission])
+            self.assertEqual(state['submission_id'], self.submission)
+            raise subprocess.TimeoutExpired(command, options['timeout'], stderr=b'fixture timeout')
+
+        with (patch('release_signing.subprocess.run', side_effect=first_attempt) as tool,
+              patch('release_signing.run') as staple):
+            with self.assertRaisesRegex(ValueError, r'Rerun notarize with the same staged artifact'):
+                notarize(self.archive, self.archive, self.evidence, self.config)
+            self.assertEqual(tool.call_count, 2)
+            staple.assert_not_called()
+        self.assertIn('fixture timeout', (self.evidence / 'candidate.dmg.notary.log').read_text())
+        with (patch('release_signing.subprocess.run', return_value=self.response('Accepted')) as tool,
+              patch('release_signing.run', return_value='validated') as staple):
+            notarize(self.archive, self.archive, self.evidence, self.config)
+            self.assertEqual(tool.call_args.args[0][2:4], ['wait', self.submission])
+            self.assertEqual(tool.call_count, 1)
+            self.assertEqual([call.args[0][2] for call in staple.call_args_list], ['staple', 'validate'])
+
+    def test_indeterminate_upload_requires_history_review(self):
+        failure = subprocess.TimeoutExpired(['notarytool', 'submit'], 300)
+        with (patch('release_signing.subprocess.run', side_effect=failure) as tool,
+              patch('release_signing.run') as staple):
+            for _ in range(2):
+                with self.assertRaisesRegex(ValueError, 'No submission ID was confirmed.*history'):
+                    notarize(self.archive, self.archive, self.evidence, self.config)
+            tool.assert_called_once()
+            staple.assert_not_called()
+
+    def test_new_bytes_cannot_inherit_existing_submission(self):
+        with patch('release_signing.subprocess.run',
+                   side_effect=[self.response(), self.response('In Progress')]):
+            with self.assertRaisesRegex(ValueError, 'Apple has not accepted'):
+                notarize(self.archive, self.archive, self.evidence, self.config)
+        self.archive.write_bytes(b'different staged archive')
+        with patch('release_signing.subprocess.run') as tool:
+            with self.assertRaisesRegex(ValueError, 'different archive, target or team'):
+                notarize(self.archive, self.archive, self.evidence, self.config)
+            tool.assert_not_called()
+
+    def test_accepted_response_must_match_the_saved_id(self):
+        other = '2e8e1559-b591-4e2a-8906-fda1b1d0b662'
+        with (patch('release_signing.subprocess.run',
+                    side_effect=[self.response(), self.response('Accepted', other)]),
+              patch('release_signing.run') as staple):
+            with self.assertRaisesRegex(ValueError, 'did not identify the saved submission'):
+                notarize(self.archive, self.archive, self.evidence, self.config)
+            staple.assert_not_called()
+
+    def test_interrupted_validation_runs_only_validation_for_the_stapled_bytes(self):
+        def staple_then_interrupt(command, **options):
+            if command[2] == 'staple':
+                self.archive.write_bytes(b'exact signed fixture and staple')
+                return 'stapled'
+            raise subprocess.TimeoutExpired(command, 90)
+
+        with (patch('release_signing.subprocess.run', side_effect=[self.response(), self.response('Accepted')]),
+              patch('release_signing.run', side_effect=staple_then_interrupt)):
+            with self.assertRaises(subprocess.TimeoutExpired):
+                notarize(self.archive, self.archive, self.evidence, self.config)
+        with (patch('release_signing.subprocess.run') as tool,
+              patch('release_signing.run', return_value='validated') as staple):
+            notarize(self.archive, self.archive, self.evidence, self.config)
+            tool.assert_not_called()
+            staple.assert_called_once_with(['/usr/bin/xcrun', 'stapler', 'validate', self.archive])
+
+    def test_parallel_invocation_refuses_instead_of_uploading_or_stapling(self):
+        self.evidence.mkdir()
+        with ((self.evidence / 'candidate.dmg.notary.lock').open('ab') as lock,
+              patch('release_signing.subprocess.run') as tool):
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            with self.assertRaisesRegex(ValueError, 'already running'):
+                notarize(self.archive, self.archive, self.evidence, self.config)
+            tool.assert_not_called()
 
 
 if __name__ == '__main__':

@@ -1,4 +1,5 @@
 import AppKit
+import Darwin
 import DroidAllyCore
 import DroidAllyStreaming
 
@@ -36,8 +37,15 @@ final class LauncherController: NSWindowController, NSWindowDelegate, NSTableVie
     var quitting = false
     var pending: [SessionDescriptor] = []
     var restoreTask: Task<Void,Never>?
+    private var sessionJournal: SessionJournalSnapshot?
+    private var sessionJournalTask: Task<Void, Never>?
+    private var sessionJournalNeedsSave = false
+    private var sessionJournalFailure: SessionJournalFailure?
+    var sessionJournalMessage: String? { sessionJournalFailure?.message(for: persistenceURL) }
+    var canRetrySessionJournal: Bool { sessionJournalFailure != nil && sessionJournalTask == nil && !quitting }
     var previousSerials = Set<String>()
     var readySerials = Set<String>()
+    private var wrapperReadinessChecks: [AndroidDevice: TimeInterval] = [:]
     var reconnectRetries: [UUID: ReconnectRetry] = [:]
     var recoveryWaitingForWake = Set<UUID>()
     var retrying = Set<UUID>()
@@ -45,6 +53,7 @@ final class LauncherController: NSWindowController, NSWindowDelegate, NSTableVie
     var loadingAppsSerial: String?
     var appsLoadToken=UUID()
     var appsError:(serial:String,message:String)?
+    private var observedAppAPI: (device: AndroidDevice, level: Int?)?
     var deviceSelectionTask:Task<Void,Never>?
     var deviceSelectionTasks:[UUID:Task<Void,Never>]=[:]
     var sessionPresentation:[LauncherSessionPresentation]?
@@ -89,6 +98,7 @@ final class LauncherController: NSWindowController, NSWindowDelegate, NSTableVie
         controls.onMessage={ [weak self] message in
             guard let self,!self.quitting else {return}
             self.status.stringValue=message;self.onboarding.recordMaintenanceMessage(message)
+            self.updatePhoneScreenPresentation()
         }
         return controls
     }()
@@ -154,7 +164,7 @@ final class LauncherController: NSWindowController, NSWindowDelegate, NSTableVie
     }
     func showLaunchProblem(_ message:String) {
         status.stringValue=message
-        launchPreview?.video.statusMessage=message + "\nConnect the device, or open Window → Launcher."
+        launchPreview?.video.statusMessage=message + "\nConnect the device, or open Window → DroidAlly."
     }
     var preferredSerial: String? {
         let arguments = ProcessInfo.processInfo.arguments
@@ -174,7 +184,6 @@ final class LauncherController: NSWindowController, NSWindowDelegate, NSTableVie
     var persistenceURL: URL {
         if let scope = CompanionQAScope.current { return scope.sessionsURL }
         let directory = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("DroidAlly")
-        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         return directory.appendingPathComponent(isWrapper ? "sessions-\(Bundle.main.bundleIdentifier ?? "wrapper").json" : "sessions.json")
     }
     private var launcherUIReady = false
@@ -211,7 +220,7 @@ final class LauncherController: NSWindowController, NSWindowDelegate, NSTableVie
             else { devicePicker.selectItem(at: -1) }
         }
         window?.center()
-        if sessions.isEmpty, let data = try? Data(contentsOf: persistenceURL), let descriptors = try? JSONDecoder().decode([SessionDescriptor].self, from: data) { pending = descriptors }
+        queueSessionJournal()
         updateLauncherPresentation()
         CompanionLaunchTrace.record("launcher_ui_ready")
     }
@@ -237,11 +246,31 @@ final class LauncherController: NSWindowController, NSWindowDelegate, NSTableVie
     func tableViewSelectionDidChange(_ notification:Notification) {updateLauncherPresentation()}
     var canLaunchSelectedApp:Bool {
         guard let device=selectedDevice else {return false}
-        return !quitting && appLaunchRequest == nil && device.state == "device" && readySerials.contains(device.serial) && appsDeviceSerial == device.serial && selectedApp != nil
+        return !quitting && appLaunchRequest == nil && device.state == "device" && readySerials.contains(device.serial)
+            && unsupportedAppAPI == nil && appsDeviceSerial == device.serial && selectedApp != nil
+    }
+    var unsupportedAppAPI: Int? {
+        guard let selectedDevice, let level = knownAndroidAPI(for: selectedDevice),
+              level < AndroidDiscovery.minimumStreamingAPI else { return nil }
+        return level
+    }
+    func knownAndroidAPI(for device: AndroidDevice) -> Int? {
+        guard observedAppAPI?.device == device else { return nil }
+        return observedAppAPI?.level
+    }
+    var wrapperCreationBlocker: String? {
+        if let api = unsupportedAppAPI { return AndroidDiscovery.streamingUpgradeGuidance(apiLevel: api) }
+        if creatingWrapper { return "DroidAlly is creating or updating a Mac app." }
+        if onboardingPending || onboarding.isRunning || managedNameRepair?.isRunning == true {
+            return "Wait for the current Spotlight app update to finish, then try again."
+        }
+        if canLaunchSelectedApp { return nil }
+        if appLaunchRequest != nil { return "Wait for the Android app to open, then try again." }
+        return "Select an app from a connected Android device."
     }
     var canOnboardSelectedDevice:Bool {
         guard let device=selectedDevice else {return false}
-        return !quitting && device.state == "device" && readySerials.contains(device.serial) && appsDeviceSerial == device.serial && !applications.isEmpty && sharedPreferences.bulkWrapperOnboardingEnabled && !onboardingPending && !onboarding.isRunning && managedNameRepair?.isRunning != true
+        return !quitting && device.state == "device" && readySerials.contains(device.serial) && unsupportedAppAPI == nil && appsDeviceSerial == device.serial && !applications.isEmpty && sharedPreferences.bulkWrapperOnboardingEnabled && !onboardingPending && !onboarding.isRunning && managedNameRepair?.isRunning != true
     }
     func control(_ control:NSControl,textView:NSTextView,doCommandBy selector:Selector)->Bool {
         guard control === search,selector == #selector(NSResponder.insertNewline(_:)) else {return false}
@@ -350,7 +379,6 @@ final class LauncherController: NSWindowController, NSWindowDelegate, NSTableVie
             onboardingButton.isEnabled=sharedPreferences.bulkWrapperOnboardingEnabled && !onboardingPending && !onboarding.isRunning && managedNameRepair?.isRunning != true
             if !sharedPreferences.bulkWrapperOnboardingEnabled && onboarding.isRunning { onboarding.cancel() }
         }
-        let selected = selectedDevice?.serial
         refreshTask = Task {
             defer { refreshing = false; refreshTask = nil;updateLauncherPresentation() }
             do {
@@ -370,6 +398,7 @@ final class LauncherController: NSWindowController, NSWindowDelegate, NSTableVie
                         session.stop(reason: "device_unavailable")
                     }
                 }
+                let selected = selectedDevice?.serial
                 let changed = found != devices
                 devices = found
                 if launcherUIReady && (changed || devicePicker.numberOfItems == 0 || wirelessSelection != nil) {
@@ -382,34 +411,64 @@ final class LauncherController: NSWindowController, NSWindowDelegate, NSTableVie
                     else { devicePicker.selectItem(at: -1) }
                 }
                 discardStaleIconRequests()
-                var probeSerials = Set(sessions.values.filter { sessionStates[$0.descriptor.id] == "disconnected" }.map { $0.descriptor.device.serial })
+                let disconnectedSerials = Set(sessions.values.filter { sessionStates[$0.descriptor.id] == "disconnected" }.map { $0.descriptor.device.serial })
+                var probeSerials = disconnectedSerials
                 if let serial = selectedDevice?.serial { probeSerials.insert(serial) }
                 if let preferredSerial { probeSerials.insert(preferredSerial) }
                 if quickAccess.enabled, let serial = quickAccess.serial { probeSerials.insert(serial) }
                 var ready = Set<String>()
+                var checks: [AndroidDevice: TimeInterval] = [:]
+                var reused = Set<String>()
+                let wrapper = isWrapper
                 for device in found where probeSerials.contains(device.serial) && device.state == "device" {
-                    if await DeviceReadiness.isReady(device: device, toolchain: toolchain) { ready.insert(device.serial) }
+                    // Keep discovery and recovery on every poll. A healthy hidden
+                    // wrapper can reuse its last boot/package probe for up to 30 s.
+                    if wrapper, processedArguments, !forceApps, window?.isVisible != true,
+                       selected == selectedDevice?.serial, readySerials.contains(device.serial),
+                       !disconnectedSerials.contains(device.serial), let checkedAt = wrapperReadinessChecks[device],
+                       ProcessInfo.processInfo.systemUptime - checkedAt < 30,
+                       sessions.values.contains(where: { $0.descriptor.device.serial == device.serial && $0.state == .running && sessionStates[$0.descriptor.id] == "running" }) {
+                        ready.insert(device.serial)
+                        reused.insert(device.serial)
+                        checks[device] = checkedAt
+                    } else if await DeviceReadiness.isReady(device: device, toolchain: toolchain) {
+                        ready.insert(device.serial)
+                        if wrapper { checks[device] = ProcessInfo.processInfo.systemUptime }
+                    }
                 }
+                wrapperReadinessChecks = checks
                 readySerials = ready
+                if let observedAppAPI, !found.contains(observedAppAPI.device) || !ready.contains(observedAppAPI.device.serial) {
+                    self.observedAppAPI = nil
+                }
                 quickAccess.observe(devices: found, ready: ready)
                 companion.catalogVisibilityChanged()
                 pollAudioControls()
                 // Recover before catalog/icon work. Transport callbacks enqueue
                 // intent even when a short USB outage was invisible to polling.
-                await recoverInterruptedSessions(ready: ready)
+                // If recovery arrives during another device's probe, wait for
+                // a fresh readiness check for any transport reused above.
+                await recoverInterruptedSessions(ready: ready.subtracting(reused))
                 guard !quitting, !Task.isCancelled else { return }
                 // A wrapper already knows its package/name/icon. Never wait for the
                 // full catalog (or fetch every app icon) to launch that identity.
-                if (!isWrapper || window?.isVisible == true), forceApps || changed || appsDeviceSerial != selectedDevice?.serial || selectedDevice.map({ !ready.contains($0.serial) }) == true { await loadApps(readinessChecked: true) }
+                if (!isWrapper || window?.isVisible == true),
+                   forceApps || changed || (appsDeviceSerial != selectedDevice?.serial && unsupportedAppAPI == nil)
+                    || selectedDevice.map({ !ready.contains($0.serial) }) == true {
+                    await loadApps(readinessChecked: true, forceCompatibilityCheck: forceApps)
+                }
                 if devices.isEmpty { showLaunchProblem("No Android device found. Check USB debugging, authorization, or start an emulator.") }
                 else if selectedDevice == nil, let preferredSerial { showLaunchProblem("Waiting for requested Android device \(preferredSerial).") }
                 previousSerials = connected; updateSessions();pollPhoneDisplayControls();pollAudioControls()
                 await launchArgumentsIfNeeded()
-            } catch { showLaunchProblem(error.localizedDescription) }
+            } catch {
+                wrapperReadinessChecks.removeAll()
+                showLaunchProblem(error.localizedDescription)
+            }
         }
     }
 
-    func wirelessDidConnect(_ serial: String?) {
+    func wirelessDidConnect(_ serial: String) {
         guard !quitting, !isWrapper else { return }
         wirelessSelection = serial
         refreshDevices()
@@ -439,7 +498,7 @@ final class LauncherController: NSWindowController, NSWindowDelegate, NSTableVie
         }
         deviceSelectionTask=task;deviceSelectionTasks[id]=task
     }
-    func loadApps(readinessChecked: Bool = false) async {
+    func loadApps(readinessChecked: Bool = false, forceCompatibilityCheck: Bool = false) async {
         guard !quitting,!Task.isCancelled else {return}
         guard let device=selectedDevice,device.state == "device" else {applications=[];appsDeviceSerial=nil;filterApps();return}
         guard loadingAppsSerial != device.serial else {return}
@@ -449,6 +508,17 @@ final class LauncherController: NSWindowController, NSWindowDelegate, NSTableVie
         guard selectedDevice?.serial==device.serial,appsLoadToken==token,!quitting,!Task.isCancelled else {return}
         if ready {readySerials.insert(device.serial)} else {readySerials.remove(device.serial)}
         guard ready else {applications=[];appsDeviceSerial=nil;filterApps();status.stringValue="Waiting for Android to finish booting on \(device.model)…";return}
+        if forceCompatibilityCheck || observedAppAPI?.device != device {
+            let level = try? await discovery.apiLevel(device: device)
+            guard selectedDevice == device, appsLoadToken == token, !quitting, !Task.isCancelled else { return }
+            observedAppAPI = (device, level)
+            updatePhoneScreenPresentation()
+        }
+        if let api = unsupportedAppAPI {
+            applications = []; appsDeviceSerial = nil; filterApps()
+            status.stringValue = AndroidDiscovery.streamingUpgradeGuidance(apiLevel: api)
+            return
+        }
         status.stringValue="Reading apps from \(device.model)…"
         do {
             let found=try await discovery.applications(device:device)
@@ -537,6 +607,12 @@ final class LauncherController: NSWindowController, NSWindowDelegate, NSTableVie
             hosts[descriptor.id] = host
             if !reusingPreview,host.window?.isMiniaturized != true {host.showWindow(nil);host.window?.makeKeyAndOrderFront(nil)}
             session.recordClientEvent("loading_window_presented",details:["window_number":String(host.window?.windowNumber ?? -1),"width":String(Int(host.video.bounds.width)),"height":String(Int(host.video.bounds.height)),"launcher_visible":String(window?.isVisible ?? false)])
+        } else {
+            session.onStartupProgress = { [weak self, weak session] _ in
+                guard let self, let session, self.sessions[descriptor.id] === session,
+                      self.sessionStates[descriptor.id] == "starting" else { return }
+                self.updateSessionCards()
+            }
         }
         session.onState = { [weak self, weak session] state, message in
             guard let self, let session, self.sessions[descriptor.id] === session else { return }
@@ -649,7 +725,7 @@ final class LauncherController: NSWindowController, NSWindowDelegate, NSTableVie
             session.recordClientEvent("app_move_presented", details: ["window_number": String(host.window?.windowNumber ?? -1)])
             return
         }
-        let reason = message ?? "The Android stream ended without an error message. Its process and Android server output are in the session log."
+        let reason = message ?? "The Android stream ended without an error message."
         sessionErrors[id] = reason
         if session.state == .failed, let recovery = session.recoveryReason {
             enqueueRecovery(session, reason: recovery)
@@ -657,11 +733,30 @@ final class LauncherController: NSWindowController, NSWindowDelegate, NSTableVie
             // stop() briefly emits stopped before a typed failure. Do not erase
             // the successor's inherited budget at that intermediate callback.
             if session.state == .failed { reconnectRetries.removeValue(forKey: id); recoveryWaitingForWake.remove(id) }
-            hosts[id]?.video.statusMessage = String(reason.prefix(240)) + "\nChoose Retry, or open the session Log in DroidAlly."
+            hosts[id]?.video.statusMessage = String(reason.prefix(240)) + "\nChoose Retry, or choose Show Logs in DroidAlly’s Sessions view."
             hosts[id]?.video.canRetry = true
-            status.stringValue = "\(session.descriptor.application.name): \(reason.prefix(350)) Open its Log for details."
+            status.stringValue = "\(session.descriptor.application.name): \(reason.prefix(350)) Choose Show Logs for details."
         }
         if isWrapper { NSApp.setActivationPolicy(.regular); showWindow(nil); window?.makeKeyAndOrderFront(nil); NSApp.activate(ignoringOtherApps: true) }
+    }
+    func revealSessionLogs(for session: BridgeSession) {
+        let candidates = [session.logURL, session.eventLogURL]
+        Task { [weak self, weak session] in
+            let files = await Task.detached(priority: .userInitiated) {
+                candidates.filter { url in
+                    guard let info = try? url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey]) else { return false }
+                    return info.isRegularFile == true && info.isSymbolicLink != true
+                }
+            }.value
+            guard let self, let session, !self.quitting, self.sessions[session.descriptor.id] === session else { return }
+            guard !files.isEmpty else {
+                self.status.stringValue = session.state == .starting
+                    ? "This session hasn’t written a log yet. Try Show Logs again after the app starts."
+                    : "DroidAlly couldn’t find a log for this session. If the problem persists, choose Help → Diagnostics."
+                return
+            }
+            NSWorkspace.shared.activateFileViewerSelecting(files)
+        }
     }
     func retry(_ id: UUID, backend: BackendKind? = nil) {
         guard let previous = sessions[id], !retrying.contains(id), !quitting else { return }
@@ -714,6 +809,9 @@ final class LauncherController: NSWindowController, NSWindowDelegate, NSTableVie
     func updateSessions() {
         companion.markSessionsChanged()
         publishWrapperSessions()
+        updateSessionCards()
+    }
+    private func updateSessionCards() {
         guard launcherUI != nil else { return }
         let visible=visibleSessions
         let presentation=visible.values.map {LauncherSessionPresentation(controller:self,session:$0)}.sorted {$0.id.uuidString<$1.id.uuidString}
@@ -722,14 +820,18 @@ final class LauncherController: NSWindowController, NSWindowDelegate, NSTableVie
         guard presentation != sessionPresentation || externalPresentation != launchedAppPresentation else {updateLauncherPresentation();return}
         sessionPresentation=presentation
         launchedAppPresentation=externalPresentation
+        let appNames = visible.values.map { $0.descriptor.application.name } + external.map { $0.app.name }
+        var seenNames = Set<String>()
+        var sharedNames = Set<String>()
+        for name in appNames where !seenNames.insert(name).inserted { sharedNames.insert(name) }
         for view in sessionList.arrangedSubviews {sessionList.removeArrangedSubview(view);view.removeFromSuperview()}
         if visible.isEmpty && external.isEmpty {sessionList.addArrangedSubview(LauncherUI.sessionEmptyLabel())}
         for (id,session) in visible.sorted(by:{$0.value.descriptor.application.name.localizedStandardCompare($1.value.descriptor.application.name) == .orderedAscending}) {
-            let row=LauncherUI.sessionCard(controller:self,id:id,session:session)
+            let row=LauncherUI.sessionCard(controller:self,id:id,session:session,showIdentity:sharedNames.contains(session.descriptor.application.name))
             sessionList.addArrangedSubview(row);row.widthAnchor.constraint(equalTo:sessionList.widthAnchor).isActive=true
         }
         for app in external {
-            let row = LauncherUI.launchedAppCard(controller: self, app: app)
+            let row = LauncherUI.launchedAppCard(controller: self, app: app, showIdentity: sharedNames.contains(app.app.name))
             sessionList.addArrangedSubview(row); row.widthAnchor.constraint(equalTo: sessionList.widthAnchor).isActive = true
         }
         updateLauncherPresentation()
@@ -745,37 +847,130 @@ final class LauncherController: NSWindowController, NSWindowDelegate, NSTableVie
         return pending.filter {aliases.contains($0.device.serial)}
     }
     func save() {
-        var intents=Dictionary(pending.map {($0.id,$0)},uniquingKeysWith:{first,_ in first})
-        for session in sessions.values {intents[session.descriptor.id]=session.descriptor}
-        let values=intents.values.sorted {$0.id.uuidString<$1.id.uuidString}
-        if let data = try? JSONEncoder().encode(values) { try? data.write(to: persistenceURL, options: .atomic) }
+        sessionJournalNeedsSave = true
+        queueSessionJournal()
+    }
+    @objc func retrySessionJournal() {
+        guard canRetrySessionJournal else { return }
+        queueSessionJournal(reload: true)
+    }
+    func waitForSessionJournal() async {
+        await sessionJournalTask?.value
+    }
+    private func queueSessionJournal(reload: Bool = false) {
+        guard sessionJournalTask == nil, reload || sessionJournalFailure == nil,
+              reload || sessionJournal == nil || sessionJournalNeedsSave else { return }
+        sessionJournalTask = Task { await synchronizeSessionJournal(reload: reload) }
+        launcherUI?.refreshSessionJournal()
+    }
+    private func synchronizeSessionJournal(reload: Bool) async {
+        defer {
+            sessionJournalTask = nil
+            launcherUI?.refreshSessionJournal()
+        }
+        let url = persistenceURL
+        if reload || sessionJournal == nil {
+            do {
+                let disk = try await Task.detached { try SessionJournalSnapshot.read(url) }.value
+                let previous = Set(sessionJournal?.descriptors.map(\.id) ?? [])
+                let dismissed = previous.subtracting(pending.map(\.id)).subtracting(sessions.keys)
+                var restored = Dictionary(disk.descriptors.filter {
+                    !dismissed.contains($0.id) && sessions[$0.id] == nil
+                }.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+                // Keep only local additions when reloading. A different writer
+                // may have removed one of the previously read descriptors.
+                for intent in pending where !previous.contains(intent.id) { restored[intent.id] = intent }
+                pending = restored.values.sorted { $0.id.uuidString < $1.id.uuidString }
+                sessionJournal = disk
+                sessionJournalFailure = nil
+            } catch {
+                sessionJournalFailure = .unreadable
+                return
+            }
+        }
+        while sessionJournalNeedsSave, let snapshot = sessionJournal {
+            sessionJournalNeedsSave = false
+            var intents = Dictionary(pending.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+            for session in sessions.values { intents[session.descriptor.id] = session.descriptor }
+            let values = intents.values.sorted { $0.id.uuidString < $1.id.uuidString }
+            do {
+                sessionJournal = try await Task.detached {
+                    try snapshot.write(values, to: url)
+                }.value
+                sessionJournalFailure = nil
+            } catch {
+                sessionJournalNeedsSave = true
+                sessionJournalFailure = (error as? SessionJournalFailure) ?? .writeFailed
+                return
+            }
+        }
     }
     @objc func restoreAction() {
         guard restoreTask == nil,!quitting else {return}
         let restore=restorableSessions
         guard !restore.isEmpty else {return}
+        let selectedSerial = selectedDevice?.serial
         restoreTask=Task {
             defer {restoreTask=nil;updateLauncherPresentation()}
             for descriptor in restore {
                 guard !quitting,!Task.isCancelled else {break}
-                if let device = devices.first(where: { $0.serial == descriptor.device.serial && $0.state == "device" }), await DeviceReadiness.isReady(device: device, toolchain: toolchain) {
-                    guard !quitting,!Task.isCancelled else {break}
-                    _ = await launch(device:device,app:descriptor.application,configuration:descriptor.configuration,readinessChecked:true,restoring:descriptor.id)
-                } else if !quitting,!Task.isCancelled {status.stringValue = "Waiting for \(descriptor.device.model) to connect and finish booting before restoring \(descriptor.application.name)."}
+                let savedSerial = descriptor.device.serial
+                let candidates = DeviceSelection.restoreCandidates(in: devices, savedSerial: savedSerial,
+                    selectedSerial: selectedSerial, authenticatedAlias: authenticatedRestoreAlias(for: savedSerial))
+                var admitted = false
+                for device in candidates {
+                    guard await DeviceReadiness.isReady(device: device, toolchain: toolchain) else { continue }
+                    guard !quitting, !Task.isCancelled else { break }
+                    // The readiness probe suspended. Verify an alternate transport
+                    // still identifies as the saved phone at launch admission.
+                    let session = await launch(device: device, app: descriptor.application, configuration: descriptor.configuration,
+                                               readinessChecked: true, restoring: descriptor.id, admissionCheck: { [weak self] in
+                        guard let self, self.devices.contains(where: { $0.serial == device.serial && $0.state == "device" }),
+                              device.serial == savedSerial || self.authenticatedRestoreAlias(for: savedSerial) == device.serial else {
+                            throw BridgeError.message("The phone connection changed. Reconnect the phone and choose Restore again.")
+                        }
+                    })
+                    admitted = session != nil
+                    if admitted { break }
+                }
+                guard !quitting, !Task.isCancelled else { break }
+                if !admitted {
+                    status.stringValue = "Couldn’t restore \(descriptor.application.name). Reconnect \(descriptor.device.model) using its saved connection, or connect its Companion on the new connection. Then choose Restore again."
+                }
             }
         }
     }
+    private func authenticatedRestoreAlias(for savedSerial: String) -> String? {
+        let phones = companion.devices.filter { $0.paired && $0.trustID != nil && $0.aliases.contains(savedSerial) }
+        guard phones.count == 1, let phone = phones.first, phone.connected, phone.aliases.contains(phone.serial) else { return nil }
+        return phone.serial
+    }
     @objc func openDiagnostics() {
-        let dir = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs/DroidAlly")
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "development"
-        let report = "DroidAlly \(version)\nBundle: \(Bundle.main.bundleIdentifier ?? "unbundled")\nPID: \(getpid())\nADB: \(toolchain.adb)\nscrcpy: \(toolchain.scrcpy)\nserver: \(toolchain.server)\nDevices: \(devices)\nSessions: \(sessionStates)\nIcon recovery: \(iconRecoveryMessages)\n"
-        try? report.write(to: dir.appendingPathComponent("diagnostics.txt"), atomically: true, encoding: .utf8)
-        NSWorkspace.shared.open(dir)
+        let directory = BridgeSession.logDirectory
+        Task { [weak self] in
+            let folderExists = await Task.detached(priority: .utility) {
+                (try? directory.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true
+            }.value
+            guard let self, !self.quitting else { return }
+            if folderExists, NSWorkspace.shared.open(directory) { return }
+            let alert = NSAlert()
+            if folderExists {
+                alert.messageText = "Couldn’t open the DroidAlly logs folder."
+                alert.informativeText = "In Finder, choose Go to Folder in the Go menu and enter \(directory.path)."
+            } else {
+                alert.messageText = "The DroidAlly logs folder is unavailable."
+                alert.informativeText = "Try opening an Android app window, then choose Open Logs Folder again."
+            }
+            if let window = NSApp.keyWindow, window.attachedSheet == nil {
+                alert.beginSheetModal(for: window, completionHandler: nil)
+            } else {
+                alert.runModal()
+            }
+        }
     }
     @objc func createWrapper() {
-        guard let device = selectedDevice, let app = selectedApp, !creatingWrapper else { return }
-        guard managedNameRepair?.isRunning != true,!onboardingPending,!onboarding.isRunning else {status.stringValue="Wait for the current Mac app update to finish.";return}
+        if let blocker = wrapperCreationBlocker { status.stringValue = blocker; return }
+        guard let device = selectedDevice, let app = selectedApp else { return }
         let chosenBackend = backend
         creatingWrapper = true;updateLauncherPresentation(); status.stringValue = "Loading Android icon and building \(app.name)'s Mac app…"
         wrapperTask = Task {
@@ -789,7 +984,7 @@ final class LauncherController: NSWindowController, NSWindowDelegate, NSTableVie
                 guard !quitting, !Task.isCancelled else { return }
                 let qaDestination = CompanionQAScope.current?.root.appendingPathComponent("ManualApps", isDirectory: true)
                 let url = try await MacAppWrapper.create(application: app, device: device, backend: chosenBackend, iconPNG: png, destinationRoot: qaDestination)
-                status.stringValue = "Created or updated \(url.path). Existing launch settings are preserved; the previous generation is retained under .DroidAlly Backups."
+                status.stringValue = "Created or updated \(url.path). Updates preserve launch settings and keep the previous version in .DroidAlly Backups."
                 NSWorkspace.shared.activateFileViewerSelecting([url])
             } catch { status.stringValue = "Mac app was not changed: " + error.localizedDescription }
         }
@@ -837,7 +1032,8 @@ final class LauncherController: NSWindowController, NSWindowDelegate, NSTableVie
         await onboarding.cancelAndWait()
         await managedNameRepair?.cancelAndWait()
         await phoneDisplayControls.cancelAndWait()
-        save(); timer?.invalidate(); iconQueue.removeAll(); for task in iconTasks.values { task.cancel() }
+        save(); await waitForSessionJournal()
+        timer?.invalidate(); iconQueue.removeAll(); for task in iconTasks.values { task.cancel() }
         refreshTask?.cancel()
         wrapperTask?.cancel()
         for session in Array(sessions.values) + Array(retiring.values) { session.stop(reason: "application_quit") }
@@ -861,6 +1057,67 @@ final class LauncherController: NSWindowController, NSWindowDelegate, NSTableVie
         for session in owned { session.stop(reason: "application_quit") }
         for session in owned { await session.stopAndWait() }
         retiring.removeAll()
+    }
+}
+
+private enum SessionJournalFailure: Error {
+    case unreadable, changed, busy, writeFailed
+
+    func message(for url: URL) -> String {
+        switch self {
+        case .unreadable:
+            return "DroidAlly couldn’t read saved sessions. Restore a readable copy or move the existing file aside in Finder, then choose Retry Session Storage.\n\(url.path)"
+        case .changed:
+            return "Saved sessions changed while DroidAlly was open. Choose Retry Session Storage to load the new history before saving."
+        case .busy:
+            return "Another DroidAlly process is saving sessions. Choose Retry Session Storage when it finishes."
+        case .writeFailed:
+            return "DroidAlly couldn’t save sessions. Check access to the folder and available disk space, then choose Retry Session Storage.\n\(url.deletingLastPathComponent().path)"
+        }
+    }
+}
+
+private struct SessionJournalSnapshot {
+    let bytes: Data?
+    let descriptors: [SessionDescriptor]
+
+    static func read(_ url: URL) throws -> Self {
+        let bytes = try readBytes(url)
+        let descriptors = try bytes.map { try JSONDecoder().decode([SessionDescriptor].self, from: $0) } ?? []
+        return Self(bytes: bytes, descriptors: descriptors)
+    }
+
+    func write(_ values: [SessionDescriptor], to url: URL) throws -> Self {
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let lock = open(url.appendingPathExtension("lock").path, O_CREAT | O_RDWR | O_NOFOLLOW | O_CLOEXEC, 0o600)
+        guard lock >= 0 else { throw SessionJournalFailure.writeFailed }
+        defer { Darwin.close(lock) }
+        var lockMetadata = stat()
+        guard fstat(lock, &lockMetadata) == 0, lockMetadata.st_mode & S_IFMT == S_IFREG,
+              lockMetadata.st_uid == geteuid(), lockMetadata.st_mode & 0o077 == 0 else {
+            throw SessionJournalFailure.writeFailed
+        }
+        guard flock(lock, LOCK_EX | LOCK_NB) == 0 else {
+            throw errno == EWOULDBLOCK ? SessionJournalFailure.busy : SessionJournalFailure.writeFailed
+        }
+        guard try Self.readBytes(url) == bytes else { throw SessionJournalFailure.changed }
+        let encoded = try JSONEncoder().encode(values)
+        try encoded.write(to: url, options: .atomic)
+        return Self(bytes: encoded, descriptors: values)
+    }
+
+    private static func readBytes(_ url: URL) throws -> Data? {
+        let descriptor = open(url.path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+        if descriptor < 0 {
+            if errno == ENOENT { return nil }
+            throw SessionJournalFailure.unreadable
+        }
+        let file = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
+        var metadata = stat()
+        guard fstat(descriptor, &metadata) == 0, metadata.st_mode & S_IFMT == S_IFREG else {
+            throw SessionJournalFailure.unreadable
+        }
+        return try file.readToEnd() ?? Data()
     }
 }
 

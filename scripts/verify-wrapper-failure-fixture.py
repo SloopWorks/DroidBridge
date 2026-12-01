@@ -48,7 +48,7 @@ elif args[:3] == ['shell', 'rm', '-f'] and mode == 'icons-slow':
     with open(os.environ['DROIDALLY_QA_MODE'] + '.cleaned', 'a') as log: log.write(json.dumps(args) + '\n')
 elif args[:3] == ['shell', 'getprop', 'ro.build.version.sdk']: print(35)
 elif args[:2] == ['shell', 'getprop']: print(1)
-elif args[:4] == ['shell', 'cmd', 'package', 'resolve-activity']: print('com.sloopworks.droidally.testapp/.MainActivity')
+elif args[:4] == ['shell', 'cmd', 'package', 'query-activities']: print('com.sloopworks.droidally.testapp/.MainActivity')
 elif args[:4] == ['shell', 'cmd', 'package', 'path']: print('package:/system/framework/framework-res.apk')
 elif args[:2] == ['forward', 'tcp:0']:
     if mode in ('native-fault', 'native-present'):

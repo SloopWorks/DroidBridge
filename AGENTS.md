@@ -19,7 +19,7 @@ verification; certificate installation alone is not release acceptance. Initial
 codesign probes timed out despite valid certificate trust and an unlocked
 Keychain. Read-back found only `apple-tool:` in this new key's partition list;
 `apple:` is also required for codesign. An owner-run
-`Authorize DroidAlly Signing.command` in the same local folder targets this
+`Authorize DroidBridge Signing.command` in the same local folder targets this
 certificate/key and preserves its application ACLs. Owner authorization is
 pending; computer control cannot access SecurityAgent. Verify a real signing
 operation before claiming the identity usable.

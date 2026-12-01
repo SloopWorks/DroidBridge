@@ -44,6 +44,9 @@ public final class IconHelper {
                 String key = component.flattenToString();
                 if (chosen == null || key.compareTo(chosen) < 0) { resolved = candidate; chosen = key; }
             }
+            if (resolved == null && preferred != null) {
+                resolved = pm.resolveActivity(preferred, 0);
+            }
             if (resolved == null) {
                 Intent leanback = pm.getLeanbackLaunchIntentForPackage(args[0]);
                 if (leanback != null) resolved = pm.resolveActivity(leanback, 0);

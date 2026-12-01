@@ -7,7 +7,7 @@ extension LauncherController {
     /// A current companion snapshot can improve the visible catalog without
     /// changing ADB readiness or delaying an immutable wrapper launch.
     func acceptCompanionCatalog(serial: String, apps: [CompanionApp]) {
-        guard !isWrapper, !quitting, selectedDevice?.serial == serial, readySerials.contains(serial), apps.count <= 4096,
+        guard !isWrapper, !quitting, selectedDevice?.serial == serial, readySerials.contains(serial), unsupportedAppAPI == nil, apps.count <= 4096,
               apps.allSatisfy({ (try? AndroidDiscovery.validatePackage($0.packageName)) != nil }) else { return }
         appsLoadToken = UUID(); loadingAppsSerial = nil
         let prefix = serial + ":", packages = Set(apps.map(\.packageName))

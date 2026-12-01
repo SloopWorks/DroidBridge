@@ -166,3 +166,34 @@ normal flow, process/identity inspection errors, timeout, cleanup failure and PI
 reuse; a separate wrong-observer-PID check rejects stale provenance. These tests
 start no processes or GUI windows. The source-hashed receipt above records them;
 they approve the method, not the still-unexecuted quiet performance gate.
+
+## Hardened AppKit observation
+
+The packaged version-1 observer is activated only for an explicitly requested
+native startup probe in a valid private QA scope for `emulator-5580`. The
+injected and in-process observers use the same public AppKit visibility and
+input-readiness predicates, with a nominal 10 ms sampling cadence. Timer delivery
+can be delayed by main-run-loop load. The predicates establish when the window is
+visible to AppKit and the video view accepts input. Physical focus and what the
+compositor draws require their own checks.
+
+Both measurements use the Python process clock immediately before spawn and
+the child's awake system uptime. The hardened clock fixture verifies their
+agreement on this host. The observer's intermediate entry timestamp is from
+the Objective-C dylib constructor in injected mode and from early Swift entry in
+native mode. Keep those phase timings and their cohorts separate. The optional
+paired observer mode measures both on a single ad hoc process for calibration.
+
+The version-1 harness separately verifies first decoded content for the
+observed window using the existing session receipt. The event records the awake
+clock, decoded frame count and selected 30 fps configuration for the scoped
+probe. Full product tracing stays disabled during a quiet run.
+
+For hardened candidates use `--observer native` and the same 20-per-cohort ABBA
+plan, with the original numerical limits. Its report records the comparison in
+`comparison_passed` and leaves the historical injected result unassessed. Record
+fresh standalone AppKit results in the same quiet host window. The hardened
+fixture and package preflight establish observer compatibility. Installed
+product timing remains open until the foreground run is complete.
+
+[Benchmark runbook](../../verification/rename-port/performance/PREVIEW_RUNBOOK.md) · [Hardened observer evidence](../../verification/rename-port/hardened-startup/REPORT.md) · [Foundation Timer](https://developer.apple.com/documentation/foundation/timer) · [Foundation system uptime](https://developer.apple.com/documentation/foundation/processinfo/systemuptime)

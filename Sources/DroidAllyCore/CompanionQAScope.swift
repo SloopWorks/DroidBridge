@@ -33,6 +33,7 @@ public struct CompanionQAScope: Sendable {
     public var logDirectory: URL { root.appendingPathComponent("Logs", isDirectory: true) }
     public var sessionsURL: URL { root.appendingPathComponent("sessions.json") }
     public var brokerDirectory: URL { root.appendingPathComponent("CompanionBroker", isDirectory: true) }
+    public var launchAgentDirectory: URL { root.appendingPathComponent("LaunchAgents", isDirectory: true) }
     public var managedPaths: ManagedAppsPaths { ManagedAppsPaths(privateRoot: root.appendingPathComponent("ManagedApps.noindex"), activeRoot: root.appendingPathComponent("Applications")) }
     public func filterDevices(_ devices: [AndroidDevice]) -> [AndroidDevice] { devices.filter { $0.serial == serial } }
 }

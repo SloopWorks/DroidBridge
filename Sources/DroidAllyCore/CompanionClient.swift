@@ -150,6 +150,9 @@ public actor CompanionClient {
         if ["notification_preferences", "notification_reply", "dismiss_notification"].contains(kind), !sample.notificationScopeV2 {
             throw CompanionBoundaryError("companion_update_required", "Update the Android companion before controlling notification sharing or actions.")
         }
+        if kind == "notification_preferences", payload["expected_revision"] != nil, !sample.notificationPolicyV1 {
+            throw CompanionBoundaryError("companion_update_required", "Update the Android companion in Devices before changing notification sharing.")
+        }
         let now = CompanionClock.nowMS()
         commandBodies = commandBodies.filter { $0.value.0 > now }
         let body: [String: CompanionJSON]
@@ -182,6 +185,9 @@ public actor CompanionClient {
         let _: CompanionJSON = try await json("POST", "/v1/state", body: value)
     }
     public func diagnostics() async throws -> [String: CompanionJSON] { try await json("GET", "/v1/diagnostics") }
+    public func notificationPolicy() async throws -> [String: CompanionJSON] {
+        try await json("GET", "/v1/notification-policy")
+    }
     public func trustedMacs() async throws -> [CompanionTrust] {
         struct List: Decodable { let items: [CompanionTrust] }
         let result: List = try await json("GET", "/v1/trust")

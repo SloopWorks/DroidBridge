@@ -13,6 +13,15 @@ final class BrokerAdmissionTLSPeer:@unchecked Sendable {
     var requestedPaths:[String] { ((try? String(contentsOf:directory.appendingPathComponent("paths.txt"))) ?? "").split(separator:"\n").map(String.init) }
     var stateBodies:[[String:Any]] { ((try? String(contentsOf:directory.appendingPathComponent("states.jsonl"))) ?? "").split(separator:"\n").compactMap {try? JSONSerialization.jsonObject(with:Data($0.utf8)) as? [String:Any]} }
     var commandBodies:[[String:Any]] { ((try? String(contentsOf:directory.appendingPathComponent("commands.jsonl"))) ?? "").split(separator:"\n").compactMap {try? JSONSerialization.jsonObject(with:Data($0.utf8)) as? [String:Any]} }
+    var transferReceiptBodies: [[String: Any]] { ((try? String(contentsOf: directory.appendingPathComponent("transfer-receipts.jsonl"))) ?? "").split(separator: "\n").compactMap { try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any] } }
+    func setTransferReceiptStatus(_ status: String) throws { try status.write(to: directory.appendingPathComponent("transfer-receipt-status"), atomically: true, encoding: .utf8) }
+    func setNotificationPolicy(enabled: Bool, packages: [String], assertedTrust: String? = nil) throws {
+        var policy: [String: Any] = ["enabled": enabled, "packages": packages]
+        if let assertedTrust { policy["trust_id"] = assertedTrust }
+        try JSONSerialization.data(withJSONObject: policy).write(to: directory.appendingPathComponent("notification-policy.json"), options: .atomic)
+    }
+    func corruptNotificationReceipt() throws { try Data().write(to: directory.appendingPathComponent("notification-receipt-mismatch")) }
+    func removeNotificationPolicyCapability() throws { try Data().write(to: directory.appendingPathComponent("notification-policy-incompatible")) }
     var blockedRequestSeen:Bool {FileManager.default.fileExists(atPath:directory.appendingPathComponent("blocked").path)}
     func releaseBlocked(){try? Data([1]).write(to:directory.appendingPathComponent("release"))}
     func resetSnapshot(){try? FileManager.default.removeItem(at:directory.appendingPathComponent("snapshot"))}
@@ -28,7 +37,7 @@ final class BrokerAdmissionTLSPeer:@unchecked Sendable {
         let data = try JSONSerialization.data(withJSONObject: ["epoch": epoch, "events": events, "next_sequence": next, "reset_required": reset, "fixture_page_id": UUID().uuidString])
         try data.write(to: directory.appendingPathComponent("catalog-event-page.json"), options: .atomic)
     }
-    init(heartbeat:Bool=false,blockedPath:String="",notificationScopeV2:Bool=true)throws {
+    init(heartbeat:Bool=false,blockedPath:String="",notificationScopeV2:Bool=true,notificationPolicyV1:Bool=true)throws {
         directory=FileManager.default.temporaryDirectory.appendingPathComponent("admission-tls-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at:directory,withIntermediateDirectories:false,attributes:[.posixPermissions:0o700])
         func openssl(_ args:[String])throws{let p=Process();p.executableURL=URL(fileURLWithPath:"/usr/bin/openssl");p.arguments=args;p.standardError=FileHandle.nullDevice;p.standardOutput=FileHandle.nullDevice;try p.run();p.waitUntilExit();guard p.terminationStatus==0 else{throw NSError(domain:"TLS",code:1)}}
@@ -38,8 +47,8 @@ final class BrokerAdmissionTLSPeer:@unchecked Sendable {
         try openssl(["req","-x509","-newkey","ec","-pkeyopt","ec_paramgen_curve:prime256v1","-pkeyopt","ec_param_enc:named_curve","-sha256","-nodes","-keyout",key.path,"-out",cert.path,"-days","1","-config",configuration.path])
         try openssl(["x509","-in",cert.path,"-outform","DER","-out",der.path]);serverPin=CompanionClient.sha256(try Data(contentsOf:der))
         let source = #"""
-        import socket,ssl,pathlib,sys,json,datetime,threading,time,urllib.parse
-        root=pathlib.Path(sys.argv[1]);device,trust,pair=sys.argv[2:5];heartbeat=sys.argv[5]=='1';blocked=sys.argv[6];notification_scope=sys.argv[7]=='1'
+        import socket,ssl,pathlib,sys,json,datetime,threading,time,urllib.parse,hashlib
+        root=pathlib.Path(sys.argv[1]);device,trust,pair=sys.argv[2:5];heartbeat=sys.argv[5]=='1';blocked=sys.argv[6];notification_scope=sys.argv[7]=='1';notification_policy=sys.argv[8]=='1'
         ctx=ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER);ctx.minimum_version=ssl.TLSVersion.TLSv1_2
         ctx.set_ecdh_curve('prime256v1')
         ctx.load_cert_chain(str(root/'cert.pem'),str(root/'key.pem'))
@@ -47,6 +56,13 @@ final class BrokerAdmissionTLSPeer:@unchecked Sendable {
         (root/'port.tmp').write_text(str(server.getsockname()[1]));(root/'port.tmp').replace(root/'port')
         clock_epoch=device;pair_expiry=int(time.monotonic()*1000)+120000
         catalog_lock=threading.Lock();served_catalog_resets=set()
+        policy_file=root/'notification-policy.json'
+        def policy():
+          value=json.loads(policy_file.read_text()) if policy_file.exists() else {'enabled':False,'packages':[]}
+          value={'device_id':device,'trust_id':trust,'phone_sharing_enabled':True,'android_access_granted':True,**value}
+          value['packages']=sorted(set(value['packages']))
+          value['revision']=hashlib.sha256('\n'.join([value['trust_id'],str(value['enabled']).lower(),*value['packages']]).encode()).hexdigest()
+          return value
         def catalog_event_page(query):
           with catalog_lock:
             page=json.loads((root/'catalog-event-page.json').read_text())
@@ -80,18 +96,44 @@ final class BrokerAdmissionTLSPeer:@unchecked Sendable {
                 while not (root/'release').exists() and time.monotonic()<deadline:time.sleep(.002)
               if path=='/v1/commands':
                 with (root/'commands.jsonl').open('a') as record:record.write(json.dumps(json.loads(body[:length]))+'\n')
+              if method=='GET' and path.startswith('/v1/transfers/') and path.endswith('/chunks/0'):
+                chunk=b'DroidAlly fixture chunk'
+                chunk_header=('HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nX-Chunk-SHA256: '+hashlib.sha256(chunk).hexdigest()+'\r\nContent-Length: '+str(len(chunk))+'\r\nConnection: close\r\n\r\n').encode()
+                stream.sendall(chunk_header+chunk)
+                return
               status=200
-              if path=='/v1/hello':data={'device_id':device,'device_name':'TLS broker fixture','protocol_min':1,'protocol_max':1,'capabilities':['clock_anchor_v1']+(['notification_scope_v2'] if notification_scope else [])+(['state_heartbeat'] if heartbeat else []),'pairing_available':True,'clock_epoch':clock_epoch,'server_uptime_ms':int(time.monotonic()*1000),'server_time':int(time.time())}
+              if path=='/v1/hello':data={'device_id':device,'device_name':'TLS broker fixture','protocol_min':1,'protocol_max':1,'capabilities':['clock_anchor_v1']+(['notification_scope_v2'] if notification_scope else [])+(['notification_policy_v1'] if notification_scope and notification_policy and not (root/'notification-policy-incompatible').exists() else [])+(['state_heartbeat'] if heartbeat else []),'pairing_available':True,'clock_epoch':clock_epoch,'server_uptime_ms':int(time.monotonic()*1000),'server_time':int(time.time())}
               elif path=='/v1/pair':data={'pairing_id':pair,'status':'pending','expires_at':(datetime.datetime.now(datetime.timezone.utc)+datetime.timedelta(seconds=120)).isoformat().replace('+00:00','Z'),'comparison_code':'ABCDEF12','clock_epoch':clock_epoch,'expires_uptime_ms':pair_expiry}
               elif path=='/v1/pair/'+pair:data={'pairing_id':pair,'status':'approved','credential':'A'*43,'trust_id':trust,'device_id':device,'capabilities':[]}
               elif path=='/v1/commands':data={'request_id':request,'status':(root/'command-status').read_text().strip() if (root/'command-status').exists() else 'applied','result':{}}
               elif path=='/v1/identity':data={'device_id':device,'trust_id':trust,'protocol':1}
+              elif path=='/v1/notification-policy':data=policy()
               elif path=='/v1/catalog':data={'generation':'c'*64,'items':[],'next_cursor':None}
               elif path=='/v1/catalog/changes':data={'generation':'c'*64,'items':[],'deleted':[]}
               elif path.startswith('/v1/events') and (root/'catalog-event-page.json').exists():data=catalog_event_page(query)
               elif path.startswith('/v1/events'):data=json.loads((root/'event-page.json').read_text()) if (root/'event-page.json').exists() else {'epoch':device,'events':[],'next_sequence':0,'reset_required':False}
               else:data={'accepted':True}
               error=None
+              if path=='/v1/notification-policy' and headers.get('authorization','').strip()!=('Bearer '+'A'*43):
+                status=401;error={'code':'unauthorized','message':'Verified credential required'}
+              if path=='/v1/commands':
+                command=json.loads(body[:length]);requested=command.get('payload',{})
+                if command.get('kind')=='notification_preferences':
+                  if requested.get('expected_revision')!=policy()['revision']:
+                    status=409;error={'code':'notification_policy_changed','message':'Policy changed'}
+                  elif data['status']=='applied':
+                    candidate=root/'notification-policy.tmp'
+                    candidate.write_text(json.dumps({'enabled':requested['enabled'],'packages':requested['packages']}));candidate.replace(policy_file)
+                    data['result']={'revision':'0'*64 if (root/'notification-receipt-mismatch').exists() else policy()['revision']}
+              if method=='POST' and path.startswith('/v1/transfers/') and path.endswith('/receipt'):
+                value=json.loads(body[:length]); value['header_request_id']=request
+                with (root/'transfer-receipts.jsonl').open('a') as record:record.write(json.dumps(value)+'\n')
+                state_file=root/'transfer-receipt-status'
+                state=state_file.read_text().strip() if state_file.exists() else 'downloaded'
+                if state=='unavailable':
+                  status=503;error={'code':'unavailable','message':'Fixture phone is busy','retryable':True}
+                else:
+                  data={'transfer_id':path.split('/')[3],'next_index':0,'accepted_bytes':value['accepted_bytes'],'status':state,'committed':True}
               if path.startswith('/v1/events') and (root/'events-unauthorized').exists():status=401;error={'code':'unauthorized','message':'QA revoked trust','retryable':False}
               if path=='/v1/state':
                 state=json.loads(body[:length]);
@@ -107,7 +149,7 @@ final class BrokerAdmissionTLSPeer:@unchecked Sendable {
           client,_=server.accept();threading.Thread(target=handle,args=(client,),daemon=True).start()
         """#
         let script=directory.appendingPathComponent("peer.py");try Data(source.utf8).write(to:script)
-        process=Process();process.executableURL=URL(fileURLWithPath:"/usr/bin/env");process.arguments=["python3",script.path,directory.path,deviceID,trustID,pairingID.uuidString.lowercased(),heartbeat ? "1" : "0",blockedPath,notificationScopeV2 ? "1" : "0"];process.standardOutput=FileHandle.nullDevice;process.standardError=FileHandle.nullDevice;try process.run()
+        process=Process();process.executableURL=URL(fileURLWithPath:"/usr/bin/env");process.arguments=["python3",script.path,directory.path,deviceID,trustID,pairingID.uuidString.lowercased(),heartbeat ? "1" : "0",blockedPath,notificationScopeV2 ? "1" : "0",notificationPolicyV1 ? "1" : "0"];process.standardOutput=FileHandle.nullDevice;process.standardError=FileHandle.nullDevice;try process.run()
         let file=directory.appendingPathComponent("port"),deadline=Date().addingTimeInterval(3)
         var ready:UInt16?
         while Date()<deadline {

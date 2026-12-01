@@ -1,6 +1,8 @@
 # Testing DroidAlly
 
-Use the dedicated `DroidBridge_API35` emulator on port 5580. The user's existing emulator-5554 is outside the test boundary and must never be stopped or reset. Physical Pixel 10 Pro acceptance is the only manual device stage; see PIXEL_VERIFICATION.md.
+Use the dedicated `DroidBridge_API35` emulator on port 5580. The user's existing emulator-5554 is outside the test boundary and must never be stopped or reset. Coordinate exclusive use of the dedicated emulator before operating Android system permissions or Wireless debugging. The owner performs the physical Pixel 10 Pro checks in `PIXEL_VERIFICATION.md`.
+
+The [DroidAlly readiness index](verification/rename-port/REPORT.md) records the exact builds, fixtures, device runs and remaining distribution checks for the renamed app.
 
 ## Reproduce
 
@@ -87,7 +89,7 @@ speaker audibility and hardware Pixel behavior remain manual acceptance.
 
 ## Companion verification
 
-The current production-source checkpoint (`0b4b3e3`) passed 335 Swift tests,
+The historical production-source checkpoint (`0b4b3e3`) passed 335 Swift tests,
 with four explicit live opt-in skips and zero failures in 158.232 s. A subsequent
 **test-only** supervisor identity/cleanup guard has a separate seven-test passing
 run; those final test bytes are not relabeled as part of the 335 run. Independent
@@ -135,7 +137,7 @@ exports, shares, explicit clipboard, notification reply/dismiss/revoke,
 service/emulator recovery and exact cleanup. Commands with unknown outcomes must
 not be retried as new effects just to get a green result.
 
-Mac build 10 / Android code 12 current installed C04 evidence records five package mutations updating
+Mac build 10 / Android code 12 installed C04 evidence records five package mutations updating
 both visible catalog surfaces without Refresh. Its raw timing/screenshots are in
 `installed-api37-tls-build10-final/automatic-catalog/`; independent/final-cohort
 acceptance and final-candidate checks are tracked by the ledger. Installed
@@ -156,5 +158,5 @@ hashes, corresponding-source review and a downloaded installed-copy smoke.
 Current native banners (Denied), Spotlight activation, fallback automation and
 performance limitations are listed in `KNOWN_ISSUES.md`. Read
 `verification/companion/RELEASE_CANDIDATE.json` and `PROGRAM_STATUS.md` for the
-exact current cohort: source/fixture/older installed passes never automatically
-certify newer artifacts. No physical Pixel operation is part of automated QA.
+earlier companion cohort. Each build in the readiness index identifies its own
+evidence. The owner performs the physical Pixel acceptance separately.

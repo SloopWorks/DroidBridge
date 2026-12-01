@@ -11,7 +11,22 @@ final class CompanionReleaseMetadataTests: XCTestCase {
         let value = try metadata(); try value.validate()
         XCTAssertEqual(value.brokerPayload["size_bytes"]?.number, 30_000_000)
         XCTAssertEqual(value.brokerPayload["download_url"]?.string, value.downloadURL)
-        XCTAssertEqual(CompanionReleaseMetadata.manifestURL.absoluteString, "https://github.com/SloopWorks/DroidBridge/releases/download/v0.2.0/release-manifest.json")
+        XCTAssertEqual(CompanionReleaseMetadata.manifestURL.absoluteString, "https://github.com/SloopWorks/DroidBridge/releases/latest/download/release-manifest.json")
+    }
+    func testNewLatestVersionIsBoundToItsRepositoryAndRedirectTag() throws {
+        let base = "https://github.com/SloopWorks/DroidBridge/releases"
+        let version = "1.14.2"
+        let value = try metadata(["version": version, "download_url": base + "/download/v1.14.2/DroidAlly-1.14.2-arm64.dmg",
+                                  "release_url": base + "/tag/v1.14.2"])
+        let tag = CompanionReleaseMetadata.manifestTagVersion(URL(string: base + "/download/v1.14.2/release-manifest.json")!)
+        XCTAssertEqual(tag, version)
+        let bytes = try JSONEncoder().encode(value)
+        XCTAssertEqual(try CompanionReleaseMetadata.decode(bytes, expectedVersion: tag).version, version)
+        XCTAssertThrowsError(try CompanionReleaseMetadata.decode(bytes, expectedVersion: "1.14.1"))
+        for url in [base + "/download/v01.14.2/release-manifest.json", base + "/download/v1.14.2/release-manifest.json?next=1",
+                    "https://github.com/another-org/DroidAlly/releases/download/v1.14.2/release-manifest.json"] {
+            XCTAssertNil(CompanionReleaseMetadata.manifestTagVersion(URL(string: url)!))
+        }
     }
     func testReleaseMetadataRefusesSubstitutedURLsUnknownSigningAndUnsafeBounds() throws {
         for changes: [String: Any] in [

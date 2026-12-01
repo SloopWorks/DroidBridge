@@ -44,6 +44,8 @@ final class DeviceOnboardingLease {
 }
 
 @MainActor final class DeviceOnboardingController {
+    private static let cancelledCohortMessage = "Cancelled. Choose Add All Device Apps again to resume. Completed Mac apps are preserved."
+
     let toolchain: Toolchain
     let catalog: ManagedAppCatalog
     let hostBundleURL: URL
@@ -86,8 +88,13 @@ final class DeviceOnboardingLease {
                 let monitor = ManagedAvailabilityMonitor(toolchain:toolchain,catalog:catalog)
                 let result = await monitor.cycle()
                 for message in result.messages { retainDetail("Background availability: "+String(message.prefix(600))) }
-                progress.message = cancelled ? "Cancelled. Run Add All again to resume; completed apps are preserved." : (result.messages.isEmpty ? "Finished. \(result.pendingRegistrations) Spotlight updates pending in the background." : "Finished with availability warnings. Open Onboarding Details; the background agent will retry.")
-            } catch { progress.message=error.localizedDescription; progress.cancelled=cancelled || Task.isCancelled }
+                progress.message = cancelled ? Self.cancelledCohortMessage : (result.messages.isEmpty ? "Finished. \(result.pendingRegistrations) Spotlight updates pending in the background." : "Finished with availability warnings. Open Onboarding Details; the background agent will retry.")
+            } catch is CancellationError {
+                cancelled = true
+                progress.message = Self.cancelledCohortMessage
+            } catch {
+                progress.message = error.localizedDescription
+            }
         }
     }
     private func next() -> AndroidApplication? {
@@ -131,12 +138,26 @@ final class DeviceOnboardingLease {
         retainDetail(line); progress.message=line
     }
     func recordMaintenanceMessage(_ message:String) {retainDetail(message)}
+    func recordCancelledAdmission(applicationCount: Int) {
+        guard !isRunning else { return }
+        progress = DeviceOnboardingProgress()
+        progress.total = applicationCount
+        progress.message = "Cancelled before adding any Mac apps. Choose Add All Device Apps to try again."
+        capturedSerial = nil
+        failures.removeAll()
+        omittedFailures = 0
+        cancelled = true
+        publish()
+    }
     private func retainDetail(_ line:String) {
         if failures.count == 100 { failures.removeFirst(); omittedFailures += 1 }
         failures.append(line)
     }
     private func finish(_ app: AndroidApplication) { active.removeValue(forKey:app.packageName); progress.completed += 1; publish() }
     private func publish() { progress.active=Array(active.values).sorted(); progress.cancelled=cancelled; onProgress?(progress) }
-    func cancel() { cancelled=true; cohort?.cancel(); progress.message="Cancelling; waiting for current icon and bundle work…"; publish() }
+    func cancel() {
+        guard isRunning else { return }
+        cancelled=true; cohort?.cancel(); progress.message = "Cancelling. Waiting for current setup work to finish…"; publish()
+    }
     func cancelAndWait() async { cancel(); if let cohort { await cohort.value }; cohort=nil }
 }

@@ -62,6 +62,7 @@ private struct BrokerInbox: Codable {
 private struct BrokerStopAll: Codable {
     let id: String; let deviceID: String; let children: [String]; let expires: Date; var delivered: Bool; let phoneReceipt: Bool?
     var terminalStatus: String? = nil
+    var receiptSuppressed: Bool? = nil
 }
 private struct BrokerPendingAdmission: Codable {
     let id: UUID; let deviceID: String; let trustID: String; let serverPin: String; let serial: String; let expires: Date
@@ -129,19 +130,34 @@ private struct BrokerPair {
     let trustEpoch: UUID
 }
 private struct BrokerIPCCached {
-    let request: CompanionBrokerRequest; let owner: CompanionBrokerOwner; let reply: CompanionBrokerReply; let created: Date
+    let request: CompanionBrokerRequest; let owner: CompanionBrokerOwner; let reply: CompanionBrokerReply?; let created: Date
+}
+private enum BrokerTerminalReceipt {
+    case command(String), stopAll(String)
+
+    var id: String {
+        switch self { case .command(let id), .stopAll(let id): return id }
+    }
+}
+private struct BrokerReconnectTarget {
+    let deviceID: String
+    let serial: String
+    let trustID: String
+    let epoch: UUID
 }
 /// Sole phone connection/credential owner. Persistent work survives GUI termination.
 public actor CompanionBrokerEngine {
-    private var storage = BrokerStorage()
+    private var storage = BrokerStorage() { didSet { journalNeedsEncoding = true } }
+    private var journalNeedsEncoding = true
     private var transports: [String: BrokerTransport] = [:]
     private var connecting = Set<String>()
     private var pairings: [String: BrokerPair] = [:]
     private var pollers: [String: Task<Void, Never>] = [:]
     private var pollerTokens: [String: UUID] = [:]
     private var maintenance: Task<Void, Never>?
-    private var receiptDelivery: Task<Void, Never>?
-    private var receiptDeliveryGeneration: UUID?
+    private var phoneMaintenance: [String: Task<Void, Never>] = [:]
+    private var discovery: Task<Void, Never>?
+    private var reconnecting: [String: Task<Void, Never>] = [:]
     private var receiptRetry: [String: (attempt: Int, nextMS: Double)] = [:]
     private var retiringForwards: [UUID: BrokerOwnedForward] = [:]
     private var startingForwards: [UUID: BrokerOwnedForward] = [:]
@@ -164,9 +180,9 @@ public actor CompanionBrokerEngine {
     private var iconCache: [String: Data] = [:]
     private var iconCacheOrder: [String] = []
     private var reconnectAttempts: [String: Int] = [:]
-    private var retryAfter: [String: Date] = [:]
-    private var lastDiscovery = Date.distantPast
-    private var publishedStates:[String:(Date,String)] = [:]
+    private var retryAfter: [String: Double] = [:]
+    private var lastDiscoveryMS = -Double.infinity
+    private var publishedStates: [String: (generation: UUID, completedMS: Double, fingerprint: String)] = [:]
     private var trustEpochs: [String: UUID] = [:]
     private var hostBootstrap: Task<Void, Error>?
     private var audioStatuses: [String: (CompanionBrokerOwner, Int64, Date, [String: CompanionJSON])] = [:]
@@ -195,12 +211,18 @@ public actor CompanionBrokerEngine {
                 let data = try FileHandle(fileDescriptor: fd, closeOnDealloc: false).readToEnd() ?? Data()
                 storage = try JSONDecoder().decode(BrokerStorage.self, from: data)
                 guard storage.devices.count <= 32, storage.inbox.count <= 64, storage.pendingAdmissions.count <= 32, storage.registry.sessions.count <= 128 else { throw CompanionBoundaryError("invalid_broker_state", "Companion state exceeds its bounds.") }
-                storage.registry.prune()
+                pruneRegistry()
             } else if errno != ENOENT { throw CompanionBoundaryError("unsafe_broker_state", "Companion state could not be opened safely.") }
             // Persist the Mac identity before any phone can approve it.
             try persist()
         } catch { persistenceFailure = true }
-        if automaticReconnect && !persistenceFailure { try? await CompanionForward.recoverAbandoned(adbPath: Toolchain().adb) }
+        if automaticReconnect && !persistenceFailure {
+            #if DEBUG
+            if testingHooks?.discoverDevices == nil { try? await CompanionForward.recoverAbandoned(adbPath: Toolchain().adb) }
+            #else
+            try? await CompanionForward.recoverAbandoned(adbPath: Toolchain().adb)
+            #endif
+        }
         initialized = true
         maintenance = Task { [weak self] in
             while !Task.isCancelled {
@@ -210,8 +232,14 @@ public actor CompanionBrokerEngine {
         }
     }
     public func shutdown() async {
-        stopping = true; maintenance?.cancel(); receiptDelivery?.cancel(); for task in pollers.values { task.cancel() }; pollers.removeAll(); pollerTokens.removeAll()
-        await receiptDelivery?.value; receiptDelivery = nil
+        stopping = true
+        let background = Array(phoneMaintenance.values) + Array(reconnecting.values)
+        maintenance?.cancel(); discovery?.cancel()
+        for task in background { task.cancel() }
+        for task in pollers.values { task.cancel() }
+        pollers.removeAll(); pollerTokens.removeAll()
+        for task in background { await task.value }
+        await discovery?.value
         for serial in Array(transports.keys) { _ = removeTransport(serial: serial) }
         for (generation, forward) in startingForwards { retiringForwards[generation] = forward }
         startingForwards.removeAll()
@@ -230,13 +258,11 @@ public actor CompanionBrokerEngine {
     public func exchange(_ input: CompanionBrokerRequest, owner: CompanionBrokerOwner) async -> CompanionBrokerReply {
         guard initialized else { return .init(requestID: input.requestID, error: .init("broker_starting", "Companion service is starting. Retry shortly.", retryable: true)) }
         guard !stopping else { return .init(requestID: input.requestID, error: .init("broker_stopping", "Companion service is stopping. Retry after it restarts.", retryable: true)) }
-        let currentCatalogRead = ["catalog", "catalog_changes", "export_selection_get"].contains(input.operation)
         if let receipt = receipts[input.requestID] {
             guard receipt.owner == owner, receipt.request.operation == input.operation, receipt.request.payload == input.payload else { return .init(requestID: input.requestID, error: .init("request_conflict", "A request identity was reused with different content.")) }
             // An execution grant is a one-time delivery, not a replayable
             // receipt. Recompute canonical state without granting it again.
-            // Catalog reads must also re-evaluate current pairing authority.
-            if input.operation != "command_admit", !currentCatalogRead { return receipt.reply }
+            if input.operation != "command_admit", let reply = receipt.reply { return reply }
         }
         guard !pending.contains(input.requestID), pending.count < 64 else { return .init(requestID: input.requestID, error: .init("request_pending", "Companion request is already running or the service is busy.", retryable: true)) }
         guard !persistenceFailure else { return .init(requestID: input.requestID, error: .init("broker_storage_unavailable", "Companion state is unavailable. Existing Android windows remain usable.")) }
@@ -250,11 +276,29 @@ public actor CompanionBrokerEngine {
         }
         pending.remove(input.requestID)
         releaseStoppedOwner()
-        receipts[input.requestID] = .init(request: input, owner: owner, reply: result, created: Date())
-        // Never retain pairing secrets, shared text or file chunks in the local retry cache.
-        if currentCatalogRead || ["begin_pair", "clipboard_send", "share_send", "transfer_chunk", "notification_reply"].contains(input.operation) { receipts.removeValue(forKey: input.requestID) }
-        if receipts.count > 512 { for key in receipts.sorted(by: { $0.value.created < $1.value.created }).prefix(receipts.count - 512).map(\.key) { receipts.removeValue(forKey: key) } }
+        if Self.remembersRequest(input) {
+            // The same verified download can be acknowledged after reconnect.
+            // Bind retries to the original request without freezing a failure.
+            let reply = input.operation == "transfer_receipt" && result.error != nil ? nil : result
+            receipts[input.requestID] = .init(request: input, owner: owner, reply: reply, created: Date())
+            if receipts.count > 512 { for key in receipts.sorted(by: { $0.value.created < $1.value.created }).prefix(receipts.count - 512).map(\.key) { receipts.removeValue(forKey: key) } }
+        }
         return result
+    }
+    private static func remembersRequest(_ input: CompanionBrokerRequest) -> Bool {
+        switch input.operation {
+        case "catalog", "catalog_changes", "export_selection_get", "inbox_list", "command_poll", "notification_policy_get",
+             "begin_pair", "clipboard_send", "share_send", "notification_reply", "notification_preferences", "transfer_chunk", "transfer_download":
+            // Recheck authority on current reads and avoid duplicating handoff
+            // content or pairing secrets in the IPC receipt cache.
+            return false
+        case "command":
+            switch input.payload["kind"]?.string {
+            case "open_app", "stop_session", "set_audio_route", "set_profile", "diagnostics_request": return true
+            default: return false
+            }
+        default: return true
+        }
     }
     private func perform(_ operation: String, _ p: [String: CompanionJSON], requestID: UUID, owner: CompanionBrokerOwner) async throws -> [String: CompanionJSON] {
         if operation == "status" { return status() }
@@ -284,10 +328,12 @@ public actor CompanionBrokerEngine {
             try persist(); await publish(deviceID); return ["status": .string("published"), "generation": .number(Double(generation))]
         }
         if operation == "command_poll" {
-            storage.registry.prune()
+            pruneRegistry()
             let generation = try integer(p, "generation")
             guard storage.registry.supportsCommandProtocol(owner: owner, generation: generation) else { throw CompanionBoundaryError("owner_update_required", "Open the updated DroidAlly app and update or recreate older wrappers before controlling their sessions.") }
-            return ["commands": try json(storage.registry.poll(owner: owner, generation: generation))]
+            let page = try storage.registry.pollPage(owner: owner, generation: generation, requestID: requestID)
+            if page.rejectedOversized { try persist() }
+            return page.data
         }
         if operation == "command_admit" {
             let commandID = try uuid(p, "command_id")
@@ -306,7 +352,7 @@ public actor CompanionBrokerEngine {
                 }
             }
             guard !stopping else { throw CancellationError() }
-            storage.registry.prune()
+            pruneRegistry()
             guard let current = storage.registry.commands.first(where: { $0.id == commandID }) else { throw CompanionBoundaryError("receipt_unavailable", "The command receipt is no longer available.") }
             let currentTrust = storage.devices.first(where: { $0.deviceID == deviceID && $0.enabled })?.trustID
             let ownerPresent = storage.registry.hosts.contains { $0.owner == owner && $0.generation == generation && $0.deviceID == deviceID && $0.commandProtocol == 2 }
@@ -318,9 +364,12 @@ public actor CompanionBrokerEngine {
         }
         if operation == "command_ack" {
             let receipt = try storage.registry.acknowledge(id: uuid(p, "command_id"), owner: owner, generation: integer(p, "generation"), status: string(p, "status"), result: p["result"]?.object ?? [:])
+            let isAggregateChild = storage.stopAll.contains(where: { $0.children.contains(receipt.id) })
+            if isAggregateChild { resolveStopAll() }
             try persist()
-            if storage.stopAll.contains(where: { $0.children.contains(receipt.id) }) { await finishStopAll() }
-            else if !storage.localCommands.contains(receipt.id), let transport = verified(receipt.deviceID) { try await control(deviceID:receipt.deviceID) { try await transport.client.acknowledge(commandID: receipt.id, status: receipt.status, result: receipt.result) }; storage.registry.markReceiptDelivered(id: receipt.id); try persist() }
+            if !isAggregateChild, !storage.localCommands.contains(receipt.id), let transport = verified(receipt.deviceID) {
+                try await sendTerminalReceipt(.command(receipt.id), to: receipt.deviceID, generation: transport.generation)
+            }
             return ["status": .string(receipt.status), "result": .object(receipt.result)]
         }
         let deviceID = try uuid(p, "device_id")
@@ -366,6 +415,8 @@ public actor CompanionBrokerEngine {
         if operation == "forget" {
             guard storage.devices.contains(where: { $0.deviceID == deviceID }) || storage.pendingAdmissions.contains(where: { $0.deviceID == deviceID }) else { throw CompanionBoundaryError("unknown_device", "This companion installation is not saved on this Mac.") }
             trustEpochs[deviceID] = UUID()
+            reconnecting[deviceID]?.cancel()
+            phoneMaintenance[deviceID]?.cancel()
             try CompanionCredentialStore.remove(deviceID: deviceID)
             for pending in storage.pendingAdmissions where pending.deviceID == deviceID { try CompanionPendingCredentialStore.remove(id:pending.id) }
             storage.pendingAdmissions.removeAll { $0.deviceID == deviceID }
@@ -375,7 +426,7 @@ public actor CompanionBrokerEngine {
                 storage.devices[index].epoch = nil; storage.devices[index].sequence = 0
                 storage.devices[index].catalogChangeToken = nil; storage.devices[index].lastCatalogEventID = nil
             }
-            storage.registry.revoke(deviceID: deviceID)
+            suppressPhoneReceipts(deviceID)
             audioStatuses.removeValue(forKey: deviceID)
             pairings = pairings.filter { $0.value.deviceID != deviceID }
             pollers.removeValue(forKey: deviceID)?.cancel()
@@ -387,6 +438,8 @@ public actor CompanionBrokerEngine {
             return ["status": .string("forgotten"), "cleanup_pending": .bool(cleanupPending), "needs_phone_revoke": .bool(true), "retained": .string("App settings, wrappers and accepted export choices are retained. Revoke this old Mac trust on the phone, then approve a fresh pairing link.")]
         }
         if operation == "disconnect" {
+            reconnecting[deviceID]?.cancel()
+            phoneMaintenance[deviceID]?.cancel()
             if let i = storage.devices.firstIndex(where: { $0.deviceID == deviceID }) { storage.devices[i].enabled = false; try persist() }
             if let device = storage.devices.first(where: { $0.deviceID == deviceID }), let transport = removeTransport(serial: device.preferredSerial) { pollers.removeValue(forKey: deviceID)?.cancel(); _ = await retireForward(transport) }
             return ["status": .string("disconnected")]
@@ -394,7 +447,7 @@ public actor CompanionBrokerEngine {
         if operation == "command_status" {
             let id = try uuid(p, "request_id")
             if let parent = storage.stopAll.first(where: { $0.id.lowercased() == id && $0.deviceID == deviceID }) {
-                let children = storage.registry.commands.filter { parent.children.contains($0.id) }
+                let children = storage.registry.commands.filter { $0.deviceID == deviceID && parent.children.contains($0.id) }
                 let status = stopAllStatus(parent: parent, children: children) ?? "accepted"
                 return ["request_id": .string(id), "status": .string(status), "result": .object(["sessions": .number(Double(parent.children.count))])]
             }
@@ -455,7 +508,7 @@ public actor CompanionBrokerEngine {
         case "trust_list": return ["items": try await control(deviceID:deviceID) { try Self.value(await client.trustedMacs()) }]
         case "revoke":
             let id = try uuid(p, "trust_id"); try await control(deviceID:deviceID) { try await client.revoke(trustID: id) }
-            if storage.devices.first(where: { $0.deviceID == deviceID })?.trustID == id { try CompanionCredentialStore.remove(deviceID: deviceID); if let i = storage.devices.firstIndex(where: { $0.deviceID == deviceID }) { storage.devices[i].trustID = nil; storage.devices[i].catalogChangeToken = nil; storage.devices[i].lastCatalogEventID = nil }; storage.inbox.removeAll { $0.deviceID == deviceID }; storage.registry.revoke(deviceID: deviceID); try persist(); return try await perform("disconnect", p, requestID: requestID, owner: owner) }
+            if storage.devices.first(where: { $0.deviceID == deviceID })?.trustID == id { try CompanionCredentialStore.remove(deviceID: deviceID); if let i = storage.devices.firstIndex(where: { $0.deviceID == deviceID }) { storage.devices[i].trustID = nil; storage.devices[i].catalogChangeToken = nil; storage.devices[i].lastCatalogEventID = nil }; storage.inbox.removeAll { $0.deviceID == deviceID }; suppressPhoneReceipts(deviceID); try persist(); return try await perform("disconnect", p, requestID: requestID, owner: owner) }
             return ["status": .string("revoked")]
         case "diagnostics": return try await control(deviceID:deviceID) { try await client.diagnostics() }
         case "profile_get": return ["profile": .string(storage.devices.first(where: { $0.deviceID == deviceID })?.profile ?? "balanced")]
@@ -475,15 +528,48 @@ public actor CompanionBrokerEngine {
                   result["request_id"]?.string.flatMap(UUID.init(uuidString:)) == requestID else { throw CompanionBoundaryError("invalid_selection_receipt", "The phone did not confirm this exact export selection.") }
             let receipt = try await applyExport(deviceID: deviceID, id: requestID.uuidString, payload: result)
             return ["request_id": .string(requestID.uuidString.lowercased()), "status": .string(receipt?.status ?? "applied"), "result": .object(receipt?.result ?? ["stale": .bool(true)])]
-        case "notification_preferences", "notification_reply", "notification_dismiss":
+        case "notification_policy_get", "notification_preferences", "notification_reply", "notification_dismiss":
             let expectedTrust = try uuid(p, "expected_trust_id")
             let epoch = trustEpochs[deviceID]
-            guard storage.devices.contains(where: { $0.deviceID == deviceID && $0.enabled && $0.trustID == expectedTrust }) else { throw CompanionBoundaryError("trust_changed", "The phone pairing changed. Inspect its current state before changing notification sharing.") }
+            func currentTrust() -> Bool {
+                !self.stopping && self.trustEpochs[deviceID] == epoch &&
+                    self.storage.devices.contains(where: { $0.deviceID == deviceID && $0.enabled && $0.trustID == expectedTrust }) &&
+                    self.verified(deviceID)?.generation == transport.generation
+            }
+            guard currentTrust() else { throw CompanionBoundaryError("trust_changed", "The phone pairing changed. Reconnect and reload its saved notification settings.") }
             guard transport.hello.capabilities.contains("notification_scope_v2") else { throw CompanionBoundaryError("companion_update_required", "Update the Android companion before controlling notification sharing or actions.") }
+            let usesPolicy = operation == "notification_policy_get" || operation == "notification_preferences"
+            if usesPolicy, !transport.hello.capabilities.contains(CompanionNotificationPolicy.capability) {
+                throw CompanionBoundaryError("companion_update_required", "Update the Android companion in Devices to read and change notification sharing.")
+            }
+            if operation == "notification_policy_get" {
+                return try await control(deviceID: deviceID) {
+                    guard currentTrust() else { throw CompanionBoundaryError("trust_changed", "The phone pairing changed. Reconnect and reload its saved notification settings.") }
+                    let snapshot = try await client.notificationPolicy()
+                    guard currentTrust() else { throw CompanionBoundaryError("trust_changed", "The phone pairing changed. Reconnect and reload its saved notification settings.") }
+                    _ = try CompanionNotificationPolicy(snapshot: snapshot, deviceID: deviceID, trustID: expectedTrust)
+                    return snapshot
+                }
+            }
             var payload = p["payload"]?.object ?? [:]
             if let supplied = payload["expected_trust_id"]?.string, UUID(uuidString: supplied)?.uuidString.lowercased() != expectedTrust { throw CompanionBoundaryError("trust_changed", "The notification action belongs to a different pairing.") }
             payload["expected_trust_id"] = .string(expectedTrust)
             let kind = operation == "notification_dismiss" ? "dismiss_notification" : operation
+            let desiredEnabled: Bool?, desiredPackages: [String]?
+            if operation == "notification_preferences" {
+                guard let revision = payload["expected_revision"]?.string, revision.range(of: "^[a-f0-9]{64}$", options: .regularExpression) != nil,
+                      let enabled = payload["enabled"]?.bool, let packages = payload["packages"]?.array,
+                      packages.allSatisfy({ $0.string != nil }) else {
+                    throw CompanionBoundaryError("invalid_notification_policy", "Reload the phone’s saved notification settings before applying changes.")
+                }
+                desiredEnabled = enabled
+                let normalized = try CompanionNotificationPolicy.validatedPackages(packages.compactMap(\.string))
+                desiredPackages = normalized
+                payload["packages"] = .array(normalized.map(CompanionJSON.string))
+            } else {
+                desiredEnabled = nil
+                desiredPackages = nil
+            }
             func hasOrigin() -> Bool {
                 operation == "notification_preferences" || self.storage.inbox.contains { $0.deviceID == deviceID && $0.kind == "notification_posted" && $0.trustID == expectedTrust && $0.payload["notification_key"] == payload["notification_key"] && $0.payload["action_id"] == payload["action_id"] }
             }
@@ -492,14 +578,24 @@ public actor CompanionBrokerEngine {
             try await testingHooks?.checkpoint("notification_preferences_pre_lane", deviceID)
             #endif
             return try await control(deviceID: deviceID) {
-                guard !self.stopping, self.trustEpochs[deviceID] == epoch,
-                      self.storage.devices.contains(where: { $0.deviceID == deviceID && $0.enabled && $0.trustID == expectedTrust }),
-                      self.verified(deviceID)?.generation == transport.generation else { throw CompanionBoundaryError("trust_changed", "The phone pairing changed before the notification action was admitted.") }
+                guard currentTrust() else { throw CompanionBoundaryError("trust_changed", "The phone pairing changed before the notification action was admitted.") }
                 guard hasOrigin() else { throw CompanionBoundaryError("notification_unavailable", "This notification was replaced before the action was admitted.") }
                 let result = try await client.sendCommand(kind: kind, payload: payload, requestID: requestID)
-                guard !self.stopping, self.trustEpochs[deviceID] == epoch,
-                      self.storage.devices.contains(where: { $0.deviceID == deviceID && $0.enabled && $0.trustID == expectedTrust }),
-                      self.verified(deviceID)?.generation == transport.generation else { throw CompanionBoundaryError("notification_outcome_unknown", "Notification sharing may have changed before pairing authority changed. Inspect the phone's current sharing state before retrying.") }
+                guard currentTrust() else { throw CompanionBoundaryError("notification_outcome_unknown", "Notification sharing may have changed before pairing authority changed. Inspect the phone's current sharing state before retrying.") }
+                if let desiredEnabled, let desiredPackages {
+                    let revision = CompanionNotificationPolicy.revision(trustID: expectedTrust, enabled: desiredEnabled, packages: desiredPackages)
+                    guard result.status == "applied", result.requestId.flatMap(UUID.init(uuidString:)) == requestID,
+                          result.result?["revision"]?.string == revision else {
+                        throw CompanionBoundaryError("notification_outcome_unknown", "The phone did not confirm the exact changes. Reload its saved settings before trying again.")
+                    }
+                    let snapshot = try await client.notificationPolicy()
+                    guard currentTrust() else { throw CompanionBoundaryError("trust_changed", "The phone pairing changed. Reconnect and reload its saved notification settings.") }
+                    let saved = try CompanionNotificationPolicy(snapshot: snapshot, deviceID: deviceID, trustID: expectedTrust)
+                    guard saved.revision == revision else {
+                        throw CompanionBoundaryError("notification_policy_changed", "The phone’s saved notification settings changed. Review them before applying your edits.")
+                    }
+                    return ["status": .string("applied"), "request_id": .string(requestID.uuidString.lowercased()), "result": .object(snapshot)]
+                }
                 return try Self.object(result)
             }
         case "clipboard_send", "share_send", "command":
@@ -523,7 +619,11 @@ public actor CompanionBrokerEngine {
         case "transfer_commit": return try await bulk(deviceID:deviceID) { try Self.object(await client.commitTransfer(id: selfString(p, "transfer_id"))) }
         case "transfer_receipt":
             let id = try uuid(p, "transfer_id"), size = try integer(p, "accepted_bytes"), hash = try string(p, "sha256"), status = try string(p, "status")
-            return try await control(deviceID:deviceID) { try Self.object(await client.transferReceipt(id: id, acceptedBytes: size, sha256: hash, status: status, requestID: requestID)) }
+            let receipt = try await control(deviceID: deviceID) { try await client.transferReceipt(id: id, acceptedBytes: size, sha256: hash, status: status, requestID: requestID) }
+            guard UUID(uuidString: receipt.transferId) == UUID(uuidString: id), receipt.acceptedBytes == size, receipt.status == "downloaded" else {
+                throw CompanionBoundaryError("transfer_receipt_mismatch", "The phone did not confirm this exact saved file.", retryable: true)
+            }
+            return try Self.object(receipt)
         case "transfer_cancel": try await control(deviceID:deviceID) { try await client.cancelTransfer(id: selfString(p, "transfer_id")) }; return ["status": .string("cancelled")]
         case "delivery": return try await CompanionReleaseMetadata.fetch().brokerPayload
         default: throw CompanionBoundaryError("unsupported_operation", "Unsupported companion service operation.")
@@ -535,8 +635,9 @@ public actor CompanionBrokerEngine {
         let candidateID: UUID?
         init(deviceID:String,serverPin:String,candidateID:UUID? = nil) { self.deviceID = deviceID; self.serverPin = serverPin; self.candidateID = candidateID }
     }
-    private func connect(serial: String, enrollment: Enrollment? = nil) async throws -> [String: CompanionJSON] {
+    private func connect(serial: String, enrollment: Enrollment? = nil, reconnecting target: BrokerReconnectTarget? = nil) async throws -> [String: CompanionJSON] {
         guard !stopping else { throw CancellationError() }
+        try checkReconnectTarget(target)
         try AndroidDiscovery.validateSerial(serial)
         if let scope = CompanionQAScope.current, scope.serial != serial {
             #if DEBUG
@@ -611,12 +712,19 @@ public actor CompanionBrokerEngine {
         do {
             if case .adb(let reserved) = forward { try await reserved.establish() }
             guard !stopping else { throw CancellationError() }
+            try checkReconnectTarget(target)
             var lastError: Error = CompanionBoundaryError("server_pin_mismatch", "The phone certificate does not match any approved installation. Pair explicitly to trust a new installation.")
             for (expectedID, pin, record, epoch) in candidates {
+                if let target, expectedID != target.deviceID || record?.trustID.lowercased() != target.trustID { continue }
                 let client = try CompanionClient(baseURL: forward.baseURL, serverPin: pin)
                 try await client.setExpectedDeviceID(expectedID)
                 let hello: CompanionHello
-                do { hello = try await control(deviceID:expectedID) { try await client.hello() } }
+                do {
+                    hello = try await control(deviceID: expectedID) {
+                        try checkReconnectTarget(target)
+                        return try await client.hello()
+                    }
+                }
                 catch {
                     lastError = error
                     if (error as? CompanionBoundaryError)?.code == "server_pin_mismatch" { continue }
@@ -632,7 +740,10 @@ public actor CompanionBrokerEngine {
                 if let record {
                     try await client.setCredential(record.credential)
                     guard trustEpochs[expectedID] == epoch else {throw CompanionBoundaryError("trust_changed","Pairing changed before authentication.")}
-                    let identity = try await control(deviceID:expectedID) { try await client.identity() }
+                    let identity = try await control(deviceID: expectedID) {
+                        try checkReconnectTarget(target)
+                        return try await client.identity()
+                    }
                     guard !stopping, startingForwards[allocation] != nil else { throw CancellationError() }
                     guard UUID(uuidString: identity.deviceId)?.uuidString.lowercased() == canonical,
                           UUID(uuidString: identity.trustId) == UUID(uuidString: record.trustID) else { throw CompanionBoundaryError("identity_mismatch", "The authenticated phone trust changed. Pair explicitly again.") }
@@ -640,10 +751,12 @@ public actor CompanionBrokerEngine {
                     guard !stopping, startingForwards[allocation] != nil else { throw CancellationError() }
                     transport.verified = true
                     guard trustEpochs[expectedID] == epoch else { throw CompanionBoundaryError("trust_changed", "Pairing changed while authenticating.") }
+                    try checkReconnectTarget(target)
                     try await admit(transport, deviceID: canonical, trustID: identity.trustId, explicitRePair: enrollment != nil, candidateID: enrollment?.candidateID)
                     guard trustEpochs[expectedID] == epoch else { throw CompanionBoundaryError("trust_changed", "Pairing changed while connecting.") }
                 }
                 guard !stopping else { throw CancellationError() }
+                try checkReconnectTarget(target)
                 transports[serial] = transport
                 startingForwards.removeValue(forKey: allocation)
                 if transport.verified { reconnectAttempts[canonical] = 0; retryAfter.removeValue(forKey: canonical); startPoller(canonical) }
@@ -662,7 +775,7 @@ public actor CompanionBrokerEngine {
     }
     private func admit(_ transport: BrokerTransport, deviceID: String, trustID: String, explicitRePair: Bool = false, candidateID: UUID? = nil) async throws {
         guard !stopping else { throw CancellationError() }
-        storage.registry.prune()
+        pruneRegistry()
         let original = storage
         var next = storage
         var previous: BrokerTransport?
@@ -842,7 +955,11 @@ public actor CompanionBrokerEngine {
             guard verified(deviceID)?.generation == transport.generation, !Task.isCancelled else { throw CancellationError() }
             storage.devices[index].sequence = event.sequence; storage.devices[index].epoch = page.epoch; try persist()
         }
-        storage.devices[index].sequence = page.nextSequence; storage.devices[index].epoch = page.epoch; try persist()
+        if storage.devices[index].sequence != page.nextSequence || storage.devices[index].epoch != page.epoch {
+            storage.devices[index].sequence = page.nextSequence
+            storage.devices[index].epoch = page.epoch
+        }
+        try persist()
         if page.events.isEmpty { try await Task.sleep(nanoseconds: 100_000_000) }
     }
     private func receive(_ event: CompanionEvent, deviceID: String, transport: BrokerTransport) async {
@@ -926,6 +1043,8 @@ public actor CompanionBrokerEngine {
     @discardableResult private func removeTransport(serial: String) -> BrokerTransport? {
         guard let transport = transports.removeValue(forKey: serial) else { return nil }
         retiringForwards[transport.generation] = transport.forward
+        let deviceID = transport.hello.deviceId.lowercased()
+        if publishedStates[deviceID]?.generation == transport.generation { publishedStates.removeValue(forKey: deviceID) }
         return transport
     }
     private func retireForward(_ transport: BrokerTransport) async -> Bool {
@@ -947,97 +1066,218 @@ public actor CompanionBrokerEngine {
             return false
         }
     }
-    private func deliverTerminalReceipts(generation: UUID) async {
-        defer { if receiptDeliveryGeneration == generation { receiptDelivery = nil; receiptDeliveryGeneration = nil } }
-        for receipt in storage.registry.commands.filter({ command in command.status != "accepted" && command.receiptDelivered != true && (receiptRetry[command.id]?.nextMS ?? 0) <= CompanionClock.nowMS() && !storage.localCommands.contains(command.id) && !storage.stopAll.contains(where: { $0.children.contains(command.id) }) }).prefix(8) {
-            guard !stopping, !Task.isCancelled else { return }
-            guard let transport = verified(receipt.deviceID) else { continue }
-            do {
-                try await control(deviceID:receipt.deviceID) {
-                    guard !stopping, !Task.isCancelled, receiptDeliveryGeneration == generation, verified(receipt.deviceID)?.generation == transport.generation else { throw CancellationError() }
-                    try await transport.client.acknowledge(commandID: receipt.id, status: receipt.status, result: receipt.result)
+    private func maintain() {
+        // Forward recovery must still run if the journal has failed closed.
+        if !stopping, forwardReaper == nil {
+            let due = retiringForwards.filter { (forwardRetries[$0.key]?.next ?? .distantPast) <= Date() }.prefix(4)
+            if !due.isEmpty {
+                forwardReaper = Task { [weak self] in
+                    guard let self else { return }
+                    for (generation, forward) in due { _ = await self.retireForward(forward, generation: generation) }
+                    await self.finishForwardReaper()
                 }
-                guard !stopping, !Task.isCancelled, receiptDeliveryGeneration == generation, verified(receipt.deviceID)?.generation == transport.generation else { return }
-                storage.registry.markReceiptDelivered(id: receipt.id); try persist(); receiptRetry.removeValue(forKey: receipt.id)
+            }
+        }
+        guard !stopping, !persistenceFailure else { return }
+        for pending in storage.pendingAdmissions where pending.phase == "committed" { try? clearCommittedCandidate(pending.id) }
+        pruneRegistry()
+        resolveStopAll()
+        pairings = pairings.filter { $0.value.isValid }
+        let now = CompanionClock.nowMS()
+        for (serial, transport) in transports where !transport.verified && transport.admissionExpiryMS <= now {
+            removeTransport(serial: serial)
+            pairings = pairings.filter { $0.value.serial != serial }
+        }
+        let expiry = Date().addingTimeInterval(-86_400)
+        receipts = receipts.filter { $0.value.created > expiry }
+        try? persist()
+        guard !persistenceFailure else { return }
+        schedulePhoneMaintenance(now: now)
+        scheduleDiscovery(now: now)
+    }
+    private func finishForwardReaper() { forwardReaper = nil }
+
+    private func schedulePhoneMaintenance(now: Double) {
+        let available = storage.devices.compactMap { device -> (BrokerDevice, BrokerTransport)? in
+            guard phoneMaintenance[device.deviceID] == nil, let transport = verified(device.deviceID) else { return nil }
+            return (device, transport)
+        }
+        guard !available.isEmpty else { return }
+        let availableIDs = Set(available.map { $0.0.deviceID })
+        let localIDs = Set(storage.localCommands)
+        let aggregateChildren = Set(storage.stopAll.flatMap(\.children))
+        var pendingIDs = Set<String>()
+        var receiptsByDevice: [String: [BrokerTerminalReceipt]] = [:]
+        for parent in storage.stopAll where parent.phoneReceipt != false && parent.receiptSuppressed != true &&
+            !parent.delivered && parent.terminalStatus != nil {
+            pendingIDs.insert(parent.id)
+            if availableIDs.contains(parent.deviceID), (receiptRetry[parent.id]?.nextMS ?? 0) <= now,
+               receiptsByDevice[parent.deviceID, default: []].count < 8 {
+                receiptsByDevice[parent.deviceID, default: []].append(.stopAll(parent.id))
+            }
+        }
+        for command in storage.registry.commands where command.status != "accepted" && command.receiptDelivered != true &&
+            command.phoneReceiptSuppressed != true && !localIDs.contains(command.id) && !aggregateChildren.contains(command.id) {
+            pendingIDs.insert(command.id)
+            if availableIDs.contains(command.deviceID), (receiptRetry[command.id]?.nextMS ?? 0) <= now,
+               receiptsByDevice[command.deviceID, default: []].count < 8 {
+                receiptsByDevice[command.deviceID, default: []].append(.command(command.id))
+            }
+        }
+        receiptRetry = receiptRetry.filter { pendingIDs.contains($0.key) }
+        for (device, transport) in available {
+            let id = device.deviceID
+            let queued = receiptsByDevice[id] ?? []
+            let shouldPublish = heartbeatDue(device, generation: transport.generation, now: now)
+            guard !queued.isEmpty || shouldPublish else { continue }
+            phoneMaintenance[id] = Task { [weak self] in
+                await self?.maintainPhone(id, generation: transport.generation, publishState: shouldPublish, receipts: queued)
+            }
+        }
+    }
+
+    private func maintainPhone(_ deviceID: String, generation: UUID, publishState: Bool, receipts: [BrokerTerminalReceipt]) async {
+        defer { phoneMaintenance.removeValue(forKey: deviceID) }
+        if publishState { await publish(deviceID, generation: generation, ifDue: true) }
+        for receipt in receipts {
+            guard currentPhone(deviceID, generation: generation) else { return }
+            do {
+                try await sendTerminalReceipt(receipt, to: deviceID, generation: generation)
+                receiptRetry.removeValue(forKey: receipt.id)
             } catch {
-                guard !stopping, !Task.isCancelled, receiptDeliveryGeneration == generation else { return }
+                guard currentPhone(deviceID, generation: generation) else { return }
                 let attempt = min(6, (receiptRetry[receipt.id]?.attempt ?? 0) + 1)
                 receiptRetry[receipt.id] = (attempt, CompanionClock.nowMS() + min(30_000, pow(2, Double(attempt - 1)) * 1000))
             }
         }
     }
-    private func maintain() async {
-        // Slow offline cleanup must not block healthy phones' state publication.
-        if forwardReaper == nil, !retiringForwards.isEmpty {
-            forwardReaper = Task { [weak self] in
-                guard let self else { return }
-                await self.reapForwards()
-            }
-        }
-        guard !stopping, !persistenceFailure else { return }
-        for pending in storage.pendingAdmissions where pending.phase=="committed" {try? clearCommittedCandidate(pending.id)}
-        storage.registry.prune(); await finishStopAll()
-        guard !stopping, !persistenceFailure else { return }
-        pairings = pairings.filter { $0.value.isValid }
-        if receiptDelivery == nil {
-            let generation = UUID(); receiptDeliveryGeneration = generation
-            receiptRetry = receiptRetry.filter { id, _ in storage.registry.commands.contains(where: { $0.id == id }) }
-            receiptDelivery = Task { [weak self] in await self?.deliverTerminalReceipts(generation: generation) }
-        }
-        for (serial, transport) in transports.filter({ !$0.value.verified && $0.value.admissionExpiryMS <= CompanionClock.nowMS() }) {
-            guard let current = transports[serial], current.generation == transport.generation, !current.verified, current.admissionExpiryMS <= CompanionClock.nowMS() else { continue }
-            removeTransport(serial: serial)
-            pairings = pairings.filter { $0.value.serial != serial }
-            _ = await retireForward(transport)
-        }
-        receipts = receipts.filter { Date().timeIntervalSince($0.value.created) < 86_400 }
-        try? persist()
-        guard !persistenceFailure else { return }
-        for device in storage.devices where verified(device.deviceID) != nil {
-            let profile=CompanionPerformanceProfile(rawValue:device.profile) ?? .balanced
-            if Date().timeIntervalSince(publishedStates[device.deviceID]?.0 ?? .distantPast)>=profile.statusInterval {await publish(device.deviceID)}
-        }
-        // Discovery is read-only and serial-specific connection admission remains authenticated.
-        guard automaticReconnect, !storage.devices.isEmpty, Date().timeIntervalSince(lastDiscovery) >= 2 else { return }
-        lastDiscovery = Date()
-        if let devices = try? await AndroidDiscovery().devices() {
-            let scoped = CompanionQAScope.current?.filterDevices(devices) ?? devices
-            let available = Set(scoped.filter { $0.state == "device" }.map(\.serial))
-            for device in storage.devices where device.enabled && transports[device.preferredSerial] == nil && available.contains(device.preferredSerial) && (retryAfter[device.deviceID] ?? .distantPast) <= Date() {
-                do { _ = try await connect(serial: device.preferredSerial) }
-                catch {
-                    if let i = storage.devices.firstIndex(where: { $0.deviceID == device.deviceID }) { storage.devices[i].lastError = (error as? CompanionBoundaryError)?.code ?? "connection_lost"; try? persist() }
-                    let attempt = min(5, (reconnectAttempts[device.deviceID] ?? 0) + 1)
-                    reconnectAttempts[device.deviceID] = attempt
-                    retryAfter[device.deviceID] = Date().addingTimeInterval(min(30, pow(2, Double(attempt))) + Double.random(in: 0...0.5))
+
+    private func sendTerminalReceipt(_ receipt: BrokerTerminalReceipt, to deviceID: String, generation: UUID) async throws {
+        try await control(deviceID: deviceID) {
+            guard currentPhone(deviceID, generation: generation), let transport = verified(deviceID) else { throw CancellationError() }
+            switch receipt {
+            case .command(let id):
+                guard let command = storage.registry.commands.first(where: { $0.id == id && $0.deviceID == deviceID }),
+                      command.status != "accepted", command.receiptDelivered != true, command.phoneReceiptSuppressed != true,
+                      !storage.localCommands.contains(id), !storage.stopAll.contains(where: { $0.children.contains(id) }) else { return }
+                try await transport.client.acknowledge(commandID: id, status: command.status, result: command.result)
+                guard currentPhone(deviceID, generation: generation) else { throw CancellationError() }
+                storage.registry.markReceiptDelivered(id: id)
+            case .stopAll(let id):
+                guard let parent = storage.stopAll.first(where: { $0.id == id && $0.deviceID == deviceID }),
+                      parent.phoneReceipt != false, parent.receiptSuppressed != true, !parent.delivered,
+                      let status = parent.terminalStatus else { return }
+                try await transport.client.acknowledge(commandID: id, status: status, result: ["sessions": .number(Double(parent.children.count))])
+                guard currentPhone(deviceID, generation: generation) else { throw CancellationError() }
+                if let index = storage.stopAll.firstIndex(where: { $0.id == id && $0.deviceID == deviceID }) {
+                    storage.stopAll[index].delivered = true
                 }
             }
+            try persist()
         }
     }
-    private func reapForwards() async {
-        let due = retiringForwards.filter { (forwardRetries[$0.key]?.next ?? .distantPast) <= Date() }.prefix(4)
-        for (generation, forward) in due { _ = await retireForward(forward, generation: generation) }
-        forwardReaper = nil
+    private func currentPhone(_ deviceID: String, generation: UUID) -> Bool {
+        !stopping && !persistenceFailure && !Task.isCancelled && verified(deviceID)?.generation == generation
     }
-    private func publish(_ deviceID: String) async {
-        guard let transport = verified(deviceID) else { return }
-        let sessions: [CompanionJSON] = storage.registry.sessions.filter { $0.deviceID == deviceID }.map {
-            .object(["session_id": .string($0.sessionID), "package_name": .string($0.package), "label": .string($0.label), "backend": .string($0.backend), "phase": .string($0.phase)])
-        }
-        let currentRoute = (try? DeviceAudioPreferences.loadRoutes()[transport.serial]) ?? .mac
-        let route = currentRoute == .macAndPhone ? "mac_and_phone" : currentRoute.rawValue
-        var state: [String: CompanionJSON] = ["sessions": .array(sessions), "audio_route": .string(route), "profile": .string(storage.devices.first(where: { $0.deviceID == deviceID })?.profile ?? "balanced"), "connection_state": .string("connected")]
-        if let audio = audioStatuses[deviceID], Date().timeIntervalSince(audio.2) <= 10, storage.registry.hosts.contains(where: { $0.owner == audio.0 && $0.generation == audio.1 && $0.deviceID == deviceID }) { state["audio_status"] = .object(audio.3) }
-        else { state["audio_status"] = .object(["phase": .string("unavailable"), "message": .string("No live Mac session owner has reported audio output status.")]) }
-        let stateEncoder=JSONEncoder();stateEncoder.outputFormatting=[.sortedKeys]
-        let encoded=(try? stateEncoder.encode(CompanionJSON.object(state))) ?? Data()
-        let fingerprint=CompanionClient.sha256(encoded)
-        let unchanged=transport.hello.capabilities.contains("state_heartbeat") && publishedStates[deviceID]?.1==fingerprint
+
+    private func heartbeatDue(_ device: BrokerDevice, generation: UUID, now: Double) -> Bool {
+        guard let published = publishedStates[device.deviceID], published.generation == generation else { return true }
+        let profile = CompanionPerformanceProfile(rawValue: device.profile) ?? .balanced
+        return now - published.completedMS >= profile.statusInterval * 1000
+    }
+
+    private func publish(_ deviceID: String, generation: UUID? = nil, ifDue: Bool = false) async {
+        guard let expected = generation ?? verified(deviceID)?.generation else { return }
         do {
-            do {try await control(deviceID:deviceID) {try await transport.client.publishState(unchanged ? ["unchanged":.bool(true)] : state)}}
-            catch let error as CompanionBoundaryError where unchanged && error.code=="snapshot_required" {try await control(deviceID:deviceID) {try await transport.client.publishState(state)}}
-            publishedStates[deviceID]=(Date(),fingerprint)
-        } catch { /* Preserve last successful state/cadence for an explicit retry. */ }
+            try await control(deviceID: deviceID) {
+                guard currentPhone(deviceID, generation: expected), let transport = verified(deviceID),
+                      let device = storage.devices.first(where: { $0.deviceID == deviceID }) else { throw CancellationError() }
+                if ifDue && !heartbeatDue(device, generation: expected, now: CompanionClock.nowMS()) { return }
+                let sessions: [CompanionJSON] = storage.registry.sessions.filter { $0.deviceID == deviceID }.map {
+                    .object(["session_id": .string($0.sessionID), "package_name": .string($0.package), "label": .string($0.label), "backend": .string($0.backend), "phase": .string($0.phase)])
+                }
+                let currentRoute = (try? DeviceAudioPreferences.loadRoutes()[transport.serial]) ?? .mac
+                let route = currentRoute == .macAndPhone ? "mac_and_phone" : currentRoute.rawValue
+                var state: [String: CompanionJSON] = ["sessions": .array(sessions), "audio_route": .string(route), "profile": .string(device.profile), "connection_state": .string("connected")]
+                if let audio = audioStatuses[deviceID], Date().timeIntervalSince(audio.2) <= 10, storage.registry.hosts.contains(where: { $0.owner == audio.0 && $0.generation == audio.1 && $0.deviceID == deviceID }) {
+                    state["audio_status"] = .object(audio.3)
+                } else {
+                    state["audio_status"] = .object(["phase": .string("unavailable"), "message": .string("No live Mac session owner has reported audio output status.")])
+                }
+                let encoder = JSONEncoder(); encoder.outputFormatting = [.sortedKeys]
+                let fingerprint = CompanionClient.sha256(try encoder.encode(CompanionJSON.object(state)))
+                let prior = publishedStates[deviceID]
+                let unchanged = transport.hello.capabilities.contains("state_heartbeat") && prior?.generation == expected && prior?.fingerprint == fingerprint
+                do {
+                    try await transport.client.publishState(unchanged ? ["unchanged": .bool(true)] : state)
+                } catch let error as CompanionBoundaryError where unchanged && error.code == "snapshot_required" {
+                    guard currentPhone(deviceID, generation: expected) else { throw CancellationError() }
+                    try await transport.client.publishState(state)
+                }
+                guard currentPhone(deviceID, generation: expected) else { return }
+                publishedStates[deviceID] = (expected, CompanionClock.nowMS(), fingerprint)
+            }
+        } catch { /* The last confirmed publication remains authoritative. */ }
+    }
+
+    private func reconnectDue(_ device: BrokerDevice, now: Double) -> Bool {
+        device.enabled && device.trustID != nil && transports[device.preferredSerial] == nil &&
+            !connecting.contains(device.preferredSerial) && reconnecting[device.deviceID] == nil &&
+            (retryAfter[device.deviceID] ?? -.infinity) <= now
+    }
+
+    private func scheduleDiscovery(now: Double) {
+        guard automaticReconnect, discovery == nil, reconnecting.count < 2, now - lastDiscoveryMS >= 2000,
+              storage.devices.contains(where: { reconnectDue($0, now: now) }) else { return }
+        lastDiscoveryMS = now
+        discovery = Task { [weak self] in await self?.discoverReconnectCandidates() }
+    }
+
+    private func discoverReconnectCandidates() async {
+        defer { discovery = nil }
+        let devices: [AndroidDevice]
+        do {
+            #if DEBUG
+            if let fixture = testingHooks?.discoverDevices { devices = try await fixture() }
+            else { devices = try await AndroidDiscovery().devices() }
+            #else
+            devices = try await AndroidDiscovery().devices()
+            #endif
+        } catch { return }
+        guard !stopping, !persistenceFailure, !Task.isCancelled else { return }
+        let scoped = CompanionQAScope.current?.filterDevices(devices) ?? devices
+        let available = Set(scoped.filter { $0.state == "device" }.map(\.serial))
+        let now = CompanionClock.nowMS()
+        let due = storage.devices.filter { reconnectDue($0, now: now) && available.contains($0.preferredSerial) }
+        for device in due.prefix(max(0, 2 - reconnecting.count)) {
+            guard let trustID = device.trustID else { continue }
+            let target = BrokerReconnectTarget(deviceID: device.deviceID, serial: device.preferredSerial, trustID: trustID, epoch: trustEpoch(device.deviceID))
+            reconnecting[device.deviceID] = Task { [weak self] in await self?.reconnect(target) }
+        }
+    }
+
+    private func checkReconnectTarget(_ target: BrokerReconnectTarget?) throws {
+        guard let target else { return }
+        try Task.checkCancellation()
+        guard !stopping, !persistenceFailure, trustEpochs[target.deviceID] == target.epoch,
+              storage.devices.contains(where: { $0.deviceID == target.deviceID && $0.preferredSerial == target.serial &&
+                  $0.enabled && $0.trustID == target.trustID }) else { throw CancellationError() }
+    }
+
+    private func reconnect(_ target: BrokerReconnectTarget) async {
+        defer { reconnecting.removeValue(forKey: target.deviceID) }
+        do {
+            _ = try await connect(serial: target.serial, reconnecting: target)
+        } catch is CancellationError { return }
+        catch {
+            do { try checkReconnectTarget(target) } catch { return }
+            guard verified(target.deviceID) == nil, let index = storage.devices.firstIndex(where: { $0.deviceID == target.deviceID }) else { return }
+            let code = (error as? CompanionBoundaryError)?.code ?? "connection_lost"
+            if storage.devices[index].lastError != code { storage.devices[index].lastError = code; try? persist() }
+            let attempt = min(5, (reconnectAttempts[target.deviceID] ?? 0) + 1)
+            reconnectAttempts[target.deviceID] = attempt
+            retryAfter[target.deviceID] = CompanionClock.nowMS() + (min(30, pow(2, Double(attempt))) + Double.random(in: 0...0.5)) * 1000
+        }
     }
     private func markLocalCommand(_ id: UUID) {
         let value = id.uuidString.lowercased()
@@ -1045,7 +1285,7 @@ public actor CompanionBrokerEngine {
         if storage.localCommands.count > 512 { storage.localCommands.removeFirst(storage.localCommands.count - 512) }
     }
     private func ensureLauncher(_ deviceID: String) async throws {
-        storage.registry.prune()
+        pruneRegistry()
         if storage.registry.hosts.contains(where: { $0.deviceID == deviceID && $0.role == "launcher" && $0.commandProtocol == 2 && $0.owner.isAlive }) { return }
         if storage.registry.hosts.contains(where: { $0.deviceID == deviceID && $0.role == "launcher" && $0.commandProtocol != 2 && $0.owner.isAlive }) { throw CompanionBoundaryError("owner_update_required", "Quit the older DroidAlly launcher and open the updated installed application before phone control.") }
         if let boot = hostBootstrap { try await boot.value }
@@ -1057,7 +1297,7 @@ public actor CompanionBrokerEngine {
                 let deadline = CompanionClock.nowMS() + 20_000
                 while CompanionClock.nowMS() < deadline {
                     try Task.checkCancellation()
-                    self.storage.registry.prune()
+                    self.pruneRegistry()
                     if self.storage.registry.hosts.contains(where: { $0.deviceID == deviceID && $0.role == "launcher" && $0.commandProtocol == 2 && $0.owner.isAlive }) { return }
                     try await Task.sleep(nanoseconds: 100_000_000)
                 }
@@ -1135,7 +1375,7 @@ public actor CompanionBrokerEngine {
         }
         if !storage.stopAll.contains(where: { $0.id == id }) {
             if storage.stopAll.count >= 64 {
-                guard let removable = storage.stopAll.firstIndex(where: { $0.delivered }) else { throw CompanionBoundaryError("command_capacity", "Too many stop-all receipts are pending.") }
+                guard let removable = storage.stopAll.firstIndex(where: { $0.delivered || $0.receiptSuppressed == true }) else { throw CompanionBoundaryError("command_capacity", "Too many stop-all receipts are pending.") }
                 storage.stopAll.remove(at: removable)
             }
             let sessions = storage.registry.sessions.filter { $0.deviceID == deviceID && !["stopped", "failed"].contains($0.phase) }
@@ -1150,9 +1390,9 @@ public actor CompanionBrokerEngine {
                 }
             } catch { storage.registry = original; throw error }
             storage.stopAll.append(.init(id: id, deviceID: deviceID, children: children, expires: expiry, delivered: false, phoneReceipt: phoneReceipt))
-            try persist()
         }
-        await finishStopAll()
+        resolveStopAll()
+        try persist()
     }
     private func readDiskIcon(_ hash: String) throws -> Data? {
         guard hash.range(of: "^[a-f0-9]{64}$", options: .regularExpression) != nil else { throw CompanionBoundaryError("invalid_hash", "Invalid icon content hash.") }
@@ -1191,21 +1431,25 @@ public actor CompanionBrokerEngine {
         guard children.count == parent.children.count else { return "unknown" }
         return children.contains(where: { $0.status == "unknown" }) ? "unknown" : (children.allSatisfy({ $0.status == "applied" }) ? "applied" : "rejected")
     }
-    private func finishStopAll() async {
-        for parent in storage.stopAll where !parent.delivered {
-            let children = storage.registry.commands.filter { parent.children.contains($0.id) }
+    private func resolveStopAll() {
+        let unresolved = storage.stopAll.indices.filter { index in
+            let parent = storage.stopAll[index]
+            return !parent.delivered && (parent.phoneReceipt == false || !["applied", "rejected", "unknown"].contains(parent.terminalStatus ?? ""))
+        }
+        guard !unresolved.isEmpty else { return }
+        let commands = Dictionary(grouping: storage.registry.commands, by: \.id)
+        for index in unresolved {
+            let parent = storage.stopAll[index]
+            let children = parent.children.flatMap { commands[$0] ?? [] }.filter { $0.deviceID == parent.deviceID }
             guard let status = stopAllStatus(parent: parent, children: children) else { continue }
-            do {
-                if let index = storage.stopAll.firstIndex(where: { $0.id == parent.id && $0.deviceID == parent.deviceID && $0.children == parent.children }) {
-                    storage.stopAll[index].terminalStatus = status
-                    try persist()
-                } else { continue }
-                if parent.phoneReceipt != false {
-                    guard let transport = verified(parent.deviceID) else { continue }
-                    try await control(deviceID:parent.deviceID) { try await transport.client.acknowledge(commandID: parent.id, status: status, result: ["sessions": .number(Double(parent.children.count))]) }
-                }
-                if let index = storage.stopAll.firstIndex(where: { $0.id == parent.id && $0.deviceID == parent.deviceID && $0.children == parent.children }) { storage.stopAll[index].delivered = true; try persist() }
-            } catch { /* Receipt remains durable and retries without repeating host actions. */ }
+            if parent.terminalStatus != status { storage.stopAll[index].terminalStatus = status }
+            if parent.phoneReceipt == false { storage.stopAll[index].delivered = true }
+        }
+    }
+    private func suppressPhoneReceipts(_ deviceID: String) {
+        storage.registry.revoke(deviceID: deviceID)
+        for index in storage.stopAll.indices where storage.stopAll[index].deviceID == deviceID {
+            storage.stopAll[index].receiptSuppressed = true
         }
     }
     private func boundInbox() {
@@ -1217,20 +1461,37 @@ public actor CompanionBrokerEngine {
         }
         return ["devices": .array(devices), "sessions": (try? json(storage.registry.sessions)) ?? .array([]), "broker_version": .number(1), "pending_pairings": .array(storage.pendingAdmissions.map { .object(["device_id":.string($0.deviceID),"serial":.string($0.serial),"phase":.string($0.phase),"expires":.number($0.expires.timeIntervalSinceReferenceDate)]) })]
     }
-    private func verified(_ deviceID: String) -> BrokerTransport? { guard let serial = storage.devices.first(where: { $0.deviceID == deviceID })?.preferredSerial, let transport = transports[serial], transport.verified else { return nil }; return transport }
+    private func verified(_ deviceID: String) -> BrokerTransport? {
+        guard let device = storage.devices.first(where: { $0.deviceID == deviceID && $0.enabled && $0.trustID != nil }),
+              let transport = transports[device.preferredSerial], transport.verified,
+              UUID(uuidString: transport.hello.deviceId)?.uuidString.lowercased() == deviceID else { return nil }
+        return transport
+    }
+    private func pruneRegistry() {
+        var registry = storage.registry
+        if registry.prune() { storage.registry = registry }
+    }
     private func persist() throws {
         guard !stopping else { throw CancellationError() }
+        let currentFingerprint = CompanionBrokerJournal.fingerprint(storageURL)
+        if !journalNeedsEncoding, let persistedFingerprint, currentFingerprint == persistedFingerprint { return }
+        #if DEBUG
+        try testingHooks?.fault("persist_before_encoding")
+        #endif
         let encoder = JSONEncoder(); encoder.outputFormatting = .sortedKeys
         let bytes = try encoder.encode(storage)
         guard bytes.count <= 4_194_304 else { throw CompanionBoundaryError("broker_storage_capacity", "Companion storage reached its bounded capacity.") }
-        if bytes == persistedBytes, let persistedFingerprint, CompanionBrokerJournal.fingerprint(storageURL) == persistedFingerprint { return }
+        if bytes == persistedBytes, let persistedFingerprint, currentFingerprint == persistedFingerprint {
+            journalNeedsEncoding = false
+            return
+        }
         do {
             let fingerprint = try CompanionBrokerJournal.write(bytes, to: storageURL) { point in
                 #if DEBUG
                 try testingHooks?.fault(point)
                 #endif
             }
-            persistedBytes = bytes; persistedFingerprint = fingerprint
+            persistedBytes = bytes; persistedFingerprint = fingerprint; journalNeedsEncoding = false
             let pending = storage.registry.commands.filter { $0.status == "accepted" && $0.admitted != true }
             let keys = Set(pending.map { $0.id })
             for pid in Set(pending.filter { !notifiedCommands.contains($0.id) }.map { $0.owner.pid }) { CompanionCommandWakeup.post(ownerPID: pid) }

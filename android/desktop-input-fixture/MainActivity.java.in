@@ -11,22 +11,28 @@ import android.text.Editable;
 import android.text.InputFilter;
 import android.text.InputType;
 import android.text.TextWatcher;
+import android.util.Log;
 import android.view.Choreographer;
+import android.view.Gravity;
 import android.view.KeyEvent;
+import android.view.MotionEvent;
 import android.view.View;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.LinearLayout;
+import android.widget.ScrollView;
 import android.widget.TextView;
 
 /** Original, permission-free deterministic desktop-input fixture. Never shipped. */
 public final class MainActivity extends Activity {
     private static final String NAME = "__SHORT__";
     private static final int BASE_COLOR = Color.rgb(__RGB__);
+    private static final String TAG = "DroidAllyInput";
     private TextView echo, counts, clipboard;
     private EditText input;
     private FrameProbe probe;
-    private int taps, keys;
+    private int taps, keys, drags, wheelEvents;
+    private String lastDrag = "";
     private long frames;
     private boolean moving;
 
@@ -35,6 +41,8 @@ public final class MainActivity extends Activity {
         if (saved != null) {
             taps = saved.getInt("taps"); keys = saved.getInt("keys");
             frames = saved.getLong("frames"); moving = saved.getBoolean("moving");
+            drags = saved.getInt("drags"); lastDrag = saved.getString("lastDrag", "");
+            wheelEvents = saved.getInt("wheelEvents");
         }
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL); box.setPadding(24, 52, 24, 24);
@@ -58,7 +66,8 @@ public final class MainActivity extends Activity {
             if (event.getAction() == KeyEvent.ACTION_DOWN) { keys++; updateCounts(); }
             return false;
         });
-        button(box, "Tap " + NAME, () -> { taps++; updateCounts(); });
+        button(box, "Tap " + NAME, () -> recordTap("button"));
+        addPointerControls(box);
         button(box, "Copy " + NAME + " sentinel", () -> {
             getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("DroidAlly fixture", NAME.toLowerCase(java.util.Locale.ROOT) + "-clipboard-sentinel"));
             clipboard.setText("Copied explicit " + NAME + " sentinel");
@@ -72,23 +81,133 @@ public final class MainActivity extends Activity {
         clipboard = text("Clipboard untouched until an explicit action", 14); box.addView(clipboard);
         button(box, "Toggle 60 Hz motion", () -> { moving = !moving; probe.arm(); });
         probe = new FrameProbe(); box.addView(probe, new LinearLayout.LayoutParams(-1, 200));
-        setContentView(box);
+        ScrollView page = new ScrollView(this);
+        page.setId(102);
+        page.setFillViewport(true);
+        page.addView(box);
+        setContentView(page);
         if (saved != null) input.setText(saved.getString("text", ""));
         box.post(this::updateCounts);
     }
     private TextView text(String value, int size) { TextView view = new TextView(this); view.setText(value); view.setTextSize(size); return view; }
     private void button(LinearLayout box, String label, Runnable action) { Button button = new Button(this); button.setText(label); button.setMinHeight(64); button.setOnClickListener(v -> action.run()); box.addView(button); }
+    private int dp(int units) { return Math.round(units * getResources().getDisplayMetrics().density); }
+    private int displayId() {
+        View decor = getWindow().getDecorView();
+        return decor.getDisplay() == null ? -1 : decor.getDisplay().getDisplayId();
+    }
     private void updateCounts() {
-        int display = getWindow().getDecorView().getDisplay() == null ? -1 : getWindow().getDecorView().getDisplay().getDisplayId();
-        counts.setText("Display " + display + " · taps " + taps + " · key downs " + keys);
+        counts.setText("Display " + displayId() + " · taps " + taps + " · key downs " + keys);
+    }
+    private void receipt(String details) { Log.i(TAG, "name=" + NAME + " display=" + displayId() + " " + details); }
+    private void recordTap(String target) { taps++; updateCounts(); receipt("tap=" + taps + " target=" + target); }
+    private void addPointerControls(LinearLayout box) {
+        LinearLayout controls = new LinearLayout(this);
+        controls.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams position = new LinearLayout.LayoutParams(-1, dp(104));
+        position.topMargin = dp(8);
+        box.addView(controls, position);
+
+        DragProbe drag = new DragProbe();
+        LinearLayout.LayoutParams dragWidth = new LinearLayout.LayoutParams(0, -1, 1);
+        dragWidth.rightMargin = dp(8);
+        controls.addView(drag, dragWidth);
+
+        LinearLayout scrolling = new LinearLayout(this);
+        scrolling.setOrientation(LinearLayout.VERTICAL);
+        controls.addView(scrolling, new LinearLayout.LayoutParams(0, -1, 1));
+        TextView wheelStatus = text("", 14);
+        scrolling.addView(wheelStatus);
+        ScrollProbe scroll = new ScrollProbe(wheelStatus);
+        scroll.setId(101);
+        scrolling.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
+    }
+    private final class DragProbe extends TextView {
+        private final int minimumTravel = dp(24);
+        private float startX, startY;
+        private boolean pressed, moved;
+
+        DragProbe() {
+            super(MainActivity.this);
+            setTextSize(14);
+            setGravity(Gravity.CENTER);
+            setBackgroundColor((BASE_COLOR & 0x00FFFFFF) | 0x20000000);
+            showResult();
+        }
+        private void showResult() {
+            setText("Drag " + NAME + "\nDrags " + drags + (lastDrag.isEmpty() ? "" : " · " + lastDrag));
+        }
+        private boolean beyondThreshold(float dx, float dy) {
+            return Math.max(Math.abs(dx), Math.abs(dy)) >= minimumTravel;
+        }
+        @Override public boolean onTouchEvent(MotionEvent event) {
+            float dx = event.getX() - startX;
+            float dy = event.getY() - startY;
+            switch (event.getActionMasked()) {
+                case MotionEvent.ACTION_DOWN:
+                    startX = event.getX(); startY = event.getY();
+                    pressed = true; moved = false;
+                    getParent().requestDisallowInterceptTouchEvent(true);
+                    break;
+                case MotionEvent.ACTION_MOVE:
+                    moved |= beyondThreshold(dx, dy);
+                    break;
+                case MotionEvent.ACTION_UP:
+                    if (pressed && moved && beyondThreshold(dx, dy)) {
+                        lastDrag = Math.abs(dx) >= Math.abs(dy) ? (dx > 0 ? "right" : "left") : (dy > 0 ? "down" : "up");
+                        drags++;
+                        showResult();
+                        receipt("drag=" + drags + " direction=" + lastDrag + " dx=" + Math.round(dx) + " dy=" + Math.round(dy));
+                    }
+                    pressed = false;
+                    break;
+                case MotionEvent.ACTION_POINTER_DOWN:
+                case MotionEvent.ACTION_CANCEL:
+                    pressed = false;
+                    break;
+            }
+            return true;
+        }
+    }
+    private final class ScrollProbe extends ScrollView {
+        private final TextView status;
+
+        ScrollProbe(TextView status) {
+            super(MainActivity.this);
+            this.status = status;
+            LinearLayout rows = new LinearLayout(MainActivity.this);
+            rows.setOrientation(LinearLayout.VERTICAL);
+            for (int row = 1; row <= 20; row++) {
+                TextView label = text(NAME + " row " + row, 14);
+                label.setGravity(Gravity.CENTER_VERTICAL);
+                label.setPadding(dp(6), 0, 0, 0);
+                label.setBackgroundColor(row % 2 == 0 ? 0xFFF0F0F0 : 0xFFFFFFFF);
+                rows.addView(label, new LinearLayout.LayoutParams(-1, dp(24)));
+            }
+            addView(rows);
+            showWheelCount();
+        }
+        private void showWheelCount() { status.setText("Scroll " + NAME + " · wheel " + wheelEvents); }
+        @Override public boolean onGenericMotionEvent(MotionEvent event) {
+            int before = getScrollY();
+            boolean handled = super.onGenericMotionEvent(event);
+            int after = getScrollY();
+            if (event.getActionMasked() == MotionEvent.ACTION_SCROLL && before != after) {
+                wheelEvents++;
+                showWheelCount();
+                receipt("wheel=" + wheelEvents + " fromY=" + before + " toY=" + after);
+            }
+            return handled;
+        }
     }
     @Override protected void onSaveInstanceState(Bundle state) {
         state.putString("text", input.getText().toString()); state.putInt("taps", taps); state.putInt("keys", keys);
+        state.putInt("drags", drags); state.putString("lastDrag", lastDrag); state.putInt("wheelEvents", wheelEvents);
         state.putLong("frames", frames); state.putBoolean("moving", moving); super.onSaveInstanceState(state);
     }
     private final class FrameProbe extends View implements Choreographer.FrameCallback {
         final Paint paint = new Paint(); boolean attached, armed;
-        FrameProbe() { super(MainActivity.this); setOnClickListener(v -> { taps++; updateCounts(); }); }
+        FrameProbe() { super(MainActivity.this); setOnClickListener(v -> recordTap("frame")); }
         void arm() { if (attached && moving && !armed) { armed = true; Choreographer.getInstance().postFrameCallback(this); } invalidate(); }
         @Override protected void onAttachedToWindow() { super.onAttachedToWindow(); attached = true; arm(); }
         @Override protected void onDetachedFromWindow() { attached = false; armed = false; Choreographer.getInstance().removeFrameCallback(this); super.onDetachedFromWindow(); }

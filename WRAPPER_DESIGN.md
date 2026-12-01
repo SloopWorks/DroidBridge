@@ -40,8 +40,8 @@ absent forward as complete.
 ## Android icon source
 
 An original, small DEX helper runs with the existing authorized ADB shell identity.
-It resolves the MAIN/LAUNCHER activity using Android's PackageManager and loads
-that activity or alias's drawable (with a Leanback fallback for TV apps). Android renders the drawable to a 512-pixel PNG,
+It resolves the MAIN/LAUNCHER activity or alias using Android's PackageManager,
+with fallbacks for info-only and Android TV apps. Android renders the drawable to a 512-pixel PNG,
 including adaptive and vector resources. No APK resource guessing, application
 installation, root access or external network service is involved. Temporary JAR
 and PNG paths are unique per operation, bounded and cleaned up after success or
