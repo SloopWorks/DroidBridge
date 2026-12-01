@@ -20,7 +20,8 @@ final class CompanionTransferReceiptTests: XCTestCase {
         }
     }
 
-    private func withFixture(_ run: (Fixture) async throws -> Void) async throws {
+    private func withFixture(checkpoint: @escaping @Sendable (String, String) async throws -> Void = { _, _ in },
+                             _ run: (Fixture) async throws -> Void) async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("transfer-receipt-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
         defer { try? FileManager.default.removeItem(at: root) }
@@ -40,7 +41,8 @@ final class CompanionTransferReceiptTests: XCTestCase {
         try JSONSerialization.data(withJSONObject: state).write(to: stateURL)
         try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: stateURL.path)
         let paths = ManagedAppsPaths(privateRoot: root.appendingPathComponent("Managed.noindex"), activeRoot: root.appendingPathComponent("Apps"))
-        let engine = CompanionBrokerEngine(directory: root, managedPaths: paths, testingHooks: .init(endpoint: { _ in peer.url }))
+        let engine = CompanionBrokerEngine(directory: root, managedPaths: paths,
+                                           testingHooks: .init(endpoint: { _ in peer.url }, checkpoint: checkpoint))
         await engine.start()
         do {
             try await run(.init(engine: engine, owner: try XCTUnwrap(.live(getpid())), peer: peer, serial: serial))
@@ -116,11 +118,102 @@ final class CompanionTransferReceiptTests: XCTestCase {
             let downloadID = UUID()
             let data = await fixture.call("transfer_download", download, id: downloadID)
             XCTAssertEqual(data.data["bytes"]?.string, Data("DroidAlly fixture chunk".utf8).base64EncodedString())
+            var scopedDownload = download
+            scopedDownload["expected_trust_id"] = .string(fixture.peer.trustID)
+            scopedDownload["action"] = .string("download")
+            let scopedID = UUID()
+            let scopedData = await fixture.call("transfer_scoped", scopedDownload, id: scopedID)
+            XCTAssertEqual(scopedData.data, data.data)
             let disconnected = await fixture.call("disconnect", device)
             XCTAssertNil(disconnected.error)
             let offline = await fixture.call("transfer_download", download, id: downloadID)
             XCTAssertEqual(offline.error?.code, "phone_unavailable")
             XCTAssertTrue(offline.data.isEmpty)
+            let scopedOffline = await fixture.call("transfer_scoped", scopedDownload, id: scopedID)
+            XCTAssertEqual(scopedOffline.error?.code, "phone_unavailable")
+            XCTAssertTrue(scopedOffline.data.isEmpty)
+        }
+    }
+
+    private func scopedReceipt(peer: BrokerAdmissionTLSPeer) -> [String: CompanionJSON] {
+        ["action": .string("receipt"), "device_id": .string(peer.deviceID), "expected_trust_id": .string(peer.trustID),
+         "transfer_id": .string(UUID().uuidString.lowercased()), "accepted_bytes": .number(23),
+         "sha256": .string(String(repeating: "a", count: 64)), "status": .string("downloaded")]
+    }
+
+    func testScopedOperationsRequireCurrentExactPairing() async throws {
+        try await withFixture { fixture in
+            await fixture.connect()
+            let receipt = scopedReceipt(peer: fixture.peer)
+            var stale = receipt
+            stale["expected_trust_id"] = .string(UUID().uuidString)
+            for action in ["begin", "status", "chunk", "download", "commit", "receipt", "cancel"] {
+                stale["action"] = .string(action)
+                let refused = await fixture.call("transfer_scoped", stale)
+                XCTAssertEqual(refused.error?.code, "trust_changed", action)
+                XCTAssertTrue(refused.data.isEmpty, action)
+            }
+            var missing = receipt
+            missing.removeValue(forKey: "expected_trust_id")
+            let unbound = await fixture.call("transfer_scoped", missing)
+            XCTAssertNotNil(unbound.error)
+            XCTAssertTrue(fixture.peer.transferReceiptBodies.isEmpty)
+
+            let confirmed = await fixture.call("transfer_scoped", receipt)
+            XCTAssertEqual(confirmed.data["status"]?.string, "downloaded")
+            XCTAssertEqual(fixture.peer.transferReceiptBodies.count, 1)
+        }
+    }
+
+    func testScopedQueuedReceiptCannotCrossTransportReplacementAndCanRetry() async throws {
+        let entered = XCTestExpectation(description: "Scoped transfer captured original transport")
+        let (resume, release) = AsyncStream<Void>.makeStream()
+        let original = UUID()
+        let gate = ScopedTransferTestGate()
+        try await withFixture(checkpoint: { name, _ in
+            if name == "transfer_scoped_pre_lane", await gate.shouldHold() {
+                entered.fulfill()
+                for await _ in resume { break }
+            }
+        }) { fixture in
+            await fixture.connect()
+            let receipt = scopedReceipt(peer: fixture.peer)
+            let pending = Task { await fixture.call("transfer_scoped", receipt, id: original) }
+            await fulfillment(of: [entered], timeout: 5)
+            let disconnected = await fixture.call("disconnect", ["device_id": .string(fixture.peer.deviceID)])
+            XCTAssertNil(disconnected.error)
+            await fixture.connect()
+            release.finish()
+            let refused = await pending.value
+            XCTAssertEqual(refused.error?.code, "phone_unavailable")
+            XCTAssertTrue(fixture.peer.transferReceiptBodies.isEmpty)
+
+            let confirmed = await fixture.call("transfer_scoped", receipt, id: original)
+            XCTAssertEqual(confirmed.data["status"]?.string, "downloaded")
+            let replay = await fixture.call("transfer_scoped", receipt, id: original)
+            XCTAssertEqual(replay.data, confirmed.data)
+            XCTAssertEqual(fixture.peer.transferReceiptBodies.count, 1)
+        }
+    }
+
+    func testScopedClientRejectsCredentialReboundBeforeDispatch() async throws {
+        try await withFixture { fixture in
+            let client = try CompanionClient(baseURL: fixture.peer.url, serverPin: fixture.peer.serverPin)
+            let credential = String(repeating: "A", count: 43)
+            let staleTrust = UUID().uuidString.lowercased()
+            try await client.setCredential(credential, trustID: staleTrust)
+            try await client.setCredential(credential, trustID: fixture.peer.trustID)
+            let id = UUID().uuidString.lowercased(), hash = String(repeating: "a", count: 64)
+            do {
+                _ = try await client.transferReceipt(id: id, acceptedBytes: 23, sha256: hash, expectedTrustID: staleTrust)
+                XCTFail("The previous pairing must not reuse the rebound authorization")
+            } catch let error as CompanionBoundaryError {
+                XCTAssertEqual(error.code, "trust_changed")
+            }
+            XCTAssertTrue(fixture.peer.transferReceiptBodies.isEmpty)
+            let confirmed = try await client.transferReceipt(id: id, acceptedBytes: 23, sha256: hash, expectedTrustID: fixture.peer.trustID)
+            XCTAssertEqual(confirmed.status, "downloaded")
+            XCTAssertEqual(fixture.peer.transferReceiptBodies.count, 1)
         }
     }
 
@@ -139,6 +232,16 @@ final class CompanionTransferReceiptTests: XCTestCase {
             XCTAssertEqual(bodies.first?["request_id"] as? String, id.uuidString)
             XCTAssertEqual(bodies.first as NSDictionary?, bodies.last as NSDictionary?)
         }
+    }
+}
+
+private actor ScopedTransferTestGate {
+    private var entered = false
+
+    func shouldHold() -> Bool {
+        guard !entered else { return false }
+        entered = true
+        return true
     }
 }
 #endif

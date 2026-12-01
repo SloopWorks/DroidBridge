@@ -8,6 +8,7 @@ public actor CompanionClient {
     public let baseURL: URL
     private let serverPin: String
     private var credential: String?
+    private var credentialTrustID: UUID?
     private var expectedDeviceID: UUID?
     private var commandBodies: [UUID: (Double, [String: CompanionJSON], Int, UUID)] = [:]
     private var usedCommandIDs = Set<UUID>()
@@ -30,10 +31,13 @@ public actor CompanionClient {
         encoder = JSONEncoder(); encoder.keyEncodingStrategy = .convertToSnakeCase; encoder.outputFormatting = [.sortedKeys]
         decoder = JSONDecoder(); decoder.keyDecodingStrategy = .convertFromSnakeCase
     }
-    public func setCredential(_ value: String?) throws {
+    public func setCredential(_ value: String?, trustID: String? = nil) throws {
         if let value { try Self.validateSecret(value) }
-        if credential != value { commandBodies.removeAll() }
+        let trust = trustID.flatMap(UUID.init(uuidString:))
+        if trustID != nil && trust == nil { throw CompanionBoundaryError("invalid_id", "Invalid companion pairing identifier.") }
+        if credential != value || credentialTrustID != trust { commandBodies.removeAll() }
         credential = value
+        credentialTrustID = value == nil ? nil : trust
     }
     public func hello() async throws -> CompanionHello {
         let sentMS = CompanionClock.nowMS()
@@ -211,7 +215,7 @@ public actor CompanionClient {
               image.width == Int(width), image.height == Int(height) else { throw CompanionBoundaryError("invalid_icon", "Companion icon is not a complete valid PNG.") }
         return data
     }
-    public func beginTransfer(_ transfer: CompanionTransfer, requestID: UUID = UUID()) async throws -> CompanionTransferStatus {
+    public func beginTransfer(_ transfer: CompanionTransfer, requestID: UUID = UUID(), expectedTrustID: String? = nil) async throws -> CompanionTransferStatus {
         try Self.validateID(transfer.transferId); try Self.validateHash(transfer.sha256)
         guard (0...52_428_800).contains(transfer.size), transfer.displayName.utf8.count <= 255, !transfer.displayName.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) }),
               transfer.mimeType.utf8.count <= 128, transfer.mimeType.range(of: "^[A-Za-z0-9!#$&^_.+-]+/[A-Za-z0-9!#$&^_.+-]+$", options: .regularExpression) != nil, ["mac_to_phone", "phone_to_mac"].contains(transfer.direction) else {
@@ -220,36 +224,48 @@ public actor CompanionClient {
         let bytes = try encoder.encode(transfer)
         var body = try decoder.decode([String: CompanionJSON].self, from: bytes)
         body["request_id"] = .string(requestID.uuidString)
-        return try await json("POST", "/v1/transfers", body: body)
+        return try await json("POST", "/v1/transfers", body: body, authorization: transferAuthorization(expectedTrustID))
     }
-    public func transferStatus(id: String) async throws -> CompanionTransferStatus {
-        try Self.validateID(id); return try await json("GET", "/v1/transfers/\(id)")
+    public func transferStatus(id: String, expectedTrustID: String? = nil) async throws -> CompanionTransferStatus {
+        try Self.validateID(id)
+        return try await json("GET", "/v1/transfers/\(id)", authorization: transferAuthorization(expectedTrustID))
     }
-    public func uploadChunk(id: String, index: Int, data: Data) async throws -> CompanionTransferStatus {
+    public func uploadChunk(id: String, index: Int, data: Data, expectedTrustID: String? = nil) async throws -> CompanionTransferStatus {
         try Self.validateID(id)
         guard index >= 0, index < 800, data.count <= Self.chunkLimit else { throw CompanionBoundaryError("invalid_chunk", "Invalid companion transfer chunk.") }
-        let (bytes, responseID) = try await rawJSON("PUT", "/v1/transfers/\(id)/chunks/\(index)", body: data, headers: ["Content-Type": "application/octet-stream", "X-Chunk-SHA256": Self.sha256(data)], limit: Self.jsonLimit, timeout: 30)
+        let (bytes, responseID) = try await rawJSON("PUT", "/v1/transfers/\(id)/chunks/\(index)", body: data, headers: ["Content-Type": "application/octet-stream", "X-Chunk-SHA256": Self.sha256(data)], authorization: transferAuthorization(expectedTrustID), limit: Self.jsonLimit, timeout: 30)
         return try decodeEnvelope(CompanionTransferStatus.self, data: bytes, requestID: responseID)
     }
-    public func downloadChunk(id: String, index: Int) async throws -> Data {
+    public func downloadChunk(id: String, index: Int, expectedTrustID: String? = nil) async throws -> Data {
         try Self.validateID(id)
         guard index >= 0, index < 800 else { throw CompanionBoundaryError("invalid_chunk", "Invalid companion transfer chunk.") }
-        let (data, response) = try await raw("GET", "/v1/transfers/\(id)/chunks/\(index)", limit: Self.chunkLimit, timeout: 30, expectedMIME: "application/octet-stream")
+        let (data, response) = try await raw("GET", "/v1/transfers/\(id)/chunks/\(index)", authorization: transferAuthorization(expectedTrustID), limit: Self.chunkLimit, timeout: 30, expectedMIME: "application/octet-stream")
         guard response.value(forHTTPHeaderField: "X-Chunk-SHA256") == Self.sha256(data) else { throw CompanionBoundaryError("invalid_chunk", "Companion transfer chunk integrity check failed.") }
         return data
     }
-    public func commitTransfer(id: String) async throws -> CompanionTransferStatus {
-        try Self.validateID(id); return try await json("POST", "/v1/transfers/\(id)/commit", body: ["request_id": .string(UUID().uuidString)], timeout: 30)
+    public func commitTransfer(id: String, expectedTrustID: String? = nil) async throws -> CompanionTransferStatus {
+        try Self.validateID(id)
+        return try await json("POST", "/v1/transfers/\(id)/commit", body: ["request_id": .string(UUID().uuidString)], authorization: transferAuthorization(expectedTrustID), timeout: 30)
     }
     /// The caller invokes this only after verifying the complete received file's
     /// size and SHA-256. This is a completion receipt, never optimistic progress.
-    public func transferReceipt(id: String, acceptedBytes: Int64, sha256: String, status: String = "downloaded", requestID: UUID = UUID()) async throws -> CompanionTransferStatus {
+    public func transferReceipt(id: String, acceptedBytes: Int64, sha256: String, status: String = "downloaded", requestID: UUID = UUID(), expectedTrustID: String? = nil) async throws -> CompanionTransferStatus {
         try Self.validateID(id); try Self.validateHash(sha256)
         guard status == "downloaded", (0...52_428_800).contains(acceptedBytes) else { throw CompanionBoundaryError("invalid_transfer", "Only a verified complete file may be acknowledged.") }
-        return try await json("POST", "/v1/transfers/\(id)/receipt", body: ["request_id": .string(requestID.uuidString), "status": .string(status), "accepted_bytes": .number(Double(acceptedBytes)), "sha256": .string(sha256)])
+        return try await json("POST", "/v1/transfers/\(id)/receipt", body: ["request_id": .string(requestID.uuidString), "status": .string(status), "accepted_bytes": .number(Double(acceptedBytes)), "sha256": .string(sha256)], authorization: transferAuthorization(expectedTrustID))
     }
-    public func cancelTransfer(id: String) async throws {
-        try Self.validateID(id); let _: CompanionJSON = try await json("DELETE", "/v1/transfers/\(id)")
+    public func cancelTransfer(id: String, expectedTrustID: String? = nil) async throws {
+        try Self.validateID(id)
+        let _: CompanionJSON = try await json("DELETE", "/v1/transfers/\(id)", authorization: transferAuthorization(expectedTrustID))
+    }
+    private func transferAuthorization(_ expectedTrustID: String?) throws -> String? {
+        guard let expectedTrustID else { return nil }
+        // Pair approval can stage new credentials on this same client. Capture
+        // the bearer for the asserted pairing before any request can suspend.
+        guard let trust = UUID(uuidString: expectedTrustID), credentialTrustID == trust, let credential else {
+            throw CompanionBoundaryError("trust_changed", "The phone pairing changed. Refresh the connection and select the file again.")
+        }
+        return "Bearer \(credential)"
     }
     private func json<T: Decodable>(_ method: String, _ path: String, query: [String: String?] = [:], body: [String: CompanionJSON]? = nil, authenticated: Bool = true, authorization: String? = nil, timeout: Double = 5) async throws -> T {
         let data = try body.map { try encoder.encode($0) }

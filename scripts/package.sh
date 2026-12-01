@@ -49,7 +49,9 @@ elif [ "$SIGNING_MODE" != adhoc ]; then
     echo 'DROIDALLY_SIGNING_MODE must be adhoc or developer-id' >&2
     exit 1
 fi
-sign_code() {
+sign_code() (
+    # codesign writes bundle signature resources using the process umask.
+    umask 022
     local sign_target="$1"
     shift
     local signing_attempt
@@ -58,7 +60,7 @@ sign_code() {
         [ "$signing_attempt" -eq 3 ] || sleep 0.2
     done
     return 1
-}
+)
 OUT="${DROIDALLY_OUTPUT_DIR:-$PWD/dist}"
 mkdir -p "$PWD/.build"
 BUILD_STAGE=$(mktemp -d "$PWD/.build/droidally-package.XXXXXX")
@@ -197,6 +199,7 @@ cp "$APP/Contents/Resources/DroidAlly.icns" "$PLAYER/Contents/Resources/"
 cat > "$PLAYER/Contents/Info.plist" <<'PLAYERPLIST'
 <?xml version="1.0" encoding="UTF-8"?><!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd"><plist version="1.0"><dict><key>CFBundleIdentifier</key><string>com.sloopworks.droidally.player</string><key>CFBundleName</key><string>DroidAlly Player</string><key>CFBundleExecutable</key><string>scrcpy</string><key>CFBundlePackageType</key><string>APPL</string><key>CFBundleShortVersionString</key><string>5.0.1</string><key>CFBundleVersion</key><string>1</string><key>CFBundleIconFile</key><string>DroidAlly</string><key>LSMinimumSystemVersion</key><string>26.0</string><key>NSHighResolutionCapable</key><true/><key>NSLocalNetworkUsageDescription</key><string>Connect to your Android phone over Wi-Fi when you choose a wireless connection in DroidAlly.</string></dict></plist>
 PLAYERPLIST
+"$PACKAGE_PYTHON" scripts/release_artifacts.py normalize-app-permissions --app "$APP"
 sign_code "$PLAYER"
 "$PACKAGE_PYTHON" scripts/verify-package.py "$PLAYER" --player-only --output "$BUILD_STAGE/player-verification.json"
 mv "$APP" "$COHORT/DroidAlly.app"
@@ -219,7 +222,8 @@ if [ "$SIGNING_MODE" = developer-id ]; then
     ASSETS+=(DroidAllyCompanion.apk "$SOURCE_ARCHIVE" release-manifest.json)
     # Staple the app before creating any final delivery archive.
     ditto -c -k --sequesterRsrc --keepParent "$APP" "$BUILD_STAGE/notarization.zip"
-    "$PACKAGE_PYTHON" scripts/release_signing.py notarize --path "$BUILD_STAGE/notarization.zip" --staple "$APP" --evidence "$EVIDENCE"
+    (umask 022
+     "$PACKAGE_PYTHON" scripts/release_signing.py notarize --path "$BUILD_STAGE/notarization.zip" --staple "$APP" --evidence "$EVIDENCE")
 fi
 STAGE="$(mktemp -d "$BUILD_STAGE/dmg-stage.XXXXXX")"
 ditto "$APP" "$STAGE/DroidAlly.app"

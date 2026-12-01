@@ -230,6 +230,7 @@ struct CompanionAppPresentation {
     private enum InboxClearPhase: Equatable { case clearing, awaitingRefresh }
     private var inboxClear: (token: UUID, phase: InboxClearPhase)?
     private var mirrorShown = Set<String>()
+    private var mirrorShownOldestFirst: [String] = []
     private var mirrorInFlight = Set<String>()
     private var lastInboxMS = -Double.infinity
     private var presentedDevices: [CompanionDesktopDevice] = []
@@ -1199,7 +1200,7 @@ struct CompanionAppPresentation {
             return
         }
         guard pairingTask == nil else { status.stringValue = "Wait for the current pairing request to finish."; return }
-        let scanner = CompanionPairingScanner(serial: serial)
+        let scanner = CompanionPairingScanner(serial: serial, isWrapper: adapter.launcher?.isWrapper == true)
         self.scanner = scanner
         scanner.onPairCode = { [weak self] code in self?.pair(code, serial: serial) }
         scanner.showWindow(nil)
@@ -1677,7 +1678,7 @@ struct CompanionAppPresentation {
             status.stringValue = "The phone or transfer state changed. Review the current phone before sending the file."
             return
         }
-        transfers.send(url, device: phone.id)
+        transfers.send(url, phone: phone)
     }
     private var inboxClearInProgress: Bool {
         inboxClear?.token == inboxToken && inboxClear?.phase == .clearing
@@ -2127,7 +2128,8 @@ struct CompanionAppPresentation {
             do { try await postNotification(UNNotificationRequest(identifier: identifier, content: content, trigger: nil)) } catch { continue }
             guard current(), items.contains(where: { $0["id"]?.string == id && $0 == item }) else { removeNotifications([identifier]); return }
             mirrorShown.insert(id)
-            if mirrorShown.count > 512 { mirrorShown.removeAll(keepingCapacity: true) }
+            mirrorShownOldestFirst.append(id)
+            if mirrorShownOldestFirst.count > 512 { mirrorShown.remove(mirrorShownOldestFirst.removeFirst()) }
         }
     }
     private struct NotificationActionTarget {

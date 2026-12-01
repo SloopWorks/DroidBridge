@@ -76,13 +76,24 @@ private final class CompanionCameraCapture: @unchecked Sendable {
         let requestAccess: (@escaping @Sendable (Bool) -> Void) -> Void
         let start: (@escaping @Sendable (String) -> Void, @escaping @Sendable (Bool) -> Void) -> Void
         let stop: () -> Void
+        var unavailableReason: String?
 
-        static func live() -> Self {
+        static func live(isWrapper: Bool) -> Self {
+            let blocker: String?
+            if isWrapper {
+                blocker = "Open the main DroidAlly app for camera scanning, or import a QR image or paste the pairing link here."
+            } else if (Bundle.main.object(forInfoDictionaryKey: "NSCameraUsageDescription") as? String)?.isEmpty != false {
+                blocker = "Camera scanning is unavailable in this copy of DroidAlly. Import a QR image or paste the pairing link."
+            } else {
+                blocker = nil
+            }
+            if let blocker {
+                return Self(session: nil, authorization: { nil }, requestAccess: { $0(false) },
+                            start: { _, completion in completion(false) }, stop: {}, unavailableReason: blocker)
+            }
             let capture = CompanionCameraCapture()
-            return Self(session: capture.session, authorization: {
-                guard Bundle.main.object(forInfoDictionaryKey: "NSCameraUsageDescription") != nil else { return nil }
-                return AVCaptureDevice.authorizationStatus(for: .video)
-            }, requestAccess: { AVCaptureDevice.requestAccess(for: .video, completionHandler: $0) },
+            return Self(session: capture.session, authorization: { AVCaptureDevice.authorizationStatus(for: .video) },
+            requestAccess: { AVCaptureDevice.requestAccess(for: .video, completionHandler: $0) },
             start: { onCode, completion in capture.start(detector: CompanionCameraDetector(onCode: onCode), completion: completion) },
             stop: { capture.stop() })
         }
@@ -108,6 +119,7 @@ private final class CompanionCameraCapture: @unchecked Sendable {
     private var dismissImage: (() -> Void)?
     private var imageTask: Task<Void, Never>?
     var onPairCode: ((CompanionPairCode) -> Void)?
+    private var instructions: String { camera.unavailableReason ?? Self.instructions }
     var connectionIssue: String? {
         didSet {
             guard !finished, connectionIssue != oldValue else { return }
@@ -115,13 +127,13 @@ private final class CompanionCameraCapture: @unchecked Sendable {
                 stopCamera()
                 cancelImage()
             }
-            status.stringValue = connectionIssue ?? Self.instructions
+            status.stringValue = connectionIssue ?? instructions
             updateControlAvailability()
         }
     }
 
-    convenience init(serial: String) {
-        self.init(serial: serial, camera: .live(), chooseImage: Self.openImagePanel, readImage: Self.decodeImage)
+    convenience init(serial: String, isWrapper: Bool = false) {
+        self.init(serial: serial, camera: .live(isWrapper: isWrapper), chooseImage: Self.openImagePanel, readImage: Self.decodeImage)
     }
 
     init(serial: String, camera: Camera, chooseImage: @escaping ChooseImage, readImage: @escaping ReadImage) {
@@ -144,7 +156,9 @@ private final class CompanionCameraCapture: @unchecked Sendable {
         preview.wantsLayer = true; preview.layer?.backgroundColor = NSColor.black.cgColor
         preview.heightAnchor.constraint(equalToConstant: 280).isActive = true
         preview.setAccessibilityLabel("QR camera preview")
+        preview.isHidden = camera.unavailableReason != nil
         status.maximumNumberOfLines = 0; status.lineBreakMode = .byWordWrapping; status.setAccessibilityLabel("Pairing scanner status")
+        status.stringValue = instructions
         let heading = NSTextField(wrappingLabelWithString: "On Android, open DroidAlly → Pair a New Mac. Import its QR or paste the complete pairing link, including the server fingerprint. The link expires after two minutes and differs from the six-digit wireless debugging code.")
         let content = NSStackView(views: [heading, status, actions, preview, manual]); content.orientation = .vertical; content.alignment = .leading; content.spacing = 15
         content.translatesAutoresizingMaskIntoConstraints = false
@@ -172,8 +186,9 @@ private final class CompanionCameraCapture: @unchecked Sendable {
     }
     @objc private func scanCamera() {
         guard !finished, connectionIssue == nil, cameraIntent == nil, imageIntent == nil else { return }
+        if let blocker = camera.unavailableReason { status.stringValue = blocker; return }
         guard let authorization = camera.authorization() else {
-            status.stringValue = "Camera scanning is unavailable in this development build. Import a QR image or paste the pairing link."
+            status.stringValue = "Camera scanning is unavailable. Import a QR image or paste the pairing link."
             return
         }
         switch authorization {
@@ -243,7 +258,7 @@ private final class CompanionCameraCapture: @unchecked Sendable {
     @objc private func importImage() {
         guard !finished, connectionIssue == nil, imageIntent == nil, let window else { return }
         stopCamera()
-        status.stringValue = Self.instructions
+        status.stringValue = instructions
         let intent = UUID()
         imageIntent = intent
         updateControlAvailability()
@@ -303,13 +318,12 @@ private final class CompanionCameraCapture: @unchecked Sendable {
 
     private func updateControlAvailability() {
         let ready = !finished && connectionIssue == nil
-        cameraButton.isEnabled = ready && cameraIntent == nil && imageIntent == nil
+        cameraButton.isEnabled = ready && camera.unavailableReason == nil && cameraIntent == nil && imageIntent == nil
         imageButton.isEnabled = ready && imageIntent == nil
         useCodeButton.isEnabled = ready
-        for button in [cameraButton, imageButton, useCodeButton] {
-            button.toolTip = connectionIssue
-            button.setAccessibilityHelp(connectionIssue)
-        }
+        cameraButton.toolTip = connectionIssue ?? camera.unavailableReason
+        cameraButton.setAccessibilityHelp(cameraButton.toolTip)
+        for button in [imageButton, useCodeButton] { button.toolTip = connectionIssue; button.setAccessibilityHelp(connectionIssue) }
     }
 
     private func finish() {

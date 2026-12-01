@@ -118,6 +118,20 @@ private struct BrokerTransport {
     var verified: Bool
     var admissionExpiryMS = CompanionClock.nowMS() + 120_000
 }
+private enum BrokerTransferAction: String {
+    case begin, status, chunk, download, commit, receipt, cancel
+
+    static func resolve(_ operation: String, payload: [String: CompanionJSON]) -> Self? {
+        if operation == "transfer_scoped" {
+            return payload["action"]?.string.flatMap(Self.init(rawValue:))
+        }
+        guard operation.hasPrefix("transfer_") else { return nil }
+        return Self(rawValue: String(operation.dropFirst("transfer_".count)))
+    }
+
+    var usesBulkLane: Bool { self == .chunk || self == .download || self == .commit }
+    var isRead: Bool { self == .status || self == .download }
+}
 private struct BrokerPair {
     let id: String; let serial: String; let secret: String; let deviceID: String; let expires: Date
     let expiresContinuousMS: Double
@@ -262,7 +276,14 @@ public actor CompanionBrokerEngine {
             guard receipt.owner == owner, receipt.request.operation == input.operation, receipt.request.payload == input.payload else { return .init(requestID: input.requestID, error: .init("request_conflict", "A request identity was reused with different content.")) }
             // An execution grant is a one-time delivery, not a replayable
             // receipt. Recompute canonical state without granting it again.
-            if input.operation != "command_admit", let reply = receipt.reply { return reply }
+            if input.operation != "command_admit", let reply = receipt.reply {
+                if input.operation == "transfer_scoped" {
+                    do { _ = try scopedTransferTrust(input.payload, deviceID: uuid(input.payload, "device_id")) }
+                    catch let error as CompanionBoundaryError { return .init(requestID: input.requestID, error: error) }
+                    catch { return .init(requestID: input.requestID, error: .init("invalid_request", "Invalid scoped transfer request.")) }
+                }
+                return reply
+            }
         }
         guard !pending.contains(input.requestID), pending.count < 64 else { return .init(requestID: input.requestID, error: .init("request_pending", "Companion request is already running or the service is busy.", retryable: true)) }
         guard !persistenceFailure else { return .init(requestID: input.requestID, error: .init("broker_storage_unavailable", "Companion state is unavailable. Existing Android windows remain usable.")) }
@@ -279,16 +300,20 @@ public actor CompanionBrokerEngine {
         if Self.remembersRequest(input) {
             // The same verified download can be acknowledged after reconnect.
             // Bind retries to the original request without freezing a failure.
-            let reply = input.operation == "transfer_receipt" && result.error != nil ? nil : result
+            let failedTransferReceipt = BrokerTransferAction.resolve(input.operation, payload: input.payload) == .receipt && result.error != nil
+            let reply = failedTransferReceipt ? nil : result
             receipts[input.requestID] = .init(request: input, owner: owner, reply: reply, created: Date())
             if receipts.count > 512 { for key in receipts.sorted(by: { $0.value.created < $1.value.created }).prefix(receipts.count - 512).map(\.key) { receipts.removeValue(forKey: key) } }
         }
         return result
     }
     private static func remembersRequest(_ input: CompanionBrokerRequest) -> Bool {
+        if let action = BrokerTransferAction.resolve(input.operation, payload: input.payload) {
+            return action != .chunk && action != .download && (input.operation != "transfer_scoped" || !action.isRead)
+        }
         switch input.operation {
         case "catalog", "catalog_changes", "export_selection_get", "inbox_list", "command_poll", "notification_policy_get",
-             "begin_pair", "clipboard_send", "share_send", "notification_reply", "notification_preferences", "transfer_chunk", "transfer_download":
+             "begin_pair", "clipboard_send", "share_send", "notification_reply", "notification_preferences", "transfer_scoped":
             // Recheck authority on current reads and avoid duplicating handoff
             // content or pairing secrets in the IPC receipt cache.
             return false
@@ -518,7 +543,21 @@ public actor CompanionBrokerEngine {
             let id = p["item_id"]?.string
             storage.inbox.removeAll { $0.deviceID == deviceID && (id == nil || $0.id == id) }; try persist(); return ["status": .string("cleared")]
         }
+        let transferAction = BrokerTransferAction.resolve(operation, payload: p)
+        let expectedTransferTrust: String?
+        if operation == "transfer_scoped" {
+            // The distinct operation protects callers using a previous broker
+            // version that would ignore extra fields on a legacy operation.
+            guard transferAction != nil else { throw CompanionBoundaryError("invalid_request", "Invalid scoped transfer action.") }
+            expectedTransferTrust = try scopedTransferTrust(p, deviceID: deviceID)
+        } else {
+            expectedTransferTrust = nil
+        }
         guard let transport = verified(deviceID) else { throw CompanionBoundaryError("phone_unavailable", "Connect the paired phone to use this feature.", retryable: true) }
+        if let transferAction {
+            return try await performTransfer(transferAction, p, requestID: requestID, deviceID: deviceID,
+                                             transport: transport, expectedTrust: expectedTransferTrust)
+        }
         let client = transport.client
         switch operation {
         case "catalog", "catalog_changes":
@@ -647,30 +686,98 @@ public actor CompanionBrokerEngine {
             let payload = p["payload"]?.object ?? [:]
             if operation == "command" { guard ["open_app", "stop_session", "set_audio_route", "set_profile", "diagnostics_request", "share_text", "share_url"].contains(kind) else { throw CompanionBoundaryError("unsupported_command", "Unsupported companion command.") } }
             return try await control(deviceID:deviceID) { try Self.object(await client.sendCommand(kind: kind, payload: payload, requestID: requestID)) }
-        case "transfer_begin":
-            let transfer = CompanionTransfer(transferId: try uuid(p, "transfer_id"), direction: try string(p, "direction"), displayName: try string(p, "display_name"), mimeType: try string(p, "mime_type"), size: try integer(p, "size"), sha256: try string(p, "sha256"))
-            return try await control(deviceID:deviceID) { try Self.object(await client.beginTransfer(transfer, requestID: requestID)) }
-        case "transfer_status": return try await control(deviceID:deviceID) { try Self.object(await client.transferStatus(id: selfString(p, "transfer_id"))) }
-        case "transfer_chunk":
-            guard let data = Data(base64Encoded: try string(p, "bytes")), data.count <= CompanionClient.chunkLimit else { throw CompanionBoundaryError("invalid_chunk", "File chunk exceeds its limit.") }
-            try checkCancelled(requestID)
-            let reply = try await bulk(deviceID:deviceID) { try Self.object(await client.uploadChunk(id: selfString(p, "transfer_id"), index: Int(selfInteger(p, "index")), data: data)) }
-            try checkCancelled(requestID); return reply
-        case "transfer_download":
-            let data = try await bulk(deviceID:deviceID) { try await client.downloadChunk(id: selfString(p, "transfer_id"), index: Int(selfInteger(p, "index"))) }
-            return ["bytes": .string(data.base64EncodedString())]
-        case "transfer_commit": return try await bulk(deviceID:deviceID) { try Self.object(await client.commitTransfer(id: selfString(p, "transfer_id"))) }
-        case "transfer_receipt":
-            let id = try uuid(p, "transfer_id"), size = try integer(p, "accepted_bytes"), hash = try string(p, "sha256"), status = try string(p, "status")
-            let receipt = try await control(deviceID: deviceID) { try await client.transferReceipt(id: id, acceptedBytes: size, sha256: hash, status: status, requestID: requestID) }
-            guard UUID(uuidString: receipt.transferId) == UUID(uuidString: id), receipt.acceptedBytes == size, receipt.status == "downloaded" else {
-                throw CompanionBoundaryError("transfer_receipt_mismatch", "The phone did not confirm this exact saved file.", retryable: true)
-            }
-            return try Self.object(receipt)
-        case "transfer_cancel": try await control(deviceID:deviceID) { try await client.cancelTransfer(id: selfString(p, "transfer_id")) }; return ["status": .string("cancelled")]
         case "delivery": return try await CompanionReleaseMetadata.fetch().brokerPayload
         default: throw CompanionBoundaryError("unsupported_operation", "Unsupported companion service operation.")
         }
+    }
+    private func scopedTransferTrust(_ payload: [String: CompanionJSON], deviceID: String) throws -> String {
+        let trustID = try uuid(payload, "expected_trust_id")
+        guard hasTransferTrust(deviceID: deviceID, trustID: trustID) else { throw transferTrustChanged() }
+        return trustID
+    }
+
+    private func hasTransferTrust(deviceID: String, trustID: String) -> Bool {
+        storage.devices.contains { $0.deviceID == deviceID && $0.trustID == trustID }
+    }
+
+    private func transferTrustChanged() -> CompanionBoundaryError {
+        .init("trust_changed", "The phone pairing changed. Refresh the connection and select the file again.")
+    }
+
+    private func performTransfer(_ action: BrokerTransferAction, _ payload: [String: CompanionJSON], requestID: UUID,
+                                 deviceID: String, transport: BrokerTransport, expectedTrust: String?) async throws -> [String: CompanionJSON] {
+        let client = transport.client
+        let epoch = trustEpochs[deviceID]
+        func scopeIsCurrent() -> Bool {
+            guard let expectedTrust else { return true }
+            return !stopping && trustEpochs[deviceID] == epoch && verified(deviceID)?.generation == transport.generation
+                && hasTransferTrust(deviceID: deviceID, trustID: expectedTrust)
+        }
+        func changedScopeBeforeDispatch() -> CompanionBoundaryError {
+            if let expectedTrust, !hasTransferTrust(deviceID: deviceID, trustID: expectedTrust) {
+                return transferTrustChanged()
+            }
+            return .init("phone_unavailable", "The phone connection changed. Reconnect the original phone and try again.", retryable: true)
+        }
+        let id = (expectedTrust != nil || action == .begin || action == .receipt)
+            ? try uuid(payload, "transfer_id") : try string(payload, "transfer_id")
+        let chunk: Data?
+        if action == .chunk {
+            guard let bytes = Data(base64Encoded: try string(payload, "bytes")), bytes.count <= CompanionClient.chunkLimit else {
+                throw CompanionBoundaryError("invalid_chunk", "File chunk exceeds its limit.")
+            }
+            chunk = bytes
+            try checkCancelled(requestID)
+        } else {
+            chunk = nil
+        }
+        func dispatch() async throws -> [String: CompanionJSON] {
+            // The scheduler can suspend while an installed transport changes.
+            guard scopeIsCurrent() else { throw changedScopeBeforeDispatch() }
+            switch action {
+            case .begin:
+                let transfer = CompanionTransfer(transferId: id, direction: try string(payload, "direction"),
+                                                 displayName: try string(payload, "display_name"), mimeType: try string(payload, "mime_type"),
+                                                 size: try integer(payload, "size"), sha256: try string(payload, "sha256"))
+                return try Self.object(await client.beginTransfer(transfer, requestID: requestID, expectedTrustID: expectedTrust))
+            case .status:
+                return try Self.object(await client.transferStatus(id: id, expectedTrustID: expectedTrust))
+            case .chunk:
+                guard let chunk else { throw CompanionBoundaryError("invalid_chunk", "Missing file chunk.") }
+                let index = Int(try integer(payload, "index"))
+                if expectedTrust != nil { try checkCancelled(requestID) }
+                return try Self.object(await client.uploadChunk(id: id, index: index, data: chunk, expectedTrustID: expectedTrust))
+            case .download:
+                let index = Int(try integer(payload, "index"))
+                let data = try await client.downloadChunk(id: id, index: index, expectedTrustID: expectedTrust)
+                return ["bytes": .string(data.base64EncodedString())]
+            case .commit:
+                return try Self.object(await client.commitTransfer(id: id, expectedTrustID: expectedTrust))
+            case .receipt:
+                let size = try integer(payload, "accepted_bytes"), hash = try string(payload, "sha256"), status = try string(payload, "status")
+                let receipt = try await client.transferReceipt(id: id, acceptedBytes: size, sha256: hash, status: status,
+                                                              requestID: requestID, expectedTrustID: expectedTrust)
+                guard UUID(uuidString: receipt.transferId) == UUID(uuidString: id), receipt.acceptedBytes == size, receipt.status == "downloaded" else {
+                    throw CompanionBoundaryError("transfer_receipt_mismatch", "The phone did not confirm this exact saved file.", retryable: true)
+                }
+                return try Self.object(receipt)
+            case .cancel:
+                try await client.cancelTransfer(id: id, expectedTrustID: expectedTrust)
+                return ["status": .string("cancelled")]
+            }
+        }
+        #if DEBUG
+        if expectedTrust != nil { try await testingHooks?.checkpoint("transfer_scoped_pre_lane", deviceID) }
+        #endif
+        let result: [String: CompanionJSON]
+        if action.usesBulkLane { result = try await bulk(deviceID: deviceID) { try await dispatch() } }
+        else { result = try await control(deviceID: deviceID) { try await dispatch() } }
+        guard scopeIsCurrent() else {
+            if action.isRead { throw changedScopeBeforeDispatch() }
+            throw CompanionBoundaryError("transfer_outcome_unknown", "The phone connection changed before the transfer result was confirmed. Reconnect to the original pairing and check the transfer.", retryable: true)
+        }
+        if action == .chunk { try checkCancelled(requestID) }
+        return result
     }
     private struct Enrollment {
         let deviceID: String
@@ -781,7 +888,7 @@ public actor CompanionBrokerEngine {
                 guard let canonical = UUID(uuidString: hello.deviceId)?.uuidString.lowercased(), canonical == expectedID else { throw CompanionBoundaryError("identity_mismatch", "The pinned phone certificate returned a different installation identity.") }
                 var transport = BrokerTransport(serial: serial, hello: hello, forward: forward, client: client, generation: allocation, serverPin: pin, verified: false)
                 if let record {
-                    try await client.setCredential(record.credential)
+                    try await client.setCredential(record.credential, trustID: record.trustID)
                     guard trustEpochs[expectedID] == epoch else {throw CompanionBoundaryError("trust_changed","Pairing changed before authentication.")}
                     let identity = try await control(deviceID: expectedID) {
                         try checkReconnectTarget(target)
@@ -928,7 +1035,7 @@ public actor CompanionBrokerEngine {
         guard response.pairingId.flatMap(UUID.init(uuidString:))?.uuidString.lowercased() == pair.id else { throw CompanionBoundaryError("invalid_pairing", "The phone returned a different pairing request.") }
         if response.status == "approved" {
             guard let credential = response.credential, let responseID = response.deviceId, UUID(uuidString: responseID)?.uuidString.lowercased() == pair.deviceID, let trust = response.trustId else { throw CompanionBoundaryError("invalid_pairing", "Phone pairing identity did not match.") }
-            try await transport.client.setCredential(credential)
+            try await transport.client.setCredential(credential, trustID: trust)
             let identity = try await control(deviceID:pair.deviceID) { try await transport.client.identity() }
             guard pair.isValid, transports[pair.serial]?.generation == pair.transportGeneration, trustEpochs[pair.deviceID] == pair.trustEpoch else { throw CompanionBoundaryError("pairing_superseded", "The pairing connection changed. Start a new pairing window.") }
             guard UUID(uuidString: identity.deviceId)?.uuidString.lowercased() == pair.deviceID, identity.trustId == trust else { throw CompanionBoundaryError("identity_mismatch", "The approved phone identity did not match.") }

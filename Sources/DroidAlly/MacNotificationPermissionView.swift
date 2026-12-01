@@ -47,9 +47,10 @@ struct MacNotificationPermissionSnapshot {
     private let openSettings: @MainActor () -> Bool
     private let readTimeout: UInt64
     private var operation: Task<Void, Never>?, timeout: Task<Void, Never>?
+    private var authorizationTask: Task<Void, Never>?
     private var generation = UUID()
     private var activationObserver: NSObjectProtocol?
-    private var active = false, stopped = false, requesting = false
+    private var active = false, stopped = false
 
     init(readSettings: @escaping @MainActor () async throws -> MacNotificationPermissionSnapshot = {
         try await MacNotificationPermissionSnapshot.current()
@@ -78,7 +79,7 @@ struct MacNotificationPermissionSnapshot {
         }
         activationObserver = NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
             Task { @MainActor [weak self] in
-                guard let self, self.active, !self.requesting else { return }
+                guard let self, self.active else { return }
                 self.check()
             }
         }
@@ -89,18 +90,25 @@ struct MacNotificationPermissionSnapshot {
     func setActive(_ value: Bool) {
         guard !stopped, active != value else { return }
         active = value
-        if value { check() } else { cancelOperation() }
+        if value { check() } else { cancelCheck() }
     }
 
     func shutdown() {
-        stopped = true; active = false; cancelOperation()
+        stopped = true; active = false
+        authorizationTask?.cancel(); authorizationTask = nil
+        cancelCheck()
         if let activationObserver { NotificationCenter.default.removeObserver(activationObserver) }
         activationObserver = nil
     }
 
-    private func cancelOperation() {
+    private func cancelCheck() {
         generation = UUID(); operation?.cancel(); operation = nil; timeout?.cancel(); timeout = nil
-        requesting = false; checkButton.isEnabled = true; allowButton.isEnabled = true
+        updateButtons()
+    }
+
+    private func updateButtons() {
+        checkButton.isEnabled = !stopped && operation == nil
+        allowButton.isEnabled = checkButton.isEnabled && authorizationTask == nil
     }
 
     private func show(_ message: String, announce: Bool = false) {
@@ -113,59 +121,68 @@ struct MacNotificationPermissionSnapshot {
     }
 
     private func check(announce: Bool = false, authorizationFailed: Bool = false) {
-        guard !stopped, !requesting else { return }
-        cancelOperation()
+        guard !stopped else { return }
+        cancelCheck()
         let token = generation, read = readSettings
-        checkButton.isEnabled = false; allowButton.isEnabled = false
         show("Checking Mac notification permission…")
         operation = Task { [weak self] in
             do {
                 let snapshot = try await read()
                 guard !Task.isCancelled, let self, !self.stopped, self.generation == token else { return }
-                self.cancelOperation()
+                self.cancelCheck()
                 self.allowButton.isHidden = snapshot.authorization != .notDetermined
-                let message = authorizationFailed && snapshot.authorization == .notDetermined
-                    ? "Couldn’t request Mac notification permission. Open System Settings → Notifications and select DroidAlly, or try again."
-                    : snapshot.message
+                let message: String
+                if snapshot.authorization == .notDetermined, self.authorizationTask != nil {
+                    message = "Waiting for macOS notification permission. Respond to the system prompt if it appears. You can check permission again or review it in System Settings."
+                } else if authorizationFailed && snapshot.authorization == .notDetermined {
+                    message = "Couldn’t request Mac notification permission. Open System Settings → Notifications and select DroidAlly, or try again."
+                } else {
+                    message = snapshot.message
+                }
                 self.show(message + "\nLast checked: " + Date().formatted(date: .omitted, time: .standard), announce: announce)
             } catch {
                 guard !Task.isCancelled, let self, !self.stopped, self.generation == token else { return }
-                self.cancelOperation(); self.allowButton.isHidden = true
+                self.cancelCheck(); self.allowButton.isHidden = true
                 self.show("Couldn’t check Mac notification permission. Try again or open System Settings → Notifications and select DroidAlly.", announce: announce)
             }
         }
         timeout = Task { [weak self, readTimeout] in
             do { try await Task.sleep(nanoseconds: readTimeout) } catch { return }
             guard let self, !self.stopped, self.generation == token else { return }
-            self.cancelOperation(); self.allowButton.isHidden = true
+            self.cancelCheck(); self.allowButton.isHidden = true
             self.show("The Mac notification permission check timed out. Try again or open System Settings → Notifications and select DroidAlly.", announce: announce)
         }
+        updateButtons()
     }
 
     private func allow() {
-        guard !stopped, !requesting else { return }
-        cancelOperation(); requesting = true
-        let token = generation, authorize = requestAuthorization
-        checkButton.isEnabled = false; allowButton.isEnabled = false
-        show("Waiting for macOS notification permission. Respond to the system prompt to continue.")
-        operation = Task { [weak self] in
+        guard !stopped, active, !allowButton.isHidden, allowButton.isEnabled else { return }
+        let authorize = requestAuthorization
+        show("Waiting for macOS notification permission. Respond to the system prompt if it appears. You can check permission again or review it in System Settings.")
+        // A permission prompt belongs to macOS and can remain outstanding
+        // when this pane is hidden or the user opens System Settings.
+        authorizationTask = Task { [weak self] in
+            let failed: Bool
             do {
                 _ = try await authorize()
-                guard !Task.isCancelled, let self, !self.stopped, self.generation == token else { return }
-                self.requesting = false; self.check(announce: true)
+                failed = false
             } catch {
-                guard !Task.isCancelled, let self, !self.stopped, self.generation == token else { return }
-                // macOS may report a denial as an error. Re-read the system's
-                // authoritative state before offering another initial request.
-                self.requesting = false; self.check(announce: true, authorizationFailed: true)
+                failed = true
             }
+            guard !Task.isCancelled, let self, !self.stopped else { return }
+            self.authorizationTask = nil
+            self.updateButtons()
+            // The request can report denial as an error. Read the system's
+            // authoritative state before offering another initial request.
+            if self.active { self.check(announce: true, authorizationFailed: failed) }
         }
+        updateButtons()
     }
 
     private func open() {
         guard !stopped else { return }
         // A completed background read must not overwrite these directions.
-        if !requesting { cancelOperation() }
+        cancelCheck()
         if openSettings() {
             show("Opened System Settings → Notifications. Select DroidAlly to review Allow Notifications and the notification style. Return here to refresh the status.", announce: true)
         } else {

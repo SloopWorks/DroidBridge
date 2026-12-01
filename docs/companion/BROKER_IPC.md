@@ -56,6 +56,7 @@ boundary, not isolation from malicious software already running as that user.
 | transfer_download | device_id,transfer_id,index | bytes base64 <=65536 decoded |
 | transfer_receipt | device_id,transfer_id,accepted_bytes,sha256,status downloaded | verified whole-file completion receipt; call only after local atomic save + full hash/length verification |
 | transfer_status/transfer_commit/transfer_cancel | device_id,transfer_id | status |
+| transfer_scoped | action (begin, status, chunk, download, commit, receipt, or cancel), device_id, expected_trust_id, transfer_id, and the corresponding transfer operation’s other fields above | corresponding transfer result under the asserted pairing |
 | delivery | device_id | official release_url, installation explanation |
 | cancel | request_id | cancellation_requested |
 
@@ -66,6 +67,14 @@ Control waiters take priority over queued bulk requests. Downloaded files are
 never automatically opened or executed. Mac UI chooses destination and verifies
 full hash/length before presenting a received file. Received text stays in the
 private bounded inbox until the user explicitly copies/saves it.
+
+The current Mac file picker and inbox use `transfer_scoped` for every file
+operation, including cancelling a partial upload and confirming a saved
+download. The broker checks the asserted trust and transport before dispatch,
+and the transport captures authorization for that same trust. Older apps can
+still call the legacy transfer operations. If a broker returns
+`unsupported_operation`, the current Mac asks the user to update its
+companion service and makes no legacy transfer request.
 
 ## Independent host registration and commands
 

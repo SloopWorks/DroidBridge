@@ -66,27 +66,60 @@ def verify_companion_apk(apk, build_tools, approval=None):
             'version_code': package[2], 'version_name': package[3]}
 
 
-def app_inventory(app):
+def bundle_entries(app):
     if app.is_symlink() or not app.is_dir():
         raise ValueError(f'Expected a real {APP_NAME} directory')
     app = app.resolve(strict=True)
-    inventory = {}
-    for entry in sorted(app.rglob('*')):
+    for entry in (app, *sorted(app.rglob('*'))):
         name = entry.relative_to(app).as_posix()
         mode = entry.lstat().st_mode
         if stat.S_ISLNK(mode):
             target = os.readlink(entry)
             if os.path.isabs(target) or not entry.resolve(strict=True).is_relative_to(app):
                 raise ValueError(f'Bundle symlink leaves the app: {name}')
+        elif not (stat.S_ISREG(mode) or stat.S_ISDIR(mode)):
+            raise ValueError(f'Unsupported app bundle entry: {name}')
+        yield name, entry, mode
+
+
+def standard_install_mode(is_directory, mode):
+    return 0o755 if is_directory or mode & 0o111 else 0o644
+
+
+def normalize_app_permissions(app):
+    # This runs on the unpublished bundle. The enclosing signing stage stays private.
+    for _, entry, mode in bundle_entries(app):
+        if not stat.S_ISLNK(mode):
+            entry.chmod(standard_install_mode(stat.S_ISDIR(mode), mode))
+
+
+def directory_inventory(directory):
+    inventory = {}
+    for name, entry, mode in bundle_entries(directory):
+        if stat.S_ISLNK(mode):
+            target = os.readlink(entry)
             identity = ('link', target)
         elif stat.S_ISREG(mode):
             # Compare launch permissions and bytes regardless of mount UID/GID.
             identity = ('file', stat.S_IMODE(mode), entry.stat().st_size, digest(entry))
-        elif stat.S_ISDIR(mode):
-            identity = ('directory',)
         else:
-            raise ValueError(f'Unsupported app bundle entry: {name}')
+            identity = ('directory', stat.S_IMODE(mode))
         inventory[name] = identity
+    return inventory
+
+
+def verify_install_permissions(inventory):
+    for name, (kind, mode, *_) in inventory.items():
+        if kind == 'link':
+            continue
+        expected = standard_install_mode(kind == 'directory', mode)
+        if mode != expected:
+            raise ValueError(f'App bundle has nonstandard install permissions at {name}: {mode:04o}, expected {expected:04o}')
+
+
+def app_inventory(app):
+    inventory = directory_inventory(app)
+    verify_install_permissions(inventory)
     return inventory
 
 
@@ -98,8 +131,7 @@ def validate_zip_layout(archive, inventory):
     # ditto restores AppleDouble metadata during extraction. Admit only files
     # corresponding to the expected app, with its exact relative link targets.
     with zipfile.ZipFile(archive) as zipped:
-        expected = {f'{APP_NAME}/{name}': value for name, value in inventory.items()}
-        expected[APP_NAME] = ('directory',)
+        expected = {f'{APP_NAME}/{name}' if name != '.' else APP_NAME: value for name, value in inventory.items()}
         seen = set()
         for member in zipped.infolist():
             name = member.filename.removesuffix('/')
@@ -114,7 +146,7 @@ def validate_zip_layout(archive, inventory):
                     raise ValueError(f'ZIP contains unexpected metadata: {name}')
             elif name == '__MACOSX' or name.startswith('__MACOSX/'):
                 directory = name.removeprefix('__MACOSX/')
-                if not member.is_dir() or (name != '__MACOSX' and expected.get(directory) != ('directory',)):
+                if not member.is_dir() or (name != '__MACOSX' and expected.get(directory, (None,))[0] != 'directory'):
                     raise ValueError(f'ZIP contains an unexpected metadata directory: {name}')
             else:
                 value = expected.get(name)
@@ -126,6 +158,8 @@ def validate_zip_layout(archive, inventory):
                            member.file_size == len(os.fsencode(value[1])) and zipped.read(member) == os.fsencode(value[1]))
                 if not matches:
                     raise ValueError(f'ZIP app entry has a different type or link target: {name}')
+                if value[0] != 'link' and stat.S_IMODE(mode) != value[1]:
+                    raise ValueError(f'ZIP app entry has different install permissions: {name}')
         if not expected.keys() <= seen:
             raise ValueError('ZIP is missing app bundle entries')
 
@@ -211,13 +245,17 @@ def publish_cohort(source, output, signing, version, build):
     entries = assets | {APP_NAME, 'SHA256SUMS', evidence}
     if {entry.name for entry in source.iterdir()} != entries:
         raise ValueError('Package stage does not contain exactly the expected delivery cohort')
-    inventory = app_inventory(source)
+    inventory = directory_inventory(source)
     hashes = {name: inventory[name][3] for name in assets if inventory.get(name, (None,))[0] == 'file'}
     checksums = [f'{value}  {name}' for name, value in hashes.items()]
     if len(hashes) != len(assets) or sorted((source / 'SHA256SUMS').read_text().splitlines()) != sorted(checksums):
         raise ValueError('Package stage checksums do not describe the exact delivery cohort')
     app_entries = {name.removeprefix(APP_NAME + '/'): identity for name, identity in inventory.items()
                    if name.startswith(APP_NAME + '/')}
+    if inventory[APP_NAME][0] != 'directory':
+        raise ValueError(f'Expected a real {APP_NAME} directory')
+    app_entries['.'] = inventory[APP_NAME]
+    verify_install_permissions(app_entries)
     verified = json.loads((source / evidence / 'archive-verification.json').read_text())
     expected_signing = 'developer_id_notarized' if signing == 'developer-id' else 'ad_hoc_not_notarized'
     for field, value in {'version': version, 'build': build, 'signing': expected_signing,
@@ -258,7 +296,7 @@ def publish_cohort(source, output, signing, version, build):
         staged_inode = None
         try:
             run(['/usr/bin/ditto', source, staged], timeout=300)
-            if app_inventory(staged) != inventory:
+            if directory_inventory(staged) != inventory:
                 raise ValueError('Package bytes changed while copying to the output filesystem')
             staged_inode = staged.stat().st_ino
             if flat:
@@ -282,6 +320,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest='operation', required=True)
     commands.add_parser('check-companion-approval')
+    permissions = commands.add_parser('normalize-app-permissions')
+    permissions.add_argument('--app', type=Path, required=True)
     apk = commands.add_parser('verify-companion')
     apk.add_argument('--apk', type=Path, required=True)
     apk.add_argument('--build-tools', type=Path, required=True)
@@ -295,6 +335,8 @@ def main():
     args = parser.parse_args()
     if args.operation == 'check-companion-approval':
         companion_approval()
+    elif args.operation == 'normalize-app-permissions':
+        normalize_app_permissions(args.app)
     elif args.operation == 'verify-companion':
         approval = companion_approval() if args.require_approved else None
         print(json.dumps(verify_companion_apk(args.apk, args.build_tools, approval), indent=2))

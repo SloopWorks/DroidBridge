@@ -7,12 +7,14 @@ from pathlib import Path
 import plistlib
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
 import unittest
 
-from release_artifacts import APP_NAME, app_inventory, companion_approval, inventory_digest, publish_cohort, verify_companion_apk
+from release_artifacts import (APP_NAME, app_inventory, companion_approval, inventory_digest, normalize_app_permissions,
+                               publish_cohort, validate_zip_layout, verify_companion_apk)
 from release_signing import digest, run
 
 SCRIPTS = Path(__file__).resolve().parent
@@ -38,6 +40,49 @@ class ReleaseArtifactTests(unittest.TestCase):
         for key in approved:
             with self.subTest(key=key), self.assertRaisesRegex(ValueError, key):
                 companion_approval({name: value for name, value in approved.items() if name != key})
+
+    def test_normalizes_only_bundle_modes_under_a_private_umask(self):
+        app, executable, info = self.make_permission_fixture()
+        link = app / 'Executable'
+        link.symlink_to('Contents/MacOS/DroidAlly')
+        with self.assertRaisesRegex(ValueError, 'nonstandard install permissions at \\.'):
+            app_inventory(app)
+        run(['/bin/bash', '-c', 'umask 077; exec "$@"', 'normalize-app', sys.executable,
+             SCRIPTS / 'release_artifacts.py', 'normalize-app-permissions', '--app', app])
+        self.assertEqual(stat.S_IMODE(app.parent.stat().st_mode), 0o700)
+        self.assertEqual(executable.read_bytes(), b'executable fixture')
+        self.assertEqual(info.read_bytes(), b'plist fixture')
+        self.assertEqual(os.readlink(link), 'Contents/MacOS/DroidAlly')
+        inventory = app_inventory(app)
+        for entry in (app, app / 'Contents', executable.parent, executable):
+            self.assertEqual(inventory[entry.relative_to(app).as_posix()][1], 0o755)
+        self.assertEqual(inventory['Contents/Info.plist'][1], 0o644)
+        outside = app.parent / 'outside'
+        outside.touch(mode=0o600)
+        (app / 'escape').symlink_to('../outside')
+        with self.assertRaisesRegex(ValueError, 'symlink leaves the app'):
+            normalize_app_permissions(app)
+        self.assertEqual(stat.S_IMODE(outside.stat().st_mode), 0o600)
+
+    def test_rejects_nonstandard_bundle_and_zip_install_modes(self):
+        app, executable, info = self.make_permission_fixture()
+        normalize_app_permissions(app)
+        inventory = app_inventory(app)
+        for index, (entry, mode) in enumerate(((app, 0o700), (executable.parent, 0o700),
+                                                (executable, 0o700), (info, 0o600))):
+            name = entry.relative_to(app).as_posix()
+            entry.chmod(mode)
+            with self.subTest(entry=name):
+                with self.assertRaisesRegex(ValueError, f'install permissions at {re.escape(name)}'):
+                    app_inventory(app)
+                archive = self.root / f'private-mode-{index}.zip'
+                run(['/usr/bin/ditto', '-c', '-k', '--sequesterRsrc', '--keepParent', app, archive])
+                with self.assertRaisesRegex(ValueError, 'ZIP app entry has different install permissions'):
+                    validate_zip_layout(archive, inventory)
+            entry.chmod(inventory[name][1])
+        archive = self.root / 'standard-modes.zip'
+        run(['/usr/bin/ditto', '-c', '-k', '--sequesterRsrc', '--keepParent', app, archive])
+        validate_zip_layout(archive, inventory)
 
     @unittest.skipUnless((APK_TOOLS / 'aapt').exists() and (APK_TOOLS / 'apksigner').exists()
                          and APK_FRAMEWORK.exists() and shutil.which('keytool'), 'Android build tools or JDK unavailable')
@@ -221,8 +266,24 @@ class ReleaseArtifactTests(unittest.TestCase):
         run(['/usr/bin/clang', '-arch', 'arm64', c_file, '-o', contents / 'MacOS/DroidAlly'])
         c_file.unlink()
         (contents / 'Resources/cohort.txt').write_text(content)
-        run(['/usr/bin/codesign', '--force', '--sign', '-', app])
+        normalize_app_permissions(app)
+        run(['/bin/bash', '-c', 'umask 022; exec "$@"', 'sign-fixture',
+             '/usr/bin/codesign', '--force', '--sign', '-', app])
         return app
+
+    def make_permission_fixture(self):
+        app = self.root / APP_NAME
+        executable = app / 'Contents/MacOS/DroidAlly'
+        info = app / 'Contents/Info.plist'
+        mask = os.umask(0o077)
+        try:
+            executable.parent.mkdir(parents=True)
+            executable.write_bytes(b'executable fixture')
+            executable.chmod(0o700)
+            info.write_bytes(b'plist fixture')
+        finally:
+            os.umask(mask)
+        return app, executable, info
 
     def make_archives(self, app, version, applications_target='/Applications'):
         output = app.parent / 'archives'
@@ -265,6 +326,7 @@ class ReleaseArtifactTests(unittest.TestCase):
             (evidence / 'companion-input.json').write_text(json.dumps({'apk_sha256': digest(embedded_apk)}))
             source = stage / f'DroidAlly-{VERSION}-corresponding-source.tar.gz'
             (evidence / 'corresponding-source.json').write_text(json.dumps({'droidally_commit': '1' * 40, 'archive_sha256': digest(source)}))
+        normalize_app_permissions(stage / APP_NAME)
         verification['app_inventory_sha256'] = inventory_digest(app_inventory(stage / APP_NAME))
         (evidence / 'archive-verification.json').write_text(json.dumps(verification))
         (stage / 'SHA256SUMS').write_text(''.join(f'{digest(stage / asset)}  {asset}\n' for asset in assets))
