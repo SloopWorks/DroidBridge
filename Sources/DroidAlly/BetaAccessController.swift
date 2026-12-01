@@ -105,13 +105,14 @@ final class BetaAccessController: NSObject, NSWindowDelegate {
         } catch {
             result = .unavailable
         }
-        return apply(result, observation: observation)
+        apply(result, observation: observation)
+        // A concurrent read may update the panel but cannot approve this launch.
+        if admission, result != .active { return result }
+        return state
     }
 
-    @discardableResult
-    private func apply(_ result: State, observation: Int) -> State {
-        guard !stopped, !Task.isCancelled, let launcher else { return .unavailable }
-        guard observation >= lastApplied else { return state }
+    private func apply(_ result: State, observation: Int) {
+        guard !stopped, !Task.isCancelled, let launcher, observation >= lastApplied else { return }
         lastApplied = observation
         let previous = state
         state = result
@@ -128,7 +129,6 @@ final class BetaAccessController: NSObject, NSWindowDelegate {
         } else if activation == nil, work == nil, previous != state {
             renderState()
         }
-        return state
     }
 
     func present() {
@@ -262,7 +262,7 @@ final class BetaAccessController: NSObject, NSWindowDelegate {
                     let receipt = try await broker.betaFinishActivation(flowID: flowID, callbackURL: callback)
                     guard self.activation?.intent == intent, !Task.isCancelled else { return }
                     self.finishActivation(activation)
-                    _ = self.apply(State(receipt), observation: self.nextObservation())
+                    self.apply(State(receipt), observation: self.nextObservation())
                     self.renderState()
                     NSApp.activate(ignoringOtherApps: true)
                     self.panel?.makeKeyAndOrderFront(nil)

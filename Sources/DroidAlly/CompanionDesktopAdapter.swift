@@ -577,10 +577,10 @@ enum CompanionAudioReceipt {
             guard deadline.isValid else { throw CompanionBoundaryError("command_expired", "The request expired before DroidAlly could apply it.") }
         }
         if BetaAccessPackagedPolicy.requiresActivation,
-           ["run_preset", "open_app", "set_audio_route", "retry_audio"].contains(kind) {
+           kind == "run_preset" || kind == "open_app" {
             try checkAdmission()
             try await launcher.betaAccess.requireAccess(showPanel: false)
-            try checkAdmission()
+            try checkAudioAdmission()
         }
         // Commands carry only the canonical phone ID; the explicit serial is
         // selected from that broker-verified alias set, never from the payload.
@@ -660,6 +660,9 @@ enum CompanionAudioReceipt {
             let raw = payload["route"]?.string ?? payload["audio_route"]?.string ?? ""
             let route = raw == "mac_and_phone" ? DeviceAudioRoute.macAndPhone : DeviceAudioRoute(rawValue: raw)
             guard let route else { throw CompanionBoundaryError("invalid_route", "Choose Mac, Phone or Mac + Phone.") }
+            if route != .phone, BetaAccessPackagedPolicy.requiresActivation {
+                try await launcher.betaAccess.requireAccess(showPanel: false)
+            }
             try await applyAudioCommit {
                 try await launcher.audioControls.setRoute(route, serial: device.serial, beforeCommit: checkAudioCommit)
             }
@@ -668,6 +671,9 @@ enum CompanionAudioReceipt {
         case "retry_audio":
             await launcher.audioControls.refreshPreferenceSnapshot()
             let route = launcher.audioControls.presentation(for: device.serial).route
+            if route != .phone, BetaAccessPackagedPolicy.requiresActivation {
+                try await launcher.betaAccess.requireAccess(showPanel: false)
+            }
             try await applyAudioCommit {
                 guard route != .phone else { throw CompanionBoundaryError("phone_audio_selected", "Phone audio is selected. Choose Mac or Mac + Phone before retrying Mac output.") }
                 try await launcher.audioControls.retry(serial: device.serial, expectedRoute: route, beforeRetry: checkAudioCommit)

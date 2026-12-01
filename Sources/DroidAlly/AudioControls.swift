@@ -353,6 +353,10 @@ extension LauncherController {
                 return
             }
             do {
+                if route != .phone, BetaAccessPackagedPolicy.requiresActivation {
+                    try await self.betaAccess.requireAccess()
+                    guard !self.quitting, self.liveDeviceControlBlocker(for: device) == nil else { return }
+                }
                 try await self.audioControls.setRoute(route, serial: device.serial)
                 if !self.quitting, self.status.stringValue.hasPrefix("Audio settings could not be saved.") {
                     self.status.stringValue = "Audio route saved."
@@ -376,7 +380,13 @@ extension LauncherController {
                 await self.audioControls.refreshPreferenceSnapshot()
                 return
             }
-            do { try await self.audioControls.retry(serial: device.serial, expectedRoute: current.route) }
+            do {
+                if BetaAccessPackagedPolicy.requiresActivation {
+                    try await self.betaAccess.requireAccess()
+                    guard !self.quitting, self.liveDeviceControlBlocker(for: device) == nil else { return }
+                }
+                try await self.audioControls.retry(serial: device.serial, expectedRoute: current.route)
+            }
             catch is CancellationError { return }
             catch {
                 guard !self.quitting, self.deviceForControlsMenu()?.serial == device.serial else { return }
