@@ -59,6 +59,8 @@ final class LauncherController: NSWindowController, NSWindowDelegate, NSTableVie
     private var wrapperReadinessChecks: [AndroidDevice: TimeInterval] = [:]
     var reconnectRetries: [UUID: ReconnectRetry] = [:]
     var recoveryWaitingForWake = Set<UUID>()
+    var recoveryReadySerials = Set<String>()
+    var automaticRecoveryTasks: [UUID: AutomaticRecoveryTask] = [:]
     private var sessionRetryTasks: [UUID: Task<Void, Never>] = [:]
     private(set) var sessionRetryErrors: [UUID: String] = [:]
     static let sessionRetryProgress = "Checking the Android connection…"
@@ -423,6 +425,7 @@ final class LauncherController: NSWindowController, NSWindowDelegate, NSTableVie
                 guard !quitting, !Task.isCancelled else { return }
                 pollSavedWirelessPhones(found)
                 let connected = Set(found.filter { $0.state == "device" }.map(\.serial))
+                updateRecoveryReadiness(recoveryReadySerials.intersection(connected))
                 if launcherUIReady, onboarding.isRunning, let captured=onboarding.capturedSerial, !connected.contains(captured) { onboarding.cancel() }
                 for session in Array(sessions.values) where !connected.contains(session.descriptor.device.serial) {
                     let id = session.descriptor.id
@@ -514,7 +517,7 @@ final class LauncherController: NSWindowController, NSWindowDelegate, NSTableVie
                 // intent even when a short USB outage was invisible to polling.
                 // If recovery arrives during another device's probe, wait for
                 // a fresh readiness check for any transport reused above.
-                await recoverInterruptedSessions(ready: recoveryReady)
+                recoverInterruptedSessions(ready: recoveryReady)
                 guard !quitting, !Task.isCancelled else { return }
                 // A wrapper already knows its package/name/icon. Never wait for the
                 // full catalog (or fetch every app icon) to launch that identity.
@@ -533,6 +536,7 @@ final class LauncherController: NSWindowController, NSWindowDelegate, NSTableVie
                 await launchArgumentsIfNeeded()
             } catch {
                 guard !quitting, !Task.isCancelled else { return }
+                updateRecoveryReadiness([])
                 wrapperReadinessChecks.removeAll()
                 // A failed discovery command does not establish that an active transport disconnected.
                 let guidance: String
@@ -901,6 +905,7 @@ final class LauncherController: NSWindowController, NSWindowDelegate, NSTableVie
 
     func retry(_ id: UUID, backend: BackendKind? = nil) {
         guard let previous = sessions[id], canRetrySession(previous) else { return }
+        cancelAutomaticRecovery(id)
         let action = previous.appMovedToDisplay == nil ? "Retry" : "Move to Mac"
         sessionRetryErrors.removeValue(forKey: id)
         sessionRetryTasks[id] = Task { [weak self] in
@@ -940,6 +945,7 @@ final class LauncherController: NSWindowController, NSWindowDelegate, NSTableVie
     }
     func close(_ id: UUID, reason: String = "close_control") {
         if reason != "retry_replacement" { sessionRetryTasks[id]?.cancel() }
+        cancelAutomaticRecovery(id, reason: reason)
         sessionRetryErrors.removeValue(forKey: id)
         sessionErrors.removeValue(forKey: id)
         reconnectRetries.removeValue(forKey: id)
@@ -1221,6 +1227,8 @@ final class LauncherController: NSWindowController, NSWindowDelegate, NSTableVie
         phoneDisplayControls.cancel()
         let retries = Array(sessionRetryTasks.values)
         for task in retries { task.cancel() }
+        let automaticRecoveries = automaticRecoveryTasks.values.map(\.task)
+        for task in automaticRecoveries { task.cancel() }
         quickAccess.stop()
         wirelessReconnectTask?.cancel()
         appLaunchTask?.cancel(); appSessionTimer?.invalidate(); appSessionPollTask?.cancel()
@@ -1258,6 +1266,7 @@ final class LauncherController: NSWindowController, NSWindowDelegate, NSTableVie
         deviceSelectionTasks.removeAll();deviceSelectionTask=nil
         if let task = restoreTask {await task.value}
         for task in retries { await task.value }
+        for task in automaticRecoveries { await task.value }
         if let acceptedPreferenceSave { await acceptedPreferenceSave.value }
         let owned = Array(sessions.values) + Array(retiring.values)
         for session in owned { session.stop(reason: "application_quit") }

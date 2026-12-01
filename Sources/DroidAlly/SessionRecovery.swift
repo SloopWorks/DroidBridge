@@ -2,6 +2,12 @@ import AppKit
 import DroidAllyCore
 import DroidAllyStreaming
 
+struct AutomaticRecoveryTask {
+    let serial: String
+    let phoneID: String?
+    let task: Task<Void, Never>
+}
+
 @MainActor extension LauncherController {
     func enqueueRecovery(_ session: BridgeSession, reason: SessionRecoveryReason) {
         let id = session.descriptor.id
@@ -35,42 +41,81 @@ import DroidAllyStreaming
         status.stringValue = "\(session.descriptor.application.name): \(message.replacingOccurrences(of: "\n", with: " "))"
     }
 
-    /// One refresh owns recovery admission. Every await rechecks the exact
-    /// original intent so Close, manual Retry and Quit cannot resurrect it.
-    func recoverInterruptedSessions(ready: Set<String>) async {
-        var videoReadiness: [String: DeviceVideoReadiness] = [:]
+    func updateRecoveryReadiness(_ ready: Set<String>) {
+        recoveryReadySerials = ready
+        for (id, job) in automaticRecoveryTasks where sessions[id] != nil {
+            // Once launch has replaced this predecessor, the successor owns
+            // its own lifecycle and discovery handles any actual disconnect.
+            if !ready.contains(job.serial) || reconnect.state != .on { job.task.cancel() }
+        }
+    }
+
+    func automaticRecoveryPhoneID(for serial: String) -> String? {
+        companion.device(for: serial)?.id
+    }
+
+    func cancelAutomaticRecovery(_ id: UUID, reason: String? = nil) {
+        if reason != "reconnect_replacement" { automaticRecoveryTasks[id]?.task.cancel() }
+    }
+
+    /// A refresh can admit two replacements on separate phones and then
+    /// continue. Each phone still uses its existing startup and alias leases.
+    func recoverInterruptedSessions(ready: Set<String>) {
+        updateRecoveryReadiness(ready)
         for session in Array(sessions.values) {
             let id = session.descriptor.id
             guard sessionStates[id] == "disconnected" else { continue }
             presentRecovery(session)
-            guard !quitting, !Task.isCancelled, !sessionRetryInProgress(id),
-                  reconnectRetries[id]?.admits(intentPresent: sessions[id] === session, ready: ready.contains(session.descriptor.device.serial), enabled: reconnect.state == .on, now: Date()) == true else { continue }
-            await session.stopAndWait()
-            guard !quitting, !Task.isCancelled, sessions[id] === session, !sessionRetryInProgress(id), reconnect.state == .on else { continue }
-            let device = session.descriptor.device
-            let readiness: DeviceVideoReadiness
-            if let cached = videoReadiness[device.serial] { readiness = cached }
-            else {
-                readiness = await DeviceVideoReadiness.probe(device: device, toolchain: toolchain)
-                videoReadiness[device.serial] = readiness
-            }
-            guard !quitting, !Task.isCancelled, sessions[id] === session, !sessionRetryInProgress(id), reconnect.state == .on else { continue }
-            if readiness == .sleeping {
-                if recoveryWaitingForWake.insert(id).inserted {
-                    session.recordClientEvent("recovery_waiting_for_wake", details: [:])
+            guard automaticRecoveryTasks.count < 2, automaticRecoveryTasks[id] == nil,
+                  recoveryIsCurrent(session), reconnectRetries[id]?.admits(intentPresent: true, ready: true, enabled: true, now: Date()) == true else { continue }
+            let serial = session.descriptor.device.serial
+            let phoneID = automaticRecoveryPhoneID(for: serial)
+            guard !automaticRecoveryTasks.values.contains(where: {
+                $0.serial == serial || (phoneID != nil && $0.phoneID == phoneID)
+            }) else { continue }
+            let task = Task { [weak self] in
+                guard let self else { return }
+                defer {
+                    self.automaticRecoveryTasks.removeValue(forKey: id)
+                    if !self.quitting { self.updateSessions() }
                 }
-                presentRecovery(session)
-                continue
+                await self.recoverInterruptedSession(session)
             }
-            recoveryWaitingForWake.remove(id)
-            guard var retry = reconnectRetries[id], retry.admits(intentPresent: true, ready: true, enabled: true, now: Date()) else { continue }
-            retry.attempted(at: Date()); reconnectRetries[id] = retry
-            session.recordClientEvent("recovery_attempt", details: ["attempt": String(retry.failures)])
-            let descriptor = session.descriptor
-            _ = await launch(device: device, app: descriptor.application, configuration: descriptor.configuration, readinessChecked: true, replacing: id, replacementReason: "reconnect_replacement", recoveryBudget: retry, admissionCheck: { [weak self] in
-                guard let self, !self.quitting, self.reconnect.state == .on, !self.sessionRetryInProgress(id) else { throw CancellationError() }
-            })
+            automaticRecoveryTasks[id] = .init(serial: serial, phoneID: phoneID, task: task)
         }
-        updateSessions()
+    }
+
+    private func recoveryIsCurrent(_ session: BridgeSession) -> Bool {
+        let descriptor = session.descriptor
+        return !quitting && !Task.isCancelled && reconnect.state == .on &&
+            sessions[descriptor.id] === session && sessionStates[descriptor.id] == "disconnected" &&
+            !sessionRetryInProgress(descriptor.id) && recoveryReadySerials.contains(descriptor.device.serial)
+    }
+
+    private func recoverInterruptedSession(_ session: BridgeSession) async {
+        guard recoveryIsCurrent(session) else { return }
+        await session.stopAndWait()
+        guard recoveryIsCurrent(session) else { return }
+        let descriptor = session.descriptor
+        let id = descriptor.id
+        let readiness = await DeviceVideoReadiness.probe(device: descriptor.device, toolchain: toolchain)
+        guard recoveryIsCurrent(session) else { return }
+        if readiness == .sleeping {
+            if recoveryWaitingForWake.insert(id).inserted {
+                session.recordClientEvent("recovery_waiting_for_wake", details: [:])
+            }
+            presentRecovery(session)
+            return
+        }
+        recoveryWaitingForWake.remove(id)
+        guard var retry = reconnectRetries[id], retry.admits(intentPresent: true, ready: true, enabled: true, now: Date()) else { return }
+        retry.attempted(at: Date())
+        reconnectRetries[id] = retry
+        session.recordClientEvent("recovery_attempt", details: ["attempt": String(retry.failures)])
+        _ = await launch(device: descriptor.device, app: descriptor.application, configuration: descriptor.configuration,
+                         readinessChecked: true, replacing: id, replacementReason: "reconnect_replacement", recoveryBudget: retry,
+                         admissionCheck: { [weak self] in
+            guard self?.recoveryIsCurrent(session) == true else { throw CancellationError() }
+        })
     }
 }

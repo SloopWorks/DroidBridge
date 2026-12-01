@@ -284,7 +284,6 @@ final class NativeWindowController: NSWindowController, NSWindowDelegate {
     var onFirstPresentation: (() -> Void)?
     private var reportedPresentation = false
     private var pendingBlankFrame:CGImage?
-    private var firstBlankFrameAt: Double?
     private var blankNoticeTask: Task<Void,Never>?
     private var initialBlankFrames=0
     private var blankVideoNotice = false
@@ -329,7 +328,7 @@ final class NativeWindowController: NSWindowController, NSWindowDelegate {
     }
     func attach(_ session: BridgeSession) {
         blankNoticeTask?.cancel(); blankNoticeTask = nil
-        pendingBlankFrame = nil; firstBlankFrameAt = nil; initialBlankFrames = 0; blankVideoNotice = false
+        pendingBlankFrame = nil; initialBlankFrames = 0; blankVideoNotice = false
         video.frameImage = nil; video.statusMessage = nil; video.canRevealVideo = false; video.canRetry = false
         video.setRetryTitle("Retry")
         self.session = session
@@ -375,12 +374,11 @@ final class NativeWindowController: NSWindowController, NSWindowDelegate {
             let first = self.video.frameImage == nil
             if first && !StartupFrameVisibility.hasVisibleContent(frame) {
                 self.initialBlankFrames += 1;self.pendingBlankFrame=frame
-                if self.firstBlankFrameAt == nil {
-                    self.firstBlankFrameAt=ProcessInfo.processInfo.systemUptime
+                if self.blankNoticeTask == nil {
                     self.blankNoticeTask=Task { [weak self] in
                         do {try await Task.sleep(for:.seconds(5))} catch {return}
                         guard let self,self.video.frameImage == nil,self.session?.state == .running else {return}
-                        self.video.statusMessage="Android video is blank.\nThe app may still be starting.\nOpen Window → DroidAlly, then choose Help → Diagnostics."
+                        self.video.statusMessage="Android is sending a dark image.\nYou can show it now or wait for the app to appear."
                         self.blankVideoNotice=true;self.video.canRevealVideo=true
                     }
                 }

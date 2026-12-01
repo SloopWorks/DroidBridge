@@ -73,9 +73,10 @@ records stay bound to their exact artifacts.
   Running/unrelated/ambiguous wrappers are preserved and reported. Cancel stops
   new work without deleting completed history. Availability and macOS indexing
   can lag; independent launch admission still refuses unavailable/disabled apps.
-- Local blank-video detection uses a tiny brightness sample, so dark legitimate
-  UI may retain loading. After5seconds use **Show Android Screen**. This heuristic
-  never identifies or bypasses secure content. Fallback geometry tracking uses
+- Native startup looks for brightness or contrast in a small sample. Uniform dark
+  content can keep the startup view on screen. After five seconds, **Show Android
+  Screen** displays the received frame. Protected Android content remains subject
+  to the phone’s capture policy. Fallback geometry tracking uses
   public metadata; unavailable metadata preserves previous bounds.
 
 ## Companion trust and uncertain outcomes

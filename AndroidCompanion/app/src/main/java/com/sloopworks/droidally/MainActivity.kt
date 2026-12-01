@@ -57,7 +57,8 @@ class MainActivity : Activity() {
     internal var activeDialog: AlertDialog? = null
         private set
     private var releaseLoading = false
-    private var releaseMessage = "Refresh installer details to contact the official GitHub release. No phone identifiers or content are sent."
+    private var releaseMessage = "Refresh stable installer details or open Official Releases to find technical prereleases."
+    private var releaseActionMessage = ""
     private val pendingRequests = mutableMapOf<String, String>()
     private val handler = Handler(Looper.getMainLooper())
     private lateinit var store: BridgeStore
@@ -1033,14 +1034,7 @@ class MainActivity : Activity() {
         card("Phone health", "Battery: $battery · $charging\nThermal: $thermal\nNetwork: ${if (health.isNull("network_class")) "Unknown" else health.optString("network_class", "Unknown")}\nObserved: ${health.optString("observed_at", "Not reported")}")
         connectionProfiles()
         card("Get DroidAlly for Mac", "On your Mac, download the official release, open its DMG, copy DroidAlly to Applications, then pair this phone. Android cannot install or approve Mac software. Check architecture, checksum and signing notes.") {
-            addView(text(releaseMetadata?.summary() ?: releaseMessage, 14f))
-            addView(button(if (releaseLoading) "Checking official installer…" else "Refresh Mac installer details") { refreshRelease() }.apply { isEnabled = !releaseLoading })
-            addView(button("Open versioned Mac download") { releaseMetadata?.let { metadata ->
-                runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(metadata.downloadUrl))) }.onFailure { announce("No browser can open the official download. Copy its link and open it on your Mac.") }
-            } }.apply { isEnabled = releaseMetadata != null })
-            addView(button("Copy Mac download link") { releaseMetadata?.let { metadata ->
-                getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("DroidAlly ${metadata.version} for Mac", metadata.downloadUrl)); announce("Versioned installer link copied. Open it on your Apple Silicon Mac.")
-            } }.apply { isEnabled = releaseMetadata != null })
+            addMacReleaseControls()
             addView(text("Companion ${packageManager.getPackageInfo(packageName, 0).versionName} · Protocol 1. Update the named app on version mismatch; video remains independent.", 14f))
             addView(button("Add connection tile") { requestTile(operations = false) })
             addView(button("Add actions tile") { requestTile(operations = true) })
@@ -1059,6 +1053,42 @@ class MainActivity : Activity() {
             addView(button("Export redacted diagnostics…") { exportDiagnostics() })
         }
     }
+
+    private fun LinearLayout.addMacReleaseControls() {
+        addView(text(releaseMessage, 14f))
+        addView(button("Open Official Releases") { openMacReleaseLink(ReleaseDelivery.RELEASES) })
+        addView(button("Copy Official Releases link") { copyMacReleaseLink(ReleaseDelivery.RELEASES) })
+        addView(button(if (releaseLoading) "Checking stable installer…" else "Refresh stable installer details") { refreshRelease() }
+            .apply { isEnabled = !releaseLoading })
+        addView(button("Open versioned Mac download") { releaseMetadata?.let { openMacReleaseLink(it.downloadUrl) } }
+            .apply { isEnabled = releaseMetadata != null })
+        addView(button("Copy Mac download link") { releaseMetadata?.let { copyMacReleaseLink(it.downloadUrl) } }
+            .apply { isEnabled = releaseMetadata != null })
+        addView(text(releaseActionMessage, 14f).apply {
+            setTextIsSelectable(true)
+            visibility = if (releaseActionMessage.isEmpty()) View.GONE else View.VISIBLE
+        })
+    }
+
+    private fun openMacReleaseLink(link: String) {
+        val opened = runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(link))) }.isSuccess
+        showReleaseAction(if (opened) "Opening the release link…" else "Couldn’t open this link. Copy it or enter this address in a browser on your Mac.\n$link")
+    }
+
+    private fun copyMacReleaseLink(link: String) {
+        val copied = runCatching {
+            val clipboard = checkNotNull(getSystemService(ClipboardManager::class.java))
+            clipboard.setPrimaryClip(ClipData.newPlainText("DroidAlly for Mac", link))
+        }.isSuccess
+        showReleaseAction(if (copied) "Link copied. Paste it into a browser on your Mac." else "Couldn’t copy this link. Select or enter this address in a browser on your Mac.\n$link")
+    }
+
+    private fun showReleaseAction(message: String) {
+        releaseActionMessage = message
+        announce(message.substringBefore('\n'))
+        if (tab == "Settings") updateVisible()
+    }
+
     private fun requestTile(operations: Boolean) {
         showTileStatus("Waiting for Android’s Quick Settings response…")
         QuickAccess.requestTile(this, operations) { message -> if (alive) showTileStatus(message) }
@@ -1145,19 +1175,30 @@ class MainActivity : Activity() {
     }
     private fun refreshRelease() {
         if (releaseLoading) return
-        releaseLoading = true; releaseMessage = "Checking official versioned installer metadata…"
+        releaseLoading = true
+        releaseMetadata = null
+        releaseMessage = "Checking GitHub for stable installer details…"
+        releaseActionMessage = ""
         val request = ReleaseDelivery(); releaseRequest = request
-        updateVisible(); announce("Checking official GitHub installer details. Phone content stays private.")
+        updateVisible(); announce(releaseMessage)
         releaseWork.execute {
-            val result = runCatching { request.fetch() }; runCatching { request.close() }
+            val metadata = runCatching { request.fetch() }.getOrNull()
+            runCatching { request.close() }
             handler.post {
                 if (!alive || releaseRequest !== request) return@post
-                releaseRequest = null; releaseLoading = false
-                result.onSuccess { releaseMetadata = it; releaseMessage = it.summary(); announce("Versioned installer details loaded. Nothing was downloaded or installed.") }
-                    .onFailure { releaseMetadata = null; releaseMessage = "Official installer details are unavailable. Check the phone's internet connection or try again after this version is released. No installer was downloaded."; announce("Installer unavailable; no download was started.") }
-                if (tab == "Settings") updateVisible()
+                releaseRequest = null
+                finishReleaseRefresh(metadata)
             }
         }
+    }
+
+    private fun finishReleaseRefresh(metadata: ReleaseDelivery.Metadata?) {
+        releaseLoading = false
+        releaseMetadata = metadata
+        releaseMessage = metadata?.summary()
+            ?: "Stable installer details are unavailable. Open Official Releases to look for a technical prerelease, or refresh when you’re online."
+        announce(if (metadata == null) "Stable installer details unavailable. Check Official Releases." else "Versioned installer details loaded.")
+        if (tab == "Settings") updateVisible()
     }
     private fun formatBytes(n: Long) = when { n < 1024 -> "$n B"; n < 1048576 -> "${n / 1024} KiB"; else -> String.format(java.util.Locale.ROOT, "%.1f MiB", n / 1048576.0) }
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {

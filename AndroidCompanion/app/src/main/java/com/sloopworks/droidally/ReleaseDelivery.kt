@@ -18,7 +18,7 @@ class ReleaseDelivery : AutoCloseable {
     }
     companion object {
         const val RELEASE_TEAM = "2XAXFD3872"
-        private const val RELEASES = "https://github.com/SloopWorks/DroidBridge/releases"
+        const val RELEASES = "https://github.com/SloopWorks/DroidBridge/releases"
         const val MANIFEST = "$RELEASES/latest/download/release-manifest.json"
         private val versionPattern = Regex("(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)")
         internal fun manifestTagVersion(url: URL): String? {

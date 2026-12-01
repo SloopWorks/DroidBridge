@@ -58,7 +58,6 @@ import DroidAllyCore
                                  (retrySaved, #selector(retryProfiles))] {
             button.target = self; button.action = action; button.bezelStyle = .rounded
         }
-        qrButton.keyEquivalent = "\r"
         usbButton.isHidden = true
         usbButton.setAccessibilityIdentifier("wireless.setup.usb")
         usbButton.cell?.lineBreakMode = .byTruncatingTail
@@ -89,7 +88,7 @@ import DroidAllyCore
             manual.addArrangedSubview(view)
             view.widthAnchor.constraint(equalTo: manual.widthAnchor).isActive = true
         }
-        manual.isHidden = true
+        setManualSetupVisible(false)
         let note = NSTextField(wrappingLabelWithString: "Wireless debugging authorizes this Mac to control Android apps. DroidAlly can reconnect to saved phones while the Mac app is open. Companion pairing is separate.")
         note.font = .systemFont(ofSize: 11); note.textColor = .secondaryLabelColor
         status.maximumNumberOfLines = 0; status.lineBreakMode = .byWordWrapping
@@ -177,8 +176,7 @@ import DroidAllyCore
         }
         qrImage.image = NSImage(cgImage: image, size: NSSize(width: CGFloat(image.width), height: CGFloat(image.height)))
         qrImage.isHidden = false
-        manual.isHidden = true
-        manualButton.title = "Manual Setup…"
+        setManualSetupVisible(false)
         qrButton.title = "New QR Code"
         start("Scan the code with Android Wireless debugging. This code expires after 90 seconds.") {
             let pairing = try await CompanionWirelessADB.pair(adb: self.tools.adb, invitation: invitation, discoveryTimeout: 90)
@@ -265,10 +263,16 @@ import DroidAllyCore
         }
     }
 
+    private func setManualSetupVisible(_ visible: Bool) {
+        manual.isHidden = !visible
+        manualButton.title = visible ? "Hide Manual Setup" : "Manual Setup…"
+        qrButton.keyEquivalent = visible ? "" : "\r"
+    }
+
     @objc private func toggleManual() {
-        manual.isHidden.toggle()
-        manualButton.title = manual.isHidden ? "Manual Setup…" : "Hide Manual Setup"
-        if !manual.isHidden {
+        let visible = manual.isHidden
+        setManualSetupVisible(visible)
+        if visible {
             let previous = operation
             stopOperation()
             status.stringValue = "Use the pairing address and code only if the QR or USB shortcut is unavailable."
