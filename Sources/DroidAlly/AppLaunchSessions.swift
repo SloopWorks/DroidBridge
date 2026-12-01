@@ -11,6 +11,22 @@ import DroidAllyCore
     var statusUnavailable = false
     let observedAt = Date()
 
+    mutating func sample(_ read: DesktopAppSessionRead?, at now: Date) {
+        if case .snapshot(let current) = read, current.process == process,
+           current.serial == device.serial, current.packageName == app.packageName, current.backend == backend {
+            let fresh = now.timeIntervalSince(current.updatedAt) < 30
+            snapshot = fresh ? current : nil
+            statusUnavailable = !fresh
+            return
+        }
+        // A failed read is inconclusive. A successful miss, or an expired
+        // last-known snapshot, can no longer support the displayed session.
+        if (read == .missing && snapshot != nil) || now.timeIntervalSince(snapshot?.updatedAt ?? observedAt) >= 30 {
+            snapshot = nil
+            statusUnavailable = true
+        }
+    }
+
     var phase: String {
         if statusUnavailable { return "Status unavailable — open app" }
         guard let sessions = snapshot?.sessions, !sessions.isEmpty else { return "Connecting in app window" }
@@ -68,54 +84,43 @@ extension LauncherController {
             guard application.processIdentifier != getpid(), let identifier = application.bundleIdentifier else { return false }
             return ["com.sloopworks.droidally.launcher.", "com.sloopworks.droidally.managed.", "com.sloopworks.droidally.wrapper."].contains(where: identifier.hasPrefix)
         }.prefix(256)
-        var observed: [Int32: NSRunningApplication] = [:]
-        var expected = launchedApps.values.map(\.process)
+        var observed: [DesktopAppProcess: NSRunningApplication] = [:]
+        var expected = Set(launchedApps.values.map(\.process))
         for application in live {
             guard let url = application.bundleURL, let identifier = application.bundleIdentifier,
                   let owner = CompanionBrokerOwner.live(application.processIdentifier) else { continue }
-            observed[owner.pid] = application
             let process = DesktopAppProcess(owner: owner, bundleURL: url.standardizedFileURL, bundleIdentifier: identifier)
-            if !expected.contains(process) { expected.append(process) }
+            observed[process] = application
+            expected.insert(process)
         }
         let store = desktopAppSessionStore
         guard !expected.isEmpty else { return }
+        let identities = expected
         appSessionPollTask = Task { [weak self] in
             guard let self else { return }
             defer { self.appSessionPollTask = nil }
-            let read = Task.detached {
-                var snapshots: [DesktopAppSessionSnapshot] = []
-                for process in expected {
-                    try Task.checkCancellation()
-                    if let snapshot = try? store.read(expected: process) { snapshots.append(snapshot) }
-                }
-                return snapshots
-            }
-            let snapshots = (try? await withTaskCancellationHandler(operation: { try await read.value }, onCancel: { read.cancel() })) ?? []
+            let read = Task.detached { try store.readBatch(expected: identities) }
+            let reads = try? await withTaskCancellationHandler(operation: { try await read.value }, onCancel: { read.cancel() })
             guard !self.quitting, !Task.isCancelled else { return }
             var changed = false
-            let fresh = snapshots.filter { Date().timeIntervalSince($0.updatedAt) < 30 }
-            for (pid, var tracked) in self.launchedApps {
-                if !fresh.contains(where: { $0.process == tracked.process }),
-                   tracked.snapshot != nil || (!tracked.statusUnavailable && Date().timeIntervalSince(tracked.observedAt) >= 30) {
-                    tracked.snapshot = nil; tracked.statusUnavailable = true
-                    self.launchedApps[pid] = tracked; changed = true
-                }
-            }
-            for snapshot in fresh {
-                let pid = snapshot.process.owner.pid
-                if self.launchedApps[pid] == nil, let application = observed[pid], self.isOwnedAppSnapshot(snapshot) {
-                    let name = snapshot.sessions.first?.name ?? snapshot.packageName
-                    self.launchedApps[pid] = LaunchedDesktopApp(application: application, process: snapshot.process,
-                        device: AndroidDevice(serial: snapshot.serial, model: self.devices.first(where: { $0.serial == snapshot.serial })?.model ?? snapshot.serial),
-                        app: AndroidApplication(packageName: snapshot.packageName, name: name), backend: snapshot.backend)
-                    changed = true
-                }
-                guard var tracked = self.launchedApps[pid], tracked.process == snapshot.process,
-                      snapshot.serial == tracked.device.serial, snapshot.packageName == tracked.app.packageName,
-                      snapshot.backend == tracked.backend else { continue }
+            let now = Date()
+            for (pid, var tracked) in self.launchedApps where identities.contains(tracked.process) {
                 let previous = tracked.presentation
-                tracked.snapshot = snapshot; tracked.statusUnavailable = false; self.launchedApps[pid] = tracked
+                tracked.sample(reads?[tracked.process], at: now)
+                self.launchedApps[pid] = tracked
                 changed = changed || tracked.presentation != previous
+            }
+            for (process, result) in reads ?? [:] {
+                let pid = process.owner.pid
+                guard self.launchedApps[pid] == nil, let application = observed[process],
+                      !application.isTerminated, process.owner.isAlive,
+                      case .snapshot(let snapshot) = result, now.timeIntervalSince(snapshot.updatedAt) < 30,
+                      self.isOwnedAppSnapshot(snapshot) else { continue }
+                let name = snapshot.sessions.first?.name ?? snapshot.packageName
+                self.launchedApps[pid] = LaunchedDesktopApp(application: application, process: process,
+                    device: AndroidDevice(serial: snapshot.serial, model: self.devices.first(where: { $0.serial == snapshot.serial })?.model ?? snapshot.serial),
+                    app: AndroidApplication(packageName: snapshot.packageName, name: name), backend: snapshot.backend, snapshot: snapshot)
+                changed = true
             }
             if changed {
                 self.updateSessions()

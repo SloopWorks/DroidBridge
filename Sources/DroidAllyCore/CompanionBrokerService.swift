@@ -918,10 +918,19 @@ public actor CompanionBrokerEngine {
         guard let generation = verified(deviceID)?.generation else { return }
         let token = UUID(); pollerTokens[deviceID] = token
         pollers[deviceID] = Task { [weak self] in
+            var capacityDelayMS = 500
             while !Task.isCancelled {
                 guard let self, await self.ownsPoller(deviceID, generation: generation, token: token) else { return }
-                do { try await self.poll(deviceID, expectedGeneration: generation) }
-                catch {
+                do {
+                    try await self.poll(deviceID, expectedGeneration: generation)
+                    capacityDelayMS = 500
+                } catch let error as CompanionBoundaryError where error.code == "poll_capacity" {
+                    // Android's previous long poll can still own its event slot
+                    // after a reconnect. Keep the verified transport and cursor.
+                    do { try await Task.sleep(for: .milliseconds(capacityDelayMS)) }
+                    catch { return }
+                    capacityDelayMS = min(capacityDelayMS * 2, 2_000)
+                } catch {
                     guard !Task.isCancelled else { return }
                     await self.pollFailed(deviceID, error: error, expectedGeneration: generation, token: token)
                     return

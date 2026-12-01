@@ -3,7 +3,7 @@ import CryptoKit
 import Darwin
 
 /// Presentation only. A record never grants authority to launch, control or terminate a process.
-public struct DesktopAppProcess: Codable, Equatable, Sendable {
+public struct DesktopAppProcess: Codable, Hashable, Sendable {
     public let owner: CompanionBrokerOwner
     public let bundleURL: URL
     public let bundleIdentifier: String
@@ -15,6 +15,11 @@ public struct DesktopAppProcess: Codable, Equatable, Sendable {
     public static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.owner == rhs.owner && lhs.bundleIdentifier == rhs.bundleIdentifier &&
             lhs.bundleURL.standardizedFileURL.path == rhs.bundleURL.standardizedFileURL.path
+    }
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(owner)
+        hasher.combine(bundleIdentifier)
+        hasher.combine(bundleURL.standardizedFileURL.path)
     }
 }
 
@@ -40,6 +45,12 @@ public struct DesktopAppSessionSnapshot: Codable, Equatable, Sendable {
     public let backend: BackendKind
     public let sessions: [DesktopAppSession]
     public let updatedAt: Date
+}
+
+public enum DesktopAppSessionRead: Equatable, Sendable {
+    case snapshot(DesktopAppSessionSnapshot)
+    case missing
+    case unreadable
 }
 
 public struct DesktopAppSessionProducer: Sendable {
@@ -100,10 +111,56 @@ public struct DesktopAppSessionStore: Sendable {
     public func read(expected: DesktopAppProcess) throws -> DesktopAppSessionSnapshot? {
         try validate(expected)
         guard expected.owner.isAlive else { return nil }
-        return try locked { directory in
-            guard let current = try load(directory, process: expected), current.process == expected, expected.owner.isAlive else { return nil }
-            return current
+        return try withRegistryLock(creating: false) { directory, _ in
+            try matchingSnapshot(directory, expected: expected)
+        } ?? nil
+    }
+
+    /// Sample only observed process identities under one shared lock. A failure
+    /// to open or acquire that lock throws for the cohort. Individual file errors
+    /// and identities beyond the read budget leave healthy siblings available.
+    public func readBatch(expected: Set<DesktopAppProcess>) throws -> [DesktopAppProcess: DesktopAppSessionRead] {
+        var results: [DesktopAppProcess: DesktopAppSessionRead] = [:]
+        var live: [DesktopAppProcess] = []
+        for process in expected {
+            try Task.checkCancellation()
+            guard (try? validate(process)) != nil else {
+                results[process] = .unreadable
+                continue
+            }
+            if process.owner.isAlive {
+                live.append(process)
+                results[process] = .unreadable
+            } else {
+                results[process] = .missing
+            }
         }
+        guard !live.isEmpty else { return results }
+        let sampled = try withRegistryLock(creating: false) { directory, deadline in
+            for process in live {
+                try Task.checkCancellation()
+                guard DispatchTime.now().uptimeNanoseconds < deadline else { break }
+                do {
+                    results[process] = try matchingSnapshot(directory, expected: process).map { .snapshot($0) } ?? .missing
+                } catch is CancellationError {
+                    throw CancellationError()
+                } catch {
+                    // A malformed or unreadable file must not hide another live wrapper.
+                    continue
+                }
+            }
+            return true
+        }
+        if sampled == nil {
+            for process in live { results[process] = .missing }
+        }
+        try Task.checkCancellation()
+        return results
+    }
+
+    private func matchingSnapshot(_ directory: Int32, expected: DesktopAppProcess) throws -> DesktopAppSessionSnapshot? {
+        guard let current = try load(directory, process: expected), current.process == expected, expected.owner.isAlive else { return nil }
+        return current
     }
 
     private func snapshot(_ producer: DesktopAppSessionProducer, sessions: [DesktopAppSession]) -> DesktopAppSessionSnapshot {
@@ -136,16 +193,26 @@ public struct DesktopAppSessionStore: Sendable {
     }
 
     private func locked<T>(_ body: (Int32) throws -> T) throws -> T {
+        guard let result = try withRegistryLock(creating: true, { directory, _ in try body(directory) }) else {
+            throw failure("Cannot create wrapper presentation lock.")
+        }
+        return result
+    }
+
+    private func withRegistryLock<T>(creating: Bool, _ body: (Int32, UInt64) throws -> T) throws -> T? {
         try Task.checkCancellation()
-        let directory = try openPrivateDirectory()
+        let deadline = DispatchTime.now().uptimeNanoseconds + 1_000_000_000
+        guard let directory = try openPrivateDirectory(creating: creating) else { return nil }
         defer { close(directory) }
-        let lock = openat(directory, ".lock", O_RDWR | O_CREAT | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC, 0o600)
+        let flags = (creating ? O_RDWR | O_CREAT : O_RDONLY) | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC
+        let lock = openat(directory, ".lock", flags, 0o600)
+        if lock < 0, !creating, errno == ENOENT { return nil }
         guard lock >= 0 else { throw failure("Cannot open wrapper presentation lock.") }
         defer { close(lock) }
         try validateFile(lock)
-        let deadline = DispatchTime.now().uptimeNanoseconds + 1_000_000_000
         try Task.checkCancellation()
-        while flock(lock, LOCK_EX | LOCK_NB) != 0 {
+        let operation = (creating ? LOCK_EX : LOCK_SH) | LOCK_NB
+        while flock(lock, operation) != 0 {
             try Task.checkCancellation()
             guard errno == EWOULDBLOCK || errno == EINTR,
                   DispatchTime.now().uptimeNanoseconds < deadline else {
@@ -154,12 +221,13 @@ public struct DesktopAppSessionStore: Sendable {
             usleep(10_000)
         }
         defer { flock(lock, LOCK_UN) }
-        return try body(directory)
+        try Task.checkCancellation()
+        return .some(try body(directory, deadline))
     }
 
     /// Walk with descriptor-relative operations so a symlink or renamed parent
     /// cannot redirect publication outside the selected private storage root.
-    private func openPrivateDirectory() throws -> Int32 {
+    private func openPrivateDirectory(creating: Bool) throws -> Int32? {
         let path = root.path
         let components = path.dropFirst().split(separator: "/", omittingEmptySubsequences: false).map(String.init)
         guard root.isFileURL, path.hasPrefix("/"), path.utf8.count <= 2048,
@@ -170,8 +238,14 @@ public struct DesktopAppSessionStore: Sendable {
         guard descriptor >= 0 else { throw failure("Cannot open wrapper presentation root.") }
         do {
             for (index, component) in components.enumerated() {
-                if mkdirat(descriptor, component, 0o700) != 0 && errno != EEXIST { throw failure("Cannot create wrapper presentation directory.") }
+                if creating, mkdirat(descriptor, component, 0o700) != 0, errno != EEXIST {
+                    throw failure("Cannot create wrapper presentation directory.")
+                }
                 let child = openat(descriptor, component, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+                if child < 0, !creating, errno == ENOENT {
+                    close(descriptor)
+                    return nil
+                }
                 guard child >= 0 else { throw failure("Wrapper presentation directories cannot be symbolic links.") }
                 close(descriptor); descriptor = child
                 if index == components.count - 1 {
@@ -200,6 +274,7 @@ public struct DesktopAppSessionStore: Sendable {
         var bytes = [UInt8](repeating: 0, count: Self.maximumBytes + 1)
         var count = 0
         while count < bytes.count {
+            try Task.checkCancellation()
             let remaining = bytes.count - count
             let amount = bytes.withUnsafeMutableBytes { Darwin.read(descriptor, $0.baseAddress!.advanced(by: count), remaining) }
             if amount < 0, errno == EINTR { continue }
@@ -210,7 +285,10 @@ public struct DesktopAppSessionStore: Sendable {
         guard count <= Self.maximumBytes else { throw failure("Wrapper presentation exceeds its size limit.") }
         let value = try JSONDecoder().decode(DesktopAppSessionSnapshot.self, from: Data(bytes.prefix(count)))
         try validate(value)
-        guard filename(value.process) == filename(process) else { throw failure("Wrapper presentation identity does not match its file.") }
+        guard value.process.bundleURL.path == process.bundleURL.path,
+              value.process.bundleIdentifier == process.bundleIdentifier else {
+            throw failure("Wrapper presentation identity does not match its file.")
+        }
         return value
     }
     private func save(_ value: DesktopAppSessionSnapshot, directory: Int32) throws {

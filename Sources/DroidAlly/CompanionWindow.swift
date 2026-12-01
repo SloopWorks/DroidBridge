@@ -148,7 +148,6 @@ struct CompanionAppPresentation {
     private var notificationSaveNotice: String?
     private let notificationItems = NSStackView()
     private let notificationActionStatus = NSTextField(wrappingLabelWithString: "")
-    private var notificationActionButtons: [(button: NSButton, package: String)] = []
     private let macNotificationPermission: MacNotificationPermissionView
     private static let releasePrompt = "Refresh to see the current version, system requirements and installer details."
     private let delivery = NSTextField(wrappingLabelWithString: CompanionWindowController.releasePrompt)
@@ -171,7 +170,17 @@ struct CompanionAppPresentation {
     private var presentedCatalogOrigin: String?
     private var catalogToken = UUID(), changingPhone = false, stopped = false
     private var items: [[String: CompanionJSON]] = []
-    private var saveReceivedFileButtons: [NSButton] = []
+    private enum InboxRowKey: Hashable { case id(String), position(Int) }
+    private struct InboxRow {
+        let item: [String: CompanionJSON]
+        let token: UUID
+        let view: NSView
+        var fileButton: NSButton?
+        var notificationButtons: [(button: NSButton, package: String)] = []
+    }
+    private var inboxRows: [InboxRowKey: InboxRow] = [:]
+    private lazy var emptyHandoff = label("No received items. Use Android's Share → DroidAlly or its explicit clipboard action.")
+    private lazy var emptyNotifications = label("No mirrored notifications.")
     private var inboxToken = UUID()
     private var inboxLoadingToken: UUID?
     private var inboxReadToken: UUID?
@@ -399,7 +408,7 @@ struct CompanionAppPresentation {
     private var canStartFileTransfer: Bool { !stopped && fileTransferBlocker == nil }
     private func updateTransferButtons() {
         let blocker = fileTransferBlocker
-        for button in [taskButtons[.sendFile]].compactMap({ $0 }) + saveReceivedFileButtons {
+        for button in [taskButtons[.sendFile]].compactMap({ $0 }) + inboxRows.values.compactMap(\.fileButton) {
             button.isEnabled = !stopped && blocker == nil
             button.toolTip = blocker
             button.setAccessibilityHelp(blocker)
@@ -1393,50 +1402,112 @@ struct CompanionAppPresentation {
     }
     private func renderInbox() {
         var shareRows: [NSView] = [], noteRows: [NSView] = []
-        saveReceivedFileButtons.removeAll()
-        notificationActionButtons.removeAll()
-        for item in items.reversed() {
+        var rows: [InboxRowKey: InboxRow] = [:]
+        for (index, item) in items.enumerated().reversed() {
             guard let kind = item["kind"]?.string, let payload = item["payload"]?.object else { continue }
+            let key = item["id"]?.string.flatMap { $0.isEmpty ? nil : InboxRowKey.id($0) } ?? .position(index)
+            guard rows[key] == nil else { continue }
+            let presented: InboxRow
+            if let existing = inboxRows[key], existing.item == item {
+                presented = existing
+            } else {
+                let token = UUID()
+                if kind == "notification_posted" {
+                    presented = notificationRow(item, payload: payload, key: key, token: token)
+                } else if let handoff = handoffRow(item, kind: kind, payload: payload, key: key, token: token) {
+                    presented = handoff
+                } else {
+                    continue
+                }
+            }
+            rows[key] = presented
             if kind == "notification_posted" {
-                noteRows.append(notificationRow(item, payload: payload)); continue
+                noteRows.append(presented.view)
+            } else {
+                shareRows.append(presented.view)
             }
-            if kind == "file_shared" {
-                let size = payload["size"]?.number.flatMap { $0.isFinite && $0 >= 0 && $0 <= 52_428_800 && $0.rounded() == $0 ? "\(Int($0)) bytes" : nil } ?? "size unknown"
-                let save = button("Save File…") { [weak self] in self?.saveReceivedFile(payload) }
-                saveReceivedFileButtons.append(save)
-                shareRows.append(row([label("File · \(payload["display_name"]?.string ?? "Shared file") · \(size)"), save]))
-                continue
-            }
-            guard ["share_text", "share_url", "clipboard", "clipboard_text", "share"].contains(kind), let text = payload["text"]?.string else { continue }
-            var controls: [NSView] = [label("\(kind.replacingOccurrences(of: "_", with: " ")) · \(String(text.prefix(1000)))"), button("Copy") { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(text, forType: .string) }]
-            if kind == "share_url", let url = CompanionShareAction.webURL(text) {
-                controls.append(button("Open Link…") { [weak self] in self?.openReceivedLink(url) })
-            }
-            shareRows.append(column(controls))
         }
-        inbox.setViews(shareRows.isEmpty ? [label("No received items. Use Android's Share → DroidAlly or its explicit clipboard action.")] : shareRows)
+        inboxRows = rows
+        let owner = embedded ? hostWindow : window
+        let focusedView = owner?.firstResponder as? NSView
+        let handoffChanged = inbox.reconcileInboxViews(shareRows.isEmpty ? [emptyHandoff] : shareRows)
+        let notificationsChanged = notificationItems.reconcileInboxViews(noteRows.isEmpty ? [emptyNotifications] : noteRows)
+        if handoffChanged || notificationsChanged {
+            owner?.recalculateKeyViewLoop()
+            if let owner, let focusedView, focusedView.window === owner, !focusedView.isHiddenOrHasHiddenAncestor,
+               owner.firstResponder !== focusedView {
+                owner.makeFirstResponder(focusedView)
+            }
+        }
         updateTransferButtons()
-        notificationItems.setViews(noteRows.isEmpty ? [label("No mirrored notifications.")] : noteRows)
         updateNotificationActionButtons()
     }
-    private func openReceivedLink(_ url: URL) {
+    private func inboxRowIsCurrent(_ key: InboxRowKey, token: UUID) -> Bool {
+        !stopped && !windowClosed && inboxRows[key]?.token == token
+    }
+    private func inboxAction(_ title: String, label: String, key: InboxRowKey, token: UUID,
+                             _ handler: @escaping (CompanionWindowController) -> Void) -> NSButton {
+        let control = button(title) { [weak self] in
+            guard let self, self.inboxRowIsCurrent(key, token: token) else { return }
+            handler(self)
+        }
+        control.setAccessibilityLabel(label)
+        return control
+    }
+    private func inboxAccessibilityPreview(_ text: String) -> String {
+        text.prefix(80).split(whereSeparator: \.isWhitespace).joined(separator: " ")
+    }
+    private func handoffRow(_ item: [String: CompanionJSON], kind: String, payload: [String: CompanionJSON],
+                            key: InboxRowKey, token: UUID) -> InboxRow? {
+        if kind == "file_shared" {
+            let size = payload["size"]?.number.flatMap {
+                $0.isFinite && $0 >= 0 && $0 <= 52_428_800 && $0.rounded() == $0 ? "\(Int($0)) bytes" : nil
+            } ?? "size unknown"
+            let name = payload["display_name"]?.string ?? "Shared file"
+            let save = inboxAction("Save File…", label: "Save file, \(inboxAccessibilityPreview(name))", key: key, token: token) {
+                $0.saveReceivedFile(payload, key: key, token: token)
+            }
+            return .init(item: item, token: token, view: row([label("File · \(name) · \(size)"), save]), fileButton: save)
+        }
+        guard ["share_text", "share_url", "clipboard", "clipboard_text", "share"].contains(kind),
+              let text = payload["text"]?.string else { return nil }
+        let preview = inboxAccessibilityPreview(text)
+        let copyTitle = kind == "share_url" ? "Copy received link" : "Copy received text"
+        let copy = inboxAction("Copy", label: preview.isEmpty ? copyTitle : "\(copyTitle), \(preview)", key: key, token: token) { _ in
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(text, forType: .string)
+        }
+        var controls: [NSView] = [label("\(kind.replacingOccurrences(of: "_", with: " ")) · \(String(text.prefix(1000)))"), copy]
+        if kind == "share_url", let url = CompanionShareAction.webURL(text) {
+            controls.append(inboxAction("Open Link…", label: "Open received link, \(preview)", key: key, token: token) {
+                $0.openReceivedLink(url, key: key, token: token)
+            })
+        }
+        return .init(item: item, token: token, view: column(controls))
+    }
+    private func openReceivedLink(_ url: URL, key: InboxRowKey, token: UUID) {
         let alert = NSAlert()
         alert.messageText = "Open this phone-shared web link?"
         alert.informativeText = String(url.absoluteString.prefix(8192))
         alert.addButton(withTitle: "Open")
         alert.addButton(withTitle: "Cancel")
         guard alert.runModal() == .alertFirstButtonReturn else { return }
+        guard inboxRowIsCurrent(key, token: token) else {
+            status.stringValue = "The inbox changed. Review the received link before opening it."
+            return
+        }
         if !NSWorkspace.shared.open(url) {
             status.stringValue = "macOS couldn’t open the link. Use Copy to paste it into your browser."
         }
     }
-    private func saveReceivedFile(_ payload: [String: CompanionJSON]) {
+    private func saveReceivedFile(_ payload: [String: CompanionJSON], key: InboxRowKey, token: UUID) {
         guard let phone, canStartFileTransfer else { return }
         let panel = NSSavePanel()
         panel.message = "Choose a new file name. DroidAlly preserves existing files."
         panel.nameFieldStringValue = String((payload["display_name"]?.string ?? "Shared file").split(whereSeparator: { $0 == "/" || $0 == ":" || $0 == "\\" }).last ?? "Shared file")
         guard panel.runModal() == .OK, let url = panel.url else { return }
-        guard canStartFileTransfer, self.phone?.id == phone.id, self.phone?.trustID == phone.trustID else {
+        guard inboxRowIsCurrent(key, token: token), canStartFileTransfer,
+              self.phone?.id == phone.id, self.phone?.trustID == phone.trustID else {
             status.stringValue = "The phone or transfer state changed. Review the current phone’s inbox before saving the file."
             return
         }
@@ -1718,26 +1789,28 @@ struct CompanionAppPresentation {
               let id = payload["action_id"]?.string, !id.isEmpty else { return nil }
         return NotificationActionTarget(deviceID: phone.id, trustID: origin, package: app, key: key, actionID: id, item: item)
     }
-    private func notificationRow(_ item: [String: CompanionJSON], payload: [String: CompanionJSON]) -> NSView {
+    private func notificationRow(_ item: [String: CompanionJSON], payload: [String: CompanionJSON],
+                                 key: InboxRowKey, token: UUID) -> InboxRow {
         let app = payload["package_name"]?.string
         let title = payload["title"]?.string.flatMap { $0.isEmpty ? nil : $0 } ?? app ?? "Notification"
         let displayTitle = String(title.prefix(256))
         var controls: [NSView] = [label(displayTitle), label(String((payload["text"]?.string ?? "").prefix(2048)))]
         guard let target = notificationActionTarget(item, payload: payload) else {
             controls.append(label("Historical notification. Phone actions are unavailable for this pairing."))
-            return column(controls)
+            return .init(item: item, token: token, view: column(controls))
         }
-        func addAction(_ name: String, _ handler: @escaping () -> Void) {
-            let actionButton = button(name, handler)
-            actionButton.setAccessibilityLabel("\(name), \(displayTitle)")
-            notificationActionButtons.append((actionButton, target.package))
+        let description = inboxAccessibilityPreview(title)
+        var actions: [(button: NSButton, package: String)] = []
+        func addAction(_ name: String, label: String, _ handler: @escaping (CompanionWindowController) -> Void) {
+            let actionButton = inboxAction(name, label: label, key: key, token: token, handler)
+            actions.append((actionButton, target.package))
             controls.append(actionButton)
         }
         if payload["can_reply"]?.bool == true {
-            addAction("Reply…") { [weak self] in self?.replyNotification(target) }
+            addAction("Reply…", label: "Reply to notification, \(description)") { $0.replyNotification(target) }
         }
-        addAction("Dismiss on Phone") { [weak self] in self?.notificationAction(target) }
-        return column(controls)
+        addAction("Dismiss on Phone", label: "Dismiss notification on phone, \(description)") { $0.notificationAction(target) }
+        return .init(item: item, token: token, view: column(controls), notificationButtons: actions)
     }
     private func notificationActionIssue(package: String) -> String? {
         if let unavailable = companionUnavailableMessage { return unavailable }
@@ -1761,11 +1834,13 @@ struct CompanionAppPresentation {
         return action == nil ? nil : "Wait for the current action to finish."
     }
     private func updateNotificationActionButtons() {
-        for (button, package) in notificationActionButtons {
-            let issue = notificationActionIssue(package: package)
-            button.isEnabled = issue == nil
-            button.toolTip = issue
-            button.setAccessibilityHelp(issue)
+        for row in inboxRows.values {
+            for (button, package) in row.notificationButtons {
+                let issue = notificationActionIssue(package: package)
+                button.isEnabled = issue == nil
+                button.toolTip = issue
+                button.setAccessibilityHelp(issue)
+            }
         }
     }
     private func showNotificationActionStatus(_ message: String) {
@@ -1928,5 +2003,25 @@ struct CompanionAppPresentation {
         for old in arrangedSubviews { removeArrangedSubview(old); old.removeFromSuperview() }
         orientation = .vertical; alignment = .leading; spacing = 12
         for view in views { addArrangedSubview(view); view.widthAnchor.constraint(equalTo: widthAnchor).isActive = true }
+    }
+    func reconcileInboxViews(_ views: [NSView]) -> Bool {
+        guard !arrangedSubviews.elementsEqual(views, by: { $0 === $1 }) else { return false }
+        orientation = .vertical
+        alignment = .leading
+        spacing = 12
+        let retained = Set(views.map(ObjectIdentifier.init))
+        for old in arrangedSubviews where !retained.contains(ObjectIdentifier(old)) {
+            removeArrangedSubview(old)
+            old.removeFromSuperview()
+        }
+        for (index, view) in views.enumerated() {
+            let arranged = arrangedSubviews
+            if arranged.indices.contains(index), arranged[index] === view { continue }
+            if arranged.contains(where: { $0 === view }) { removeArrangedSubview(view) }
+            let needsWidthConstraint = view.superview !== self
+            insertArrangedSubview(view, at: index)
+            if needsWidthConstraint { view.widthAnchor.constraint(equalTo: widthAnchor).isActive = true }
+        }
+        return true
     }
 }
