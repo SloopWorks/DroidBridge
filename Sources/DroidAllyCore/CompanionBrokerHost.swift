@@ -13,15 +13,19 @@ public struct CompanionBrokerHostApplication: Codable, Sendable {
         let value = try validate(path: path)
         var buffer = [CChar](repeating: 0, count: 4 * Int(MAXPATHLEN))
         guard owner.isAlive, proc_pidpath(owner.pid, &buffer, UInt32(buffer.count)) > 0 else { throw CompanionBoundaryError("host_identity_unavailable", "The running Mac host identity is unavailable.") }
-        let actual = canonicalPath(String(cString: buffer))
-        guard actual == URL(fileURLWithPath: value.path).appendingPathComponent("Contents/MacOS/DroidAlly").path else { throw CompanionBoundaryError("host_identity_mismatch", "Only the running DroidAlly main application can register its installed path.") }
+        let executable = URL(fileURLWithPath: value.path, isDirectory: true).appendingPathComponent("Contents/MacOS/DroidAlly")
+        guard let actual = canonicalPath(String(cString: buffer)),
+              let expected = canonicalPath(executable.path), actual == expected else {
+            throw CompanionBoundaryError("host_identity_mismatch", "Only the running DroidAlly main application can register its installed path.")
+        }
         return value
     }
     public static func validate(path: String) throws -> Self {
-        let url = URL(fileURLWithPath: path, isDirectory: true)
-        guard url.pathExtension == "app", canonicalPath(path) == path else {
+        guard path.hasSuffix(".app"), let physical = canonicalPath(path),
+              physical == path || isSystemDirectoryAlias(path, for: physical) else {
             throw CompanionBoundaryError("invalid_host_path", "DroidAlly must be installed at a canonical application path.")
         }
+        let url = URL(fileURLWithPath: physical, isDirectory: true)
         let contents = url.appendingPathComponent("Contents", isDirectory: true)
         let bin = contents.appendingPathComponent("MacOS", isDirectory: true)
         let plistURL = contents.appendingPathComponent("Info.plist")
@@ -53,6 +57,11 @@ public struct CompanionBrokerHostApplication: Codable, Sendable {
               let pointer = realpath(path, nil) else { return nil }
         defer { free(pointer) }
         return String(cString: pointer)
+    }
+    private static func isSystemDirectoryAlias(_ path: String, for physical: String) -> Bool {
+        // macOS may present temporary and per-user data paths without /private.
+        // Preserve those spellings only when every remaining component agrees.
+        (path.hasPrefix("/tmp/") || path.hasPrefix("/var/")) && physical == "/private" + path
     }
     static func permitsEntry(mode: mode_t, owner: uid_t, type: mode_t, user: uid_t, rootOwned: Bool = false) -> Bool {
         mode & S_IFMT == type && mode & 0o022 == 0 && (owner == 0 || (!rootOwned && owner == user))
