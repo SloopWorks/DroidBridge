@@ -43,8 +43,10 @@ import DroidAllyCore
     }
     func persist(confirming confirmation: String? = nil) {
         guard let launcher, !launcher.isWrapper, !launcher.quitting, !enabled || serial != nil else { return }
-        preferences.hostBundlePath = Bundle.main.bundleURL.path
+        let hostBundleURL = Bundle.main.bundleURL
+        preferences.hostBundlePath = hostBundleURL.path
         let value = preferences
+        let needsBackgroundSetup = value.enabled && CompanionQAScope.current == nil
         let predecessor = saveTask
         let attempt = UUID()
         saveAttempt = attempt
@@ -53,16 +55,21 @@ import DroidAllyCore
         saveTask = Task { [weak self, weak launcher] in
             await predecessor?.value
             guard let self, self.saveAttempt == attempt else { return }
+            let checkedHost: URL
             do {
-                _ = try await Task.detached { try QuickOpenPreferences.update(recoveringInvalidFile: true) { $0 = value } }.value
+                checkedHost = try await Task.detached {
+                    let host = needsBackgroundSetup ? try QuickOpenHost.validate(path: hostBundleURL.path) : hostBundleURL
+                    _ = try QuickOpenPreferences.update(recoveringInvalidFile: true) { $0 = value }
+                    return host
+                }.value
             } catch {
                 self.finishSave(attempt, issue: "DroidAlly couldn’t save automatic opening. \(String(error.localizedDescription.prefix(250)))")
                 return
             }
             guard self.saveAttempt == attempt else { return }
-            if value.enabled, CompanionQAScope.current == nil, let launcher {
+            if needsBackgroundSetup, let launcher {
                 do {
-                    try await DeviceOnboardingAgent.ensureInstalled(hostBundleURL: Bundle.main.bundleURL, toolchain: launcher.toolchain, paths: launcher.managedCatalog.paths)
+                    try await DeviceOnboardingAgent.ensureInstalled(hostBundleURL: checkedHost, toolchain: launcher.toolchain, paths: launcher.managedCatalog.paths)
                 } catch {
                     self.finishSave(attempt, issue: "Your choice was saved. DroidAlly couldn’t set up automatic opening after quit. \(String(error.localizedDescription.prefix(250)))")
                     return

@@ -652,7 +652,19 @@ struct CompanionAppPresentation {
         setupSerial = nil
         companionInstallation = .unchecked
     }
-    private func updateSetupProbe() {
+    var setupRefreshSerial: String? {
+        guard setupPageVisible, action == nil, pairingTask == nil, scanner?.window?.isVisible != true else { return nil }
+        return readySetupDevice?.serial
+    }
+    func refreshSetupInstallState(for serial: String) {
+        guard setupRefreshSerial == serial, setupSerial == serial,
+              adapter.device(for: serial)?.connected != true else { return }
+        let wasOpened = companionInstallation == .opened
+        resetSetupProbe()
+        updateSetupProbe(retainingOpened: wasOpened)
+        updateTaskButtonEnablement()
+    }
+    private func updateSetupProbe(retainingOpened: Bool = false) {
         guard setupPageVisible, let device = readySetupDevice, let adb = adapter.launcher?.toolchain.adb else {
             resetSetupProbe()
             return
@@ -678,7 +690,7 @@ struct CompanionAppPresentation {
             guard let self, !Task.isCancelled, self.setupPageVisible, self.setupSerial == serial,
                   self.readySetupDevice?.serial == serial else { return }
             self.setupProbe = nil
-            self.companionInstallation = availability
+            self.companionInstallation = retainingOpened && availability == .installed ? .opened : availability
             self.updateTaskButtonEnablement()
         }
     }
@@ -837,7 +849,7 @@ struct CompanionAppPresentation {
             presentedADBDevices = currentADBDevices
         }
         if let selectedSerial, let index = adbDevices.itemArray.firstIndex(where: { ($0.representedObject as? String) == selectedSerial }) { adbDevices.selectItem(at: index) }
-        if let scanner, scanner.window?.isVisible == true {
+        if let scanner {
             scanner.connectionIssue = pairingConnectionIssue(for: scanner.serial)
         }
         wireless?.refreshUSBTarget()

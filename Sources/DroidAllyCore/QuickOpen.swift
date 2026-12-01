@@ -73,18 +73,18 @@ public struct QuickOpenConnectionTracker: Sendable {
     }
 }
 
-/// Read-only ownership checks before crossing Launch Services. No shell expansion.
+/// Use the broker's signed main-app boundary before crossing Launch Services.
 public enum QuickOpenHost {
     public static func validate(path: String) throws -> URL {
-        let url = URL(fileURLWithPath: path)
-        guard path.hasPrefix("/"), url.pathExtension == "app" else { throw BridgeError.message("DroidAlly installation is unavailable. Open DroidAlly and save connection settings again.") }
-        let executable = url.appendingPathComponent("Contents/MacOS/DroidAlly")
-        for candidate in [url, url.appendingPathComponent("Contents/Info.plist"), executable] {
-            var info = stat()
-            guard lstat(candidate.path, &info) == 0, info.st_uid == geteuid(), info.st_mode & 0o022 == 0, info.st_mode & S_IFMT != S_IFLNK else { throw BridgeError.message("DroidAlly installation ownership could not be verified. Save connection settings from your installed app.") }
+        // Preserve saved paths under system aliases such as /tmp while refusing
+        // an app that is itself a symlink to a replacement installation.
+        var info = stat()
+        guard path.hasSuffix(".app"),
+              let canonical = CompanionBrokerHostApplication.canonicalPath(path),
+              lstat(path, &info) == 0, info.st_mode & S_IFMT == S_IFDIR else {
+            throw BridgeError.message("DroidAlly installation is unavailable. Open the installed DroidAlly app and save connection settings again.")
         }
-        guard let bundle = Bundle(url: url), bundle.bundleIdentifier == "com.sloopworks.droidally", bundle.executableURL?.standardizedFileURL.path == executable.standardizedFileURL.path,
-              FileManager.default.isExecutableFile(atPath: executable.path) else { throw BridgeError.message("The saved application is not the DroidAlly control app. Save connection settings again.") }
-        return url
+        let host = try CompanionBrokerHostApplication.validate(path: canonical)
+        return URL(fileURLWithPath: host.path, isDirectory: true)
     }
 }

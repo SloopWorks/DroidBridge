@@ -33,6 +33,10 @@ final class LauncherController: NSWindowController, NSWindowDelegate, NSTableVie
     var refreshTask: Task<Void, Never>?
     private var wirelessReconnectTask: Task<Void, Never>?
     private var wirelessSelection: String?
+    private struct ManualRefresh {
+        let setupSerial: String?
+    }
+    private var pendingManualRefresh: ManualRefresh?
     var refreshing = false
     var quitting = false
     var pending: [SessionDescriptor] = []
@@ -351,15 +355,26 @@ final class LauncherController: NSWindowController, NSWindowDelegate, NSTableVie
         else {table.deselectAll(nil)}
         updateLauncherPresentation()
     }
-    @objc func refreshAction() { iconFailures.removeAll(); refresh() }
+    @objc func refreshAction() {
+        guard !quitting else { return }
+        iconFailures.removeAll()
+        let request = ManualRefresh(setupSerial: companion.windowController?.setupRefreshSerial)
+        if refreshing {
+            pendingManualRefresh = request
+        } else {
+            refreshDevices(forceApps: true, manual: request)
+        }
+    }
     func beginPolling() {
         guard !quitting else { return }
         startAppSessionMonitoring()
         timer = Timer.scheduledTimer(withTimeInterval: 4, repeats: true) { [weak self] _ in Task { @MainActor in self?.pollPhoneDisplayControls();self?.pollAudioControls();self?.refreshDevices() } }
-        refresh()
+        refreshDevices(forceApps: true)
     }
-    func refresh() { refreshDevices(forceApps: true) }
     func refreshDevices(forceApps: Bool = false) {
+        refreshDevices(forceApps: forceApps, manual: nil)
+    }
+    private func refreshDevices(forceApps: Bool, manual: ManualRefresh?) {
         guard !refreshing, !quitting else { return }; refreshing = true
         if CompanionQAScope.current == nil { scheduleManagedNameRepair() }
         sharedPreferences=(try? DroidAllyPreferences.load()) ?? DroidAllyPreferences(bulkWrapperOnboardingEnabled:false)
@@ -370,7 +385,16 @@ final class LauncherController: NSWindowController, NSWindowDelegate, NSTableVie
             if !sharedPreferences.bulkWrapperOnboardingEnabled && onboarding.isRunning { onboarding.cancel() }
         }
         refreshTask = Task {
-            defer { refreshing = false; refreshTask = nil;updateLauncherPresentation() }
+            defer {
+                refreshing = false
+                refreshTask = nil
+                let followUp = pendingManualRefresh
+                pendingManualRefresh = nil
+                if let followUp, !quitting, !Task.isCancelled {
+                    refreshDevices(forceApps: true, manual: followUp)
+                }
+                updateLauncherPresentation()
+            }
             do {
                 let recovered = isWrapper || CompanionQAScope.current != nil ? [] : await AndroidIconProvider.recoverAbandonedRequests(toolchain: toolchain)
                 if !recovered.isEmpty { iconRecoveryMessages = recovered }
@@ -428,6 +452,10 @@ final class LauncherController: NSWindowController, NSWindowDelegate, NSTableVie
                 }
                 wrapperReadinessChecks = checks
                 readySerials = ready
+                if !Task.isCancelled, !quitting, let serial = manual?.setupSerial,
+                   selectedDevice?.serial == serial, ready.contains(serial) {
+                    companion.windowController?.refreshSetupInstallState(for: serial)
+                }
                 if let observedAppAPI, !found.contains(observedAppAPI.device) || !ready.contains(observedAppAPI.device.serial) {
                     self.observedAppAPI = nil
                 }

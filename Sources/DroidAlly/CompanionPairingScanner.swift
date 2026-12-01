@@ -6,7 +6,10 @@ import DroidAllyCore
 
 private final class CompanionCameraDetector: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, @unchecked Sendable {
     private var lastScan = 0.0
-    var onCode: ((String) -> Void)?
+    private let onCode: @Sendable (String) -> Void
+
+    init(onCode: @escaping @Sendable (String) -> Void) { self.onCode = onCode }
+
     func captureOutput(_ output: AVCaptureOutput, didOutput sampleBuffer: CMSampleBuffer, from connection: AVCaptureConnection) {
         let now = ProcessInfo.processInfo.systemUptime
         guard now - lastScan > 0.3, let buffer = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
@@ -14,7 +17,7 @@ private final class CompanionCameraDetector: NSObject, AVCaptureVideoDataOutputS
         let request = VNDetectBarcodesRequest(); request.symbologies = [.qr]
         do {
             try VNImageRequestHandler(cvPixelBuffer: buffer).perform([request])
-            if let code = request.results?.compactMap(\.payloadStringValue).first { onCode?(code) }
+            if let code = request.results?.compactMap(\.payloadStringValue).first { onCode(code) }
         } catch { /* A damaged frame can be retried; content is never logged. */ }
     }
 }
@@ -24,55 +27,120 @@ private final class CompanionCameraDetector: NSObject, AVCaptureVideoDataOutputS
 private final class CompanionCameraCapture: @unchecked Sendable {
     let session = AVCaptureSession()
     private let queue = DispatchQueue(label: "DroidAlly.CompanionCamera")
-    private var configured = false
+    private let lock = NSLock()
+    private var intent: UUID?
+    private var videoOutput: AVCaptureVideoDataOutput?
+    private var detector: CompanionCameraDetector?
+
     func start(detector: CompanionCameraDetector, completion: @escaping @Sendable (Bool) -> Void) {
+        let ticket = UUID()
+        lock.withLock { intent = ticket }
         queue.async { [self] in
-            if !configured {
+            guard lock.withLock({ intent == ticket }) else { return }
+            if videoOutput == nil {
                 guard let camera = AVCaptureDevice.default(for: .video), let input = try? AVCaptureDeviceInput(device: camera), session.canAddInput(input) else { completion(false); return }
                 session.beginConfiguration(); session.sessionPreset = .medium; session.addInput(input)
                 let output = AVCaptureVideoDataOutput(); output.alwaysDiscardsLateVideoFrames = true
                 guard session.canAddOutput(output) else { session.removeInput(input); session.commitConfiguration(); completion(false); return }
-                output.setSampleBufferDelegate(detector, queue: queue); session.addOutput(output); session.commitConfiguration(); configured = true
+                session.addOutput(output)
+                session.commitConfiguration()
+                videoOutput = output
             }
+            guard lock.withLock({ intent == ticket }) else { return }
+            self.detector = detector
+            videoOutput?.setSampleBufferDelegate(detector, queue: queue)
             if !session.isRunning { session.startRunning() }
+            guard lock.withLock({ intent == ticket }) else { return }
             completion(session.isRunning)
         }
     }
-    func stop() { queue.async { [self] in if session.isRunning { session.stopRunning() } } }
+
+    func stop() {
+        lock.withLock { intent = nil }
+        queue.async { [self] in
+            videoOutput?.setSampleBufferDelegate(nil, queue: nil)
+            detector = nil
+            if session.isRunning { session.stopRunning() }
+        }
+    }
 }
 
 @MainActor final class CompanionPairingScanner: NSWindowController, NSWindowDelegate {
     private static let instructions = "Scan with Camera, import a QR image, or paste the complete current pairing link. Its server fingerprint authenticates the phone; pairing still requires phone approval."
+    private static let cameraDenied = "Camera access is off. Allow DroidAlly in System Settings → Privacy & Security → Camera, or import a QR image or paste the pairing link."
+    private static let cameraRestricted = "This Mac restricts camera access. Import a QR image or paste the pairing link."
+
+    struct Camera {
+        let session: AVCaptureSession?
+        let authorization: () -> AVAuthorizationStatus?
+        let requestAccess: (@escaping @Sendable (Bool) -> Void) -> Void
+        let start: (@escaping @Sendable (String) -> Void, @escaping @Sendable (Bool) -> Void) -> Void
+        let stop: () -> Void
+
+        static func live() -> Self {
+            let capture = CompanionCameraCapture()
+            return Self(session: capture.session, authorization: {
+                guard Bundle.main.object(forInfoDictionaryKey: "NSCameraUsageDescription") != nil else { return nil }
+                return AVCaptureDevice.authorizationStatus(for: .video)
+            }, requestAccess: { AVCaptureDevice.requestAccess(for: .video, completionHandler: $0) },
+            start: { onCode, completion in capture.start(detector: CompanionCameraDetector(onCode: onCode), completion: completion) },
+            stop: { capture.stop() })
+        }
+    }
+
+    typealias ChooseImage = (NSWindow, @escaping (URL?) -> Void) -> (() -> Void)
+    typealias ReadImage = (URL) async throws -> String
+
     let serial: String
-    private let camera = CompanionCameraCapture()
-    private let detector = CompanionCameraDetector()
+    private let camera: Camera
+    private let chooseImage: ChooseImage
+    private let readImage: ReadImage
     private let preview = NSView()
     private let status = NSTextField(wrappingLabelWithString: CompanionPairingScanner.instructions)
     private let code = NSSecureTextField(string: "")
     private let cameraButton = NSButton(title: "Scan with Camera", target: nil, action: nil)
-    private var previewAdded = false
+    private let imageButton = NSButton(title: "Import QR Image…", target: nil, action: nil)
+    private let useCodeButton = NSButton(title: "Use Pairing Link", target: nil, action: nil)
+    private var previewLayer: AVCaptureVideoPreviewLayer?
     private var finished = false
+    private var cameraIntent: UUID?
+    private var imageIntent: UUID?
+    private var dismissImage: (() -> Void)?
     private var imageTask: Task<Void, Never>?
     var onPairCode: ((CompanionPairCode) -> Void)?
     var connectionIssue: String? {
         didSet {
-            guard connectionIssue != oldValue else { return }
+            guard !finished, connectionIssue != oldValue else { return }
+            if connectionIssue != nil {
+                stopCamera()
+                cancelImage()
+            }
             status.stringValue = connectionIssue ?? Self.instructions
+            updateControlAvailability()
         }
     }
 
-    init(serial: String) {
+    convenience init(serial: String) {
+        self.init(serial: serial, camera: .live(), chooseImage: Self.openImagePanel, readImage: Self.decodeImage)
+    }
+
+    init(serial: String, camera: Camera, chooseImage: @escaping ChooseImage, readImage: @escaping ReadImage) {
         self.serial = serial
+        self.camera = camera
+        self.chooseImage = chooseImage
+        self.readImage = readImage
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 600, height: 540), styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
         window.title = "Pair Android Companion"; window.contentMinSize = NSSize(width: 480, height: 380); window.contentView = LauncherBackground(); window.center()
         super.init(window: window); window.delegate = self
         cameraButton.target = self; cameraButton.action = #selector(scanCamera)
-        let image = NSButton(title: "Import QR Image…", target: self, action: #selector(importImage))
-        let actions = NSStackView(views: [cameraButton, image]); actions.spacing = 8
+        imageButton.target = self
+        imageButton.action = #selector(importImage)
+        let actions = NSStackView(views: [cameraButton, imageButton]); actions.spacing = 8
         code.placeholderString = "Complete current pairing link from Android"; code.setAccessibilityLabel("Companion pairing link")
-        let useCode = NSButton(title: "Use Pairing Link", target: self, action: #selector(useManualCode))
-        code.target = self; code.action = #selector(useManualCode); code.nextKeyView = useCode
-        let manual = NSStackView(views: [code, useCode]); manual.spacing = 8
+        useCodeButton.target = self
+        useCodeButton.action = #selector(useManualCode)
+        code.target = self; code.action = #selector(useManualCode); code.nextKeyView = useCodeButton
+        let manual = NSStackView(views: [code, useCodeButton]); manual.spacing = 8
         preview.wantsLayer = true; preview.layer?.backgroundColor = NSColor.black.cgColor
         preview.heightAnchor.constraint(equalToConstant: 280).isActive = true
         preview.setAccessibilityLabel("QR camera preview")
@@ -85,67 +153,173 @@ private final class CompanionCameraCapture: @unchecked Sendable {
         if let view = window.contentView { NSLayoutConstraint.activate([scroll.leadingAnchor.constraint(equalTo: view.leadingAnchor), scroll.trailingAnchor.constraint(equalTo: view.trailingAnchor), scroll.topAnchor.constraint(equalTo: view.topAnchor), scroll.bottomAnchor.constraint(equalTo: view.bottomAnchor)]) }
         NSLayoutConstraint.activate([document.widthAnchor.constraint(equalTo: scroll.contentView.widthAnchor), content.leadingAnchor.constraint(equalTo: document.leadingAnchor, constant: 22), content.trailingAnchor.constraint(equalTo: document.trailingAnchor, constant: -22), content.topAnchor.constraint(equalTo: document.topAnchor, constant: 22), content.bottomAnchor.constraint(equalTo: document.bottomAnchor, constant: -22)])
         for child in content.arrangedSubviews { child.widthAnchor.constraint(equalTo: content.widthAnchor).isActive = true }
-        detector.onCode = { [weak self] value in Task { @MainActor in self?.accept(value) } }
+        updateControlAvailability()
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
     @objc private func useManualCode() {
-        guard connectionIssue == nil else { return }
-        let value = code.stringValue
-        code.stringValue = ""
-        accept(value)
+        accept(code.stringValue)
     }
     private func accept(_ text: String) {
         guard !finished else { return }
         if let connectionIssue { status.stringValue = connectionIssue; return }
         do {
             let value = try CompanionPairCode(text)
-            finished = true; imageTask?.cancel(); stopCamera(); code.stringValue = ""
-            onPairCode?(value); close()
+            finish()
+            onPairCode?(value)
+            close()
         } catch { status.stringValue = error.localizedDescription }
     }
     @objc private func scanCamera() {
-        guard !finished, connectionIssue == nil else { return }
-        guard Bundle.main.object(forInfoDictionaryKey: "NSCameraUsageDescription") != nil else {
-            status.stringValue = "Camera scanning is unavailable in this development build. Import an image or enter the code instead."; return
+        guard !finished, connectionIssue == nil, cameraIntent == nil, imageIntent == nil else { return }
+        guard let authorization = camera.authorization() else {
+            status.stringValue = "Camera scanning is unavailable in this development build. Import a QR image or paste the pairing link."
+            return
         }
-        switch AVCaptureDevice.authorizationStatus(for: .video) {
-        case .authorized: startCamera()
-        case .notDetermined:
-            AVCaptureDevice.requestAccess(for: .video) { [weak self] allowed in Task { @MainActor in
-                if allowed { self?.startCamera() } else { self?.status.stringValue = "Camera access was denied. Import a QR image or enter the code; you can change camera access in System Settings." }
-            } }
-        default: status.stringValue = "Camera access is unavailable. Import a QR image or enter the code instead."
+        switch authorization {
+        case .denied: status.stringValue = Self.cameraDenied
+        case .restricted: status.stringValue = Self.cameraRestricted
+        case .authorized, .notDetermined:
+            let intent = UUID()
+            cameraIntent = intent
+            updateControlAvailability()
+            if authorization == .authorized {
+                startCamera(intent: intent)
+            } else {
+                status.stringValue = "Waiting for camera permission…"
+                camera.requestAccess { [weak self] allowed in
+                    Task { @MainActor in
+                        guard let self, self.cameraIntent == intent else { return }
+                        if allowed {
+                            self.startCamera(intent: intent)
+                        } else {
+                            self.stopCamera()
+                            self.status.stringValue = self.camera.authorization() == .restricted ? Self.cameraRestricted : Self.cameraDenied
+                            self.updateControlAvailability()
+                        }
+                    }
+                }
+            }
+        @unknown default: status.stringValue = "Camera access is unavailable. Import a QR image or paste the pairing link."
         }
     }
-    private func startCamera() {
-        guard !finished else { return }
-        cameraButton.isEnabled = false
+    private func startCamera(intent: UUID) {
         status.stringValue = "Starting camera…"
-        camera.start(detector: detector) { [weak self] running in Task { @MainActor in
-            guard let self, !self.finished else { return }
-            guard running else { self.cameraButton.isEnabled = true; self.status.stringValue = "No usable camera was found. Import a QR image or enter the code."; return }
-            if !self.previewAdded {
-                let layer = AVCaptureVideoPreviewLayer(session: self.camera.session); layer.videoGravity = .resizeAspectFill; layer.frame = self.preview.bounds; layer.autoresizingMask = [.layerWidthSizable, .layerHeightSizable]; self.preview.layer?.addSublayer(layer); self.previewAdded = true
+        camera.start({ [weak self] value in
+            Task { @MainActor in
+                guard let self, self.cameraIntent == intent else { return }
+                self.accept(value)
             }
-            self.status.stringValue = self.connectionIssue ?? "Point the camera at the current pairing QR code on the phone. No camera image is stored or sent."
-        } }
+        }, { [weak self] running in
+            Task { @MainActor in
+                guard let self, self.cameraIntent == intent else { return }
+                guard running else {
+                    self.stopCamera()
+                    self.status.stringValue = "No usable camera was found. Import a QR image or paste the pairing link."
+                    self.updateControlAvailability()
+                    return
+                }
+                if let session = self.camera.session {
+                    let layer = AVCaptureVideoPreviewLayer(session: session)
+                    layer.videoGravity = .resizeAspectFill
+                    layer.frame = self.preview.bounds
+                    layer.autoresizingMask = [.layerWidthSizable, .layerHeightSizable]
+                    self.preview.layer?.addSublayer(layer)
+                    self.previewLayer = layer
+                }
+                self.status.stringValue = "Point the camera at the current pairing QR code on the phone. No camera image is stored or sent."
+            }
+        })
     }
-    private func stopCamera() { camera.stop() }
+
+    private func stopCamera() {
+        guard cameraIntent != nil else { return }
+        cameraIntent = nil
+        camera.stop()
+        previewLayer?.removeFromSuperlayer()
+        previewLayer = nil
+    }
+
     @objc private func importImage() {
-        guard !finished, connectionIssue == nil else { return }
-        let panel = NSOpenPanel(); panel.allowedContentTypes = [.png, .jpeg, .heic, .tiff]; panel.canChooseDirectories = false; panel.allowsMultipleSelection = false
-        guard let window else { return }
-        panel.beginSheetModal(for: window) { [weak self] result in
-            guard result == .OK, let url = panel.url, let self else { return }
-            self.imageTask?.cancel(); self.status.stringValue = "Reading QR image…"
-            self.imageTask = Task { [weak self] in
-                do {
-                    let text = try await Task.detached(priority: .userInitiated) { try CompanionQRImageReader.read(url) }.value
-                    guard !Task.isCancelled else { return }; self?.accept(text)
-                } catch { if !Task.isCancelled { self?.status.stringValue = error.localizedDescription } }
+        guard !finished, connectionIssue == nil, imageIntent == nil, let window else { return }
+        stopCamera()
+        status.stringValue = Self.instructions
+        let intent = UUID()
+        imageIntent = intent
+        updateControlAvailability()
+        let dismiss = chooseImage(window) { [weak self] url in self?.pickedImage(url, intent: intent) }
+        if imageIntent == intent, imageTask == nil { dismissImage = dismiss }
+    }
+
+    private func pickedImage(_ url: URL?, intent: UUID) {
+        guard imageIntent == intent else { return }
+        dismissImage = nil
+        guard let url else {
+            imageIntent = nil
+            updateControlAvailability()
+            return
+        }
+        status.stringValue = "Reading QR image…"
+        imageTask = Task { [weak self, readImage] in
+            let result: Result<String, Error>
+            do { result = .success(try await readImage(url)) }
+            catch { result = .failure(error) }
+            guard let self, !Task.isCancelled, self.imageIntent == intent else { return }
+            self.imageIntent = nil
+            self.imageTask = nil
+            self.updateControlAvailability()
+            switch result {
+            case .success(let code): self.accept(code)
+            case .failure(let error): self.status.stringValue = error.localizedDescription
             }
         }
     }
-    func windowWillClose(_ notification: Notification) { finished = true; imageTask?.cancel(); stopCamera(); code.stringValue = "" }
+
+    private static func openImagePanel(in window: NSWindow, onSelection: @escaping (URL?) -> Void) -> (() -> Void) {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.png, .jpeg, .heic, .tiff]
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = false
+        panel.beginSheetModal(for: window) { result in onSelection(result == .OK ? panel.url : nil) }
+        return { [weak window, weak panel] in
+            guard let window, let panel, panel.sheetParent === window else { return }
+            window.endSheet(panel, returnCode: .cancel)
+        }
+    }
+
+    private static func decodeImage(_ url: URL) async throws -> String {
+        let reader = Task.detached(priority: .userInitiated) { try CompanionQRImageReader.read(url) }
+        return try await withTaskCancellationHandler(operation: { try await reader.value }, onCancel: { reader.cancel() })
+    }
+
+    private func cancelImage() {
+        imageIntent = nil
+        imageTask?.cancel()
+        imageTask = nil
+        let dismiss = dismissImage
+        dismissImage = nil
+        dismiss?()
+    }
+
+    private func updateControlAvailability() {
+        let ready = !finished && connectionIssue == nil
+        cameraButton.isEnabled = ready && cameraIntent == nil && imageIntent == nil
+        imageButton.isEnabled = ready && imageIntent == nil
+        useCodeButton.isEnabled = ready
+        for button in [cameraButton, imageButton, useCodeButton] {
+            button.toolTip = connectionIssue
+            button.setAccessibilityHelp(connectionIssue)
+        }
+    }
+
+    private func finish() {
+        guard !finished else { return }
+        finished = true
+        stopCamera()
+        cancelImage()
+        code.stringValue = ""
+        updateControlAvailability()
+    }
+
+    func windowWillClose(_ notification: Notification) { finish() }
 }

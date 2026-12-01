@@ -3,6 +3,55 @@ import AppKit
 import Darwin
 import DroidAllyCore
 
+struct QuickOpenAdmission {
+    private var preferences: QuickOpenPreferences?
+    private var tracker = QuickOpenConnectionTracker()
+    private var retryDelay: TimeInterval = 2
+    private var retryAfter: TimeInterval = 0
+
+    mutating func observe(
+        preferences: QuickOpenPreferences,
+        devices: [AndroidDevice],
+        readySerials: Set<String>,
+        uptime: () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
+        handoff: () async throws -> Void
+    ) async throws {
+        if self.preferences != preferences {
+            self.preferences = preferences
+            tracker = QuickOpenConnectionTracker(serial: preferences.serial)
+            resetRetry()
+        }
+        guard preferences.enabled, let serial = preferences.serial else { return }
+        if !devices.contains(where: { $0.serial == serial && $0.state == "device" }) { resetRetry() }
+
+        // Release disconnected edges now, but commit a new edge only once
+        // Launch Services accepts the verified host or it is already running.
+        var candidate = tracker
+        guard candidate.observe(devices: devices, readySerials: readySerials) else {
+            tracker = candidate
+            return
+        }
+        guard uptime() >= retryAfter else { return }
+        do {
+            try Task.checkCancellation()
+            try await handoff()
+            tracker = candidate
+            resetRetry()
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            retryAfter = uptime() + retryDelay
+            retryDelay = min(30, retryDelay * 2)
+            throw error
+        }
+    }
+
+    private mutating func resetRetry() {
+        retryDelay = 2
+        retryAfter = 0
+    }
+}
+
 @main struct DroidAllyAvailabilityMain {
     private static let logLock = NSLock()
     static func appendBounded(data: Data, to url: URL) {
@@ -36,46 +85,54 @@ import DroidAllyCore
         let monitor = ManagedAvailabilityMonitor(toolchain: Toolchain(adb:adb), catalog: ManagedAppCatalog(paths:paths), preferencesURL:preferences)
         let once = args.contains("--once")
         let interval = min(60,max(2,Double(option("--interval") ?? "10") ?? 10))
-        let quickWorker = Task {
-            var connectionTracker = QuickOpenConnectionTracker()
-            var previousQuickPreferences: QuickOpenPreferences?
+        let quickOpenLog = option("--log").map { URL(fileURLWithPath: $0) }
+        let quickWorker = Task.detached(priority: .utility) {
+            var admission = QuickOpenAdmission()
             let quickPreferencesURL = preferences.deletingLastPathComponent().appendingPathComponent("quick-open.json")
             let tools = Toolchain(adb: adb)
 
             repeat {
                 do {
                     let preference = try QuickOpenPreferences.load(url: quickPreferencesURL)
-                    if preference != previousQuickPreferences {
-                        connectionTracker = QuickOpenConnectionTracker(serial: preference.serial)
-                        previousQuickPreferences = preference
-                    }
-                    if preference.enabled {
+                    var devices: [AndroidDevice] = []
+                    var ready = Set<String>()
+                    if preference.enabled, let serial = preference.serial {
                         let output = try await ProcessRunner.run(adb, arguments: ["devices", "-l"], environment: tools.environment, timeout: 3)
                         let discovered = AndroidDiscovery.parseDevices(output.output)
-                        let devices = CompanionQAScope.current?.filterDevices(discovered) ?? discovered
-                        var ready = Set<String>()
-                        for device in devices where device.state == "device" && (preference.serial == nil || preference.serial == device.serial) {
-                            if await DeviceReadiness.isReady(device: device, toolchain: tools, timeout: 1) { ready.insert(device.serial) }
-                        }
-                        if connectionTracker.observe(devices: devices, readySerials: ready) {
-                            guard let path = preference.hostBundlePath else { throw BridgeError.message("Save connection settings from the installed DroidAlly app before enabling automatic opening.") }
-                            let host = try QuickOpenHost.validate(path: path)
-                            let running = await MainActor.run {
-                                NSWorkspace.shared.runningApplications.contains { $0.bundleIdentifier == "com.sloopworks.droidally" && $0.bundleURL?.standardizedFileURL.path == host.standardizedFileURL.path && !$0.isTerminated }
-                            }
-                            if !running {
-                                var arguments = ["-n", "-a", host.path, "--args", "--quick-open"]
-                                if let scope = CompanionQAScope.current { arguments += ["--companion-qa-root", scope.root.path, "--serial", scope.serial] }
-                                try Task.checkCancellation()
-                                guard try QuickOpenPreferences.load(url: quickPreferencesURL) == preference else { throw CancellationError() }
-                                _ = try await ProcessRunner.run("/usr/bin/open", arguments: arguments, timeout: 5)
-                            }
+                        devices = CompanionQAScope.current?.filterDevices(discovered) ?? discovered
+                        if let device = devices.first(where: { $0.serial == serial && $0.state == "device" }),
+                           await DeviceReadiness.isReady(device: device, toolchain: tools, timeout: 1) {
+                            ready.insert(serial)
                         }
                     }
+                    try await admission.observe(preferences: preference, devices: devices, readySerials: ready) {
+                        func requireCurrentPreferences() throws {
+                            try Task.checkCancellation()
+                            guard try QuickOpenPreferences.load(url: quickPreferencesURL) == preference else { throw CancellationError() }
+                        }
+                        try requireCurrentPreferences()
+                        guard let path = preference.hostBundlePath else { throw BridgeError.message("Save connection settings from the installed DroidAlly app before enabling automatic opening.") }
+                        let host = try QuickOpenHost.validate(path: path)
+                        let runningURLs = await MainActor.run {
+                            NSWorkspace.shared.runningApplications.compactMap { application in
+                                application.bundleIdentifier == "com.sloopworks.droidally" && !application.isTerminated
+                                    ? application.bundleURL : nil
+                            }
+                        }
+                        let hostPath = host.resolvingSymlinksInPath().standardizedFileURL.path
+                        let running = runningURLs.contains { $0.resolvingSymlinksInPath().standardizedFileURL.path == hostPath }
+                        try requireCurrentPreferences()
+                        guard !running else { return }
+                        var arguments = ["-n", "-a", host.path, "--args", "--quick-open"]
+                        if let scope = CompanionQAScope.current { arguments += ["--companion-qa-root", scope.root.path, "--serial", scope.serial] }
+                        _ = try await ProcessRunner.run("/usr/bin/open", arguments: arguments, timeout: 5)
+                    }
+                } catch is CancellationError {
+                    // A superseded preference has no failure to report.
                 } catch {
                     let message = "Automatic opening unavailable: " + String(error.localizedDescription.prefix(350))
                     fputs(message + "\n", stderr)
-                    if let path = option("--log") { appendBounded(data: Data(message.utf8), to: URL(fileURLWithPath: path)) }
+                    if let quickOpenLog { appendBounded(data: Data(message.utf8), to: quickOpenLog) }
                 }
                 if once || Task.isCancelled { break }
                 // Independent from managed catalog publication and registration.
