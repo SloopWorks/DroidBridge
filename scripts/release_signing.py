@@ -39,7 +39,13 @@ def source_revision(root):
     return commit
 
 
-def configuration(environ=None):
+def validated_notary_profile(profile):
+    if not isinstance(profile, str) or not re.fullmatch(r'[A-Za-z0-9_.-]{1,128}', profile):
+        raise ValueError('Release signing needs a Keychain profile name in DROIDALLY_NOTARY_PROFILE')
+    return profile
+
+
+def configuration(environ=None, *, require_notary=True):
     env = os.environ if environ is None else environ
     mode = env.get('DROIDALLY_SIGNING_MODE', 'adhoc')
     if mode not in ('adhoc', 'developer-id'):
@@ -52,8 +58,8 @@ def configuration(environ=None):
             raise ValueError('Release signing needs a certificate SHA-1 fingerprint in DROIDALLY_SIGNING_IDENTITY')
         if team != RELEASE_TEAM_ID:
             raise ValueError(f'Release signing needs DROIDALLY_DEVELOPMENT_TEAM={RELEASE_TEAM_ID}')
-        if not re.fullmatch(r'[A-Za-z0-9_.-]{1,128}', profile):
-            raise ValueError('Release signing needs a Keychain profile name in DROIDALLY_NOTARY_PROFILE')
+        if require_notary:
+            validated_notary_profile(profile)
     return {'mode': mode, 'identity': identity.upper(), 'team': team, 'profile': profile}
 
 
@@ -75,7 +81,7 @@ def verify_signing_access(config):
         raise ValueError('Developer ID signing probe failed. ' + recovery) from None
 
 
-def preflight(config):
+def preflight(config, *, check_notary=True):
     if config['mode'] == 'adhoc':
         return
     try:
@@ -90,9 +96,15 @@ def preflight(config):
         raise ValueError('The selected Developer ID Application identity/private key is unavailable for the expected team. '
                          'Check the identity in the unlocked login Keychain and confirm DROIDALLY_SIGNING_IDENTITY matches its fingerprint.')
     verify_signing_access(config)
+    if check_notary:
+        verify_notary_access(config)
+
+
+def verify_notary_access(config):
     # Reads submission history only; detects missing/expired credentials before building.
+    profile = validated_notary_profile(config['profile'])
     try:
-        run(['/usr/bin/xcrun', 'notarytool', 'history', '--keychain-profile', config['profile'],
+        run(['/usr/bin/xcrun', 'notarytool', 'history', '--keychain-profile', profile,
              '--output-format', 'json'], timeout=45)
     except subprocess.TimeoutExpired:
         raise ValueError('Notarization history check timed out. Check network access to Apple’s notarization service and retry.') from None
@@ -217,6 +229,7 @@ def _write_notary_state(path, state):
 def notarize(archive, staple_target, evidence, config):
     if config['mode'] != 'developer-id':
         raise ValueError('Notarization requires explicit developer-id mode')
+    validated_notary_profile(config['profile'])
     archive = archive.resolve(strict=True)
     staple_target = staple_target.resolve(strict=True)
     evidence.mkdir(parents=True, exist_ok=True)
@@ -293,7 +306,8 @@ def _notarize_staged(archive, staple_target, evidence, state_path, config):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('operation', choices=['preflight', 'source-revision', 'sign', 'verify', 'prepare-adb', 'notarize'])
+    parser.add_argument('operation', choices=['preflight', 'preflight-signing', 'source-revision', 'sign', 'verify',
+                                              'prepare-adb', 'notarize'])
     parser.add_argument('--path', type=Path)
     parser.add_argument('--source', type=Path)
     parser.add_argument('--destination', type=Path)
@@ -302,11 +316,13 @@ def main():
     parser.add_argument('--disk-image', action='store_true')
     parser.add_argument('--entitlements', type=Path)
     args = parser.parse_args()
-    config = configuration()
-    if args.operation == 'preflight':
-        preflight(config)
+    config = configuration(require_notary=args.operation in ('preflight', 'notarize'))
+    if args.operation in ('preflight', 'preflight-signing'):
+        check_notary = args.operation == 'preflight'
+        preflight(config, check_notary=check_notary)
         if config['mode'] == 'developer-id':
-            print('Developer ID signed and verified a local probe. Apple submission history is accessible.')
+            suffix = ' Apple submission history is accessible.' if check_notary else ''
+            print('Developer ID signed and verified a local probe.' + suffix)
     elif args.operation == 'source-revision':
         print(source_revision(Path(__file__).resolve().parents[1]))
     elif args.operation == 'sign' and args.path:

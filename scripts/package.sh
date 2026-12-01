@@ -8,10 +8,13 @@ case "$PACKAGE_PYTHON" in /*) ;; *) PACKAGE_PYTHON="$PWD/$PACKAGE_PYTHON" ;; esa
 "$PACKAGE_PYTHON" -c 'import argparse, hashlib, json, os, pathlib, plistlib, re, secrets, shutil, stat, subprocess, sys, zipfile, zlib, xml.parsers.expat; print("Package Python:", sys.executable, sys.version.split()[0])'
 export PATH="$(dirname "$PACKAGE_PYTHON"):/opt/homebrew/bin:$PATH"
 cd "$(dirname "$0")/.."
+PREPARE_SIGNED=0
 if [[ $# -eq 2 && "$1" == --resume ]]; then
     exec "$PACKAGE_PYTHON" scripts/release_packaging.py --stage "$2" --resume
+elif [[ $# -eq 1 && "$1" == --prepare-signed ]]; then
+    PREPARE_SIGNED=1
 elif [[ $# -ne 0 ]]; then
-    echo 'Usage: scripts/package.sh [--resume /path/to/private/signing/stage]' >&2
+    echo 'Usage: scripts/package.sh [--prepare-signed | --resume /path/to/private/signing/stage]' >&2
     exit 2
 fi
 VERSION="${DROIDALLY_VERSION:-0.2.0}"
@@ -30,6 +33,10 @@ case "$RELEASE_LANE" in
         ;;
     *) echo 'Unsupported DROIDALLY_RELEASE_LANE' >&2; exit 1 ;;
 esac
+if [[ "$PREPARE_SIGNED" == 1 && "$SIGNING_MODE" != developer-id ]]; then
+    echo '--prepare-signed requires DROIDALLY_SIGNING_MODE=developer-id' >&2
+    exit 1
+fi
 USAGE_LANE="${DROIDALLY_USAGE_LANE:-off}"
 case "$USAGE_LANE" in
     off) ;;
@@ -94,7 +101,11 @@ COMPANION_APK="$BUILD_STAGE/companion-input.apk"
 APK_ARGS=(--apk "$COMPANION_APK" --build-tools "$SDK/build-tools/35.0.0")
 if [ "$SIGNING_MODE" = developer-id ]; then APK_ARGS+=(--require-approved); fi
 "$PACKAGE_PYTHON" scripts/release_artifacts.py verify-companion "${APK_ARGS[@]}" > "$EVIDENCE/companion-input.json"
-"$PACKAGE_PYTHON" scripts/release_signing.py preflight
+if [[ "$PREPARE_SIGNED" == 1 ]]; then
+    "$PACKAGE_PYTHON" scripts/release_signing.py preflight-signing
+else
+    "$PACKAGE_PYTHON" scripts/release_signing.py preflight
+fi
 if [ -z "${ADB_PATH:-}" ]; then
     ADB_RECIPE_ID=$(shasum -a 256 scripts/build-adb-runtime.py scripts/patches/android-tools-*.patch | shasum -a 256 | awk '{print $1}')
     scripts/build-adb-runtime.sh --work "$PWD/.build/adb-runtime-work-$ADB_RECIPE_ID"
@@ -261,5 +272,7 @@ if [ "$SIGNING_MODE" = developer-id ]; then
     # Staple the app before creating any final delivery archive.
     ditto -c -k --sequesterRsrc --keepParent "$APP" "$BUILD_STAGE/notarization.zip"
 fi
-exec "$PACKAGE_PYTHON" scripts/release_packaging.py --stage "$BUILD_STAGE" --output "$OUT" \
-    --version "$VERSION" --build "$BUILD_NUMBER" --adb "$ADB" --source-commit "$SOURCE_COMMIT"
+PACKAGE_ARGS=(--stage "$BUILD_STAGE" --output "$OUT" --version "$VERSION" --build "$BUILD_NUMBER"
+              --adb "$ADB" --source-commit "$SOURCE_COMMIT")
+if [[ "$PREPARE_SIGNED" == 1 ]]; then PACKAGE_ARGS+=(--prepare-signed); fi
+exec "$PACKAGE_PYTHON" scripts/release_packaging.py "${PACKAGE_ARGS[@]}"

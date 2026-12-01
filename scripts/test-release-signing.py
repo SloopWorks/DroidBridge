@@ -85,6 +85,24 @@ class ReleaseSigningTests(unittest.TestCase):
                     preflight(configuration(PREFLIGHT_CONFIG))
                 command.assert_called_once()
 
+    def test_signing_only_preflight_accepts_no_notary_profile_and_probes_the_identity(self):
+        signing = {key: value for key, value in PREFLIGHT_CONFIG.items() if key != 'DROIDALLY_NOTARY_PROFILE'}
+        with self.assertRaisesRegex(ValueError, 'DROIDALLY_NOTARY_PROFILE'):
+            configuration(signing)
+        result = StringIO()
+        with (patch.dict(os.environ, signing, clear=True),
+              patch('sys.argv', ['release_signing.py', 'preflight-signing']),
+              patch('release_signing.run', return_value=IDENTITY_LISTING) as commands,
+              patch('release_signing.verify_signing_access') as probe,
+              redirect_stdout(result)):
+            main()
+        commands.assert_called_once_with(['/usr/bin/security', 'find-identity', '-v', '-p', 'codesigning'])
+        probe.assert_called_once_with(configuration(signing, require_notary=False))
+        self.assertIn('Developer ID signed and verified a local probe', result.getvalue())
+        with self.assertRaisesRegex(ValueError, 'DROIDALLY_NOTARY_PROFILE'):
+            notarize(Path('/fixture/upload'), Path('/fixture/app'), Path('/fixture/evidence'),
+                     configuration(signing, require_notary=False))
+
     def test_profile_failure_explains_recovery_without_revealing_command_output(self):
         output = 'fixture private diagnostic text'
         failure = subprocess.CalledProcessError(1, ['/usr/bin/xcrun'], output=output)
@@ -353,6 +371,9 @@ class PackagingResumeTests(unittest.TestCase):
         self.resource = self.app / 'Contents' / 'Resources' / 'receipt.txt'
         self.resource.parent.mkdir()
         self.resource.write_bytes(b'original')
+        embedded = self.resource.parent / 'Companion' / 'DroidAllyCompanion.apk'
+        embedded.parent.mkdir()
+        embedded.write_bytes(b'DroidAllyCompanion.apk')
         normalize_app_permissions(self.app)
         self.app_upload = self.stage / 'notarization.zip'
         run(['/usr/bin/ditto', '-c', '-k', '--sequesterRsrc', '--keepParent', self.app, self.app_upload])
@@ -382,6 +403,38 @@ class PackagingResumeTests(unittest.TestCase):
         self.source_verifications += 1
         Path(argv[argv.index('--output') + 1]).write_text(json.dumps(self.verified_source))
         return ''
+
+    def test_prepare_signed_stops_at_a_verified_private_resume_checkpoint(self):
+        with (patch('release_packaging.source_revision', return_value=self.source),
+              patch('release_packaging.verify') as verify_app,
+              patch('release_packaging.notarize', side_effect=ValueError('fixture stopped')) as notary,
+              patch('release_packaging.create_dmg') as create_image,
+              patch('release_packaging.publish_cohort') as publish):
+            self.assertIsNone(finish(self.root, self.stage, self.inputs, {**self.config, 'profile': ''},
+                                     prepare_signed=True))
+            verify_app.assert_called_once_with(self.app, self.config['team'])
+            notary.assert_not_called()
+            create_image.assert_not_called()
+            publish.assert_not_called()
+            self.assertFalse(self.output.exists())
+            self.assertFalse(self.ticket.exists())
+            record = resume_inputs(self.stage, self.config)
+            self.assertEqual(record['app_upload_sha256'], digest(self.app_upload))
+            self.assertEqual(record['source_binding']['archive_sha256'], digest(self.source_archive))
+            with self.assertRaisesRegex(ValueError, 'fixture stopped'):
+                finish(self.root, self.stage, record, self.config, resuming=True)
+            notary.assert_called_once_with(self.app_upload, self.app, self.evidence, self.config)
+            self.assertEqual(self.source_verifications, 1)
+
+    def test_resume_rejects_change_to_the_standalone_companion_before_apple_submission(self):
+        with (patch('release_packaging.source_revision', return_value=self.source),
+              patch('release_packaging.verify'), patch('release_packaging.notarize') as notary):
+            finish(self.root, self.stage, self.inputs, self.config, prepare_signed=True)
+            apk = self.cohort / 'DroidAllyCompanion.apk'
+            apk.write_bytes(b'x' * apk.stat().st_size)
+            with self.assertRaisesRegex(ValueError, 'standalone companion APK differs'):
+                finish(self.root, self.stage, resume_inputs(self.stage, self.config), self.config, resuming=True)
+            notary.assert_not_called()
 
     def test_finish_reuses_submissions_and_continues_after_staple_interruption(self):
         app_id = '4024ead8-ab6c-4831-8ab9-6b22b4f4ae37'

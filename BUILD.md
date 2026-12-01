@@ -104,7 +104,16 @@ packager prints a resume command. If notarization or local verification
 is interrupted, keep that stage and rerun from the same source checkout with
 the same signing identity and a working notary profile.
 
+To prepare while the notary profile is pending, use the same release inputs
+and run `scripts/package.sh --prepare-signed` with `DROIDALLY_NOTARY_PROFILE`
+unset. The Developer ID key and secure timestamp service are still required.
+The command retains the verified signed
+app, the exact app upload ZIP, the companion APK and matching corresponding
+source in a private staging directory. It produces no delivery installer or
+public release manifest. Keep the stage in its original checkout.
+
 ```sh
+export DROIDALLY_NOTARY_PROFILE='<working local Keychain profile name>'
 scripts/package.sh --resume "/absolute/path/to/.build/droidally-package.…"
 ```
 

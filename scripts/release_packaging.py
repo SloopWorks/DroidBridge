@@ -15,7 +15,7 @@ import zipfile
 
 from release_artifacts import (APP_NAME, MAX_INSTALLER_BYTES, RELEASE_VERSION_PATTERN, app_inventory, application_payload,
                                inventory_digest, publish_cohort, validate_zip_layout)
-from release_signing import configuration, digest, notarize, run, sign, source_revision, verify
+from release_signing import configuration, digest, notarize, run, sign, source_revision, verify, verify_notary_access
 
 RECORD = 'resume-release.json'
 UPLOAD_RECOVERY = ('Restore the original signed app and notarization.zip in the retained stage, '
@@ -65,6 +65,14 @@ def verify_application_upload(app, archive, *, resuming):
     except (OSError, ValueError, RuntimeError, zipfile.BadZipFile) as error:
         raise ValueError(f'The staged app does not match the original notarization ZIP. {error} {UPLOAD_RECOVERY}') from None
     return payload
+
+
+def verify_staged_companion(cohort, app_payload):
+    standalone = cohort / 'DroidAllyCompanion.apk'
+    embedded = app_payload.get('Contents/Resources/Companion/DroidAllyCompanion.apk')
+    if (not embedded or embedded[0] != 'file' or standalone.is_symlink() or not standalone.is_file() or
+            standalone.stat().st_size != embedded[2] or digest(standalone) != embedded[3]):
+        raise ValueError('The staged standalone companion APK differs from the signed app payload.')
 
 
 def verify_source_binding(root, app, archive, receipt, commit, app_payload_sha256, *, expected, legacy):
@@ -141,7 +149,7 @@ def resume_inputs(stage, config):
     return record
 
 
-def finish(root, stage, inputs, config, *, resuming=False):
+def finish(root, stage, inputs, config, *, resuming=False, prepare_signed=False):
     version, build = inputs['version'], inputs['build']
     if not re.fullmatch(RELEASE_VERSION_PATTERN, version) or not re.fullmatch(r'[1-9][0-9]*', build):
         raise ValueError('Invalid package version or build.')
@@ -150,6 +158,10 @@ def finish(root, stage, inputs, config, *, resuming=False):
     evidence = cohort / f'release-evidence-{version}-{build}'
     app = cohort / APP_NAME
     developer = config['mode'] == 'developer-id'
+    if prepare_signed and (not developer or resuming):
+        raise ValueError('Private preparation requires a new Developer ID stage.')
+    if prepare_signed and output.resolve().is_relative_to(stage):
+        raise ValueError('Choose a release output outside the retained private stage.')
     source_binding = None
     try:
         info = plistlib.loads((app / 'Contents/Info.plist').read_bytes())
@@ -171,7 +183,8 @@ def finish(root, stage, inputs, config, *, resuming=False):
         expected_payload = verify_application_upload(app, upload, resuming=resuming)
         if application_upload_hash(upload) != upload_hash:
             raise ValueError(f'The staged app archive changed while being verified. {UPLOAD_RECOVERY}')
-        if resuming:
+        verify_staged_companion(cohort, expected_payload)
+        if resuming or prepare_signed:
             verify(app, config['team'])
         legacy = resuming and inputs['schema'] == 1
         source_archive = cohort / f'DroidAlly-{version}-corresponding-source.tar.gz'
@@ -182,6 +195,8 @@ def finish(root, stage, inputs, config, *, resuming=False):
         if not resuming or legacy:
             save_resume_record(stage, inputs, config, upload_hash, source_binding)
         print(f'Continue this candidate with scripts/package.sh --resume "{stage}"', flush=True)
+        if prepare_signed:
+            return None
         # The app ticket is carried into both of the final delivery archives.
         mask = os.umask(0o022)
         try:
@@ -236,7 +251,9 @@ def finish(root, stage, inputs, config, *, resuming=False):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--stage', required=True, type=Path)
-    parser.add_argument('--resume', action='store_true')
+    operation = parser.add_mutually_exclusive_group()
+    operation.add_argument('--resume', action='store_true')
+    operation.add_argument('--prepare-signed', action='store_true')
     parser.add_argument('--version')
     parser.add_argument('--build')
     parser.add_argument('--output', type=Path)
@@ -249,7 +266,7 @@ def main():
             or not stage.name.startswith('droidally-package.') or stage.stat().st_uid != os.getuid()
             or stage.stat().st_mode & 0o077):
         raise ValueError('Choose the original private DroidAlly staging directory printed by this checkout.')
-    config = configuration()
+    config = configuration(require_notary=not args.prepare_signed)
     with (stage / 'package.lock').open('ab') as lock:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -257,12 +274,16 @@ def main():
             raise ValueError('This candidate is already being packaged.') from None
         if args.resume:
             inputs = resume_inputs(stage, config)
+            verify_notary_access(config)
         else:
             if not all((args.version, args.build, args.output, args.adb)):
                 parser.error('Preparing a new stage requires version, build, output and ADB inputs.')
             inputs = dict(version=args.version, build=args.build, output=str(args.output.absolute()),
                           adb=args.adb, source_commit=args.source_commit)
-        published = finish(root, stage, inputs, config, resuming=args.resume)
+        published = finish(root, stage, inputs, config, resuming=args.resume, prepare_signed=args.prepare_signed)
+        if args.prepare_signed:
+            print(f'Prepared private Developer ID stage without notarization: {stage}')
+            return
         shutil.rmtree(stage)
     print(f'Packaged {published / APP_NAME} ({config["mode"]})')
 
