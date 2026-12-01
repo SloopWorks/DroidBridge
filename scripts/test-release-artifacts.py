@@ -229,6 +229,36 @@ class ReleaseArtifactTests(unittest.TestCase):
             publish_cohort(stage, output, 'developer-id', VERSION, '21')
         self.assertFalse(output.exists())
 
+    def test_signed_publication_resume_preserves_the_verified_package_and_first_logs(self):
+        stage = self.make_cohort('signed', '23', 'developer-id')
+        output = self.root / 'output'
+        evidence = Path(f'release-evidence-{VERSION}-23')
+        logs = [evidence / name for name in ('gatekeeper.log', 'notarization.zip.stapler.log', f'{DMG}.notary.log')]
+        for log in logs:
+            (stage / log).write_text('Original accepted output\n')
+        destination = publish_cohort(stage, output, 'developer-id', VERSION, '23')
+        for log in logs:
+            (stage / log).write_text('Regenerated verification output with different wording\n')
+        self.assertEqual(publish_cohort(stage, output, 'developer-id', VERSION, '23', resume=True), destination)
+        for log in logs:
+            self.assertEqual((destination / log).read_text(), 'Original accepted output\n')
+
+        for name in (Path(DMG), evidence / 'archive-verification.json', evidence / 'companion-input.json'):
+            with self.subTest(published_path=name):
+                file = destination / name
+                original = file.read_bytes()
+                file.write_bytes(b'changed verified data')
+                try:
+                    with self.assertRaisesRegex(ValueError, 'published package.*differs'):
+                        publish_cohort(stage, output, 'developer-id', VERSION, '23', resume=True)
+                    self.assertEqual(file.read_bytes(), b'changed verified data')
+                finally:
+                    file.write_bytes(original)
+
+        (destination / logs[0]).unlink()
+        with self.assertRaisesRegex(ValueError, 'published package.*differs'):
+            publish_cohort(stage, output, 'developer-id', VERSION, '23', resume=True)
+
     def test_flat_adhoc_swap_retains_whole_previous_candidate_and_protects_other_files(self):
         output = self.root / 'qa'
         output.mkdir()

@@ -439,24 +439,36 @@ public final class BridgeSession {
         }
     }
     private func startNative(token: UUID) async throws {
+        reportStartupProgress(descriptor.configuration.mirrorDeviceScreen ? "Preparing device screen…" : "Preparing app display…")
+        try Task.checkCancellation()
+        try check(token)
         let scid = String(format:"%08x",UInt32.random(in:1...0x7fffffff))
         let receipt = SessionReceipt(ownerPID:getpid(),serial:descriptor.device.serial,scid:scid)
-        let localReceipt = try receipt.save(); receiptURL = localReceipt
-        let remote = receipt.remote; remotePath = remote
+        let localReceipt = try receipt.save()
+        let remote = receipt.remote
+        var stagingAlias = canonicalAliasLease
         var localForward: String?
+        var forwardRequested = false
+        var adopted = false
         do {
-        reportStartupProgress(descriptor.configuration.mirrorDeviceScreen ? "Preparing device screen…" : "Preparing app display…")
         // Finish an already-started remote write or forward allocation before
         // handling caller cancellation. Cleanup needs the exact allocated port.
         _ = try await Task { try await adb(["push", toolchain.server, remote]) }.value
         try Task.checkCancellation()
         try check(token)
+        forwardRequested = true
         let result = try await Task { try await adb(["forward", "tcp:0", "localabstract:scrcpy_\(scid)"]) }.value
         guard let port = UInt16(result.output.trimmingCharacters(in:.whitespacesAndNewlines)), port > 0 else { throw BridgeError.message("ADB did not allocate a video port") }
         localForward = "tcp:\(port)"
         try Task.checkCancellation()
         try check(token)
+        // Transfer all staged resources together. Once adopted, end() is their
+        // sole cleanup owner and may wait for a live native input drain.
+        receiptURL = localReceipt
+        remotePath = remote
         forward = localForward
+        adopted = true
+        stagingAlias = nil
         appendEvent(["event": "native_resources", "scid": scid, "forward": "tcp:\(port)"])
         let c = descriptor.configuration
         var arguments = ["-s",descriptor.device.serial,"shell","CLASSPATH=\(remote)","app_process","/","com.genymobile.scrcpy.Server","5.0.1","scid=\(scid)","tunnel_forward=true","audio=false","control=true","video_codec=h264","max_fps=\(c.maximumFramesPerSecond)","video_bit_rate=6000000","clipboard_autosync=false","power_on=false","cleanup=true"]
@@ -508,9 +520,12 @@ public final class BridgeSession {
         if readiness == .sleeping { throw SessionConnectionError.sleeping }
         throw BridgeError.message("Android did not produce a decoded video frame within 15 seconds (\(transport.startupDiagnostic))")
         } catch {
-            // Cleanup belongs to this start attempt, even if stop() fenced it
-            // while ADB was still staging bytes or allocating a forward.
-            cleanup(forward:localForward,remote:remote,receipt:localReceipt)
+            if !adopted {
+                // An allocated forward with an unknown port can only be
+                // identified later by the socket name in its recovery receipt.
+                let cleanupReceipt = forwardRequested && localForward == nil ? nil : localReceipt
+                cleanup(forward:localForward,remote:remote,receipt:cleanupReceipt,aliasLease:stagingAlias)
+            }
             throw error
         }
     }
@@ -616,7 +631,7 @@ public final class BridgeSession {
         let cleanupProcess = process
         process = nil; try? logHandle?.close(); logHandle = nil
         let cleanupForward = forward; let cleanupRemote = remotePath
-        let cleanupReceipt = startupInFlight == 0 ? receiptURL : nil
+        let cleanupReceipt = receiptURL
         forward = nil; remotePath = nil; receiptURL = nil
         cleanup(forward: cleanupForward, remote: cleanupRemote, receipt: cleanupReceipt,
                 process: cleanupProcess, portLease: portLease, aliasLease: aliasLease, inputDrain: inputDrain)

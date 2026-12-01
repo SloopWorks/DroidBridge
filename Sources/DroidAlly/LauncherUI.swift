@@ -78,6 +78,21 @@ import DroidAllyStreaming
     private var selectingNavigation = false
     private var presentedFavorites = Set<String>()
     private var localSessionsHeight: NSLayoutConstraint?
+    private enum SessionCardKey: Hashable {
+        case local(UUID)
+        case launched(DesktopAppProcess)
+    }
+    private enum SessionCardContent: Equatable {
+        case local(ObjectIdentifier, LauncherSessionPresentation)
+        case launched(String, AndroidApplication, AndroidDevice, BackendKind)
+    }
+    private struct RenderedSessionCard {
+        let content: SessionCardContent
+        let showIdentity: Bool
+        let view: NSView
+    }
+    private var sessionCards: [SessionCardKey: RenderedSessionCard] = [:]
+    private lazy var emptySessionCard = Self.sessionEmptyLabel()
     private(set) var currentSection: DesktopWorkspaceSection = .apps
     private let sidebarSections = DesktopWorkspaceSection.primary
 
@@ -179,11 +194,21 @@ import DroidAllyStreaming
         selectedIcon.imageScaling = .scaleProportionallyUpOrDown;selectedIcon.widthAnchor.constraint(equalToConstant:36).isActive=true;selectedIcon.heightAnchor.constraint(equalToConstant:36).isActive=true
         selectedName.font = .systemFont(ofSize:13,weight:.semibold);selectedName.lineBreakMode = .byTruncatingTail
         selectedPackage.font = .systemFont(ofSize:11);selectedPackage.textColor = .secondaryLabelColor;selectedPackage.lineBreakMode = .byTruncatingMiddle
-        let selectionLabels=Self.column([selectedName,selectedPackage],spacing:3)
-        for v in [selectedName,selectedPackage,selectionLabels] {v.setContentCompressionResistancePriority(.defaultLow,for:.horizontal)}
+        let selectionLabels = Self.column([selectedName, selectedPackage], spacing: 3)
+        for view in [selectedName, selectedPackage, selectionLabels] {
+            view.setContentHuggingPriority(.defaultLow, for: .horizontal)
+            view.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        }
         launch.bezelStyle = .rounded;launch.controlSize = .large;launch.bezelColor = .controlAccentColor;launch.target=c;launch.action=#selector(c.launchAction);launch.setAccessibilityLabel("Launch App");launch.toolTip="Double-click an application, or press Return in the app list or search field."
         create.bezelStyle = .rounded;create.target=c;create.action=#selector(c.createWrapper)
-        let selectedRow=NSStackView(views:[selectedIcon,selectionLabels,launch,create]);selectedRow.spacing=12;selectedRow.alignment = .centerY
+        for button in [launch, create] {
+            button.setContentHuggingPriority(.defaultHigh, for: .horizontal)
+            button.setContentCompressionResistancePriority(.defaultHigh, for: .horizontal)
+        }
+        let selectedRow = NSStackView(views: [selectedIcon, selectionLabels, launch, create])
+        selectedRow.distribution = .fill
+        selectedRow.spacing = 12
+        selectedRow.alignment = .centerY
         let selectedCard=Self.card(Self.column([selectedRow, createStatus], spacing: 6))
         selectedCard.identifier=NSUserInterfaceItemIdentifier("launcher.app-actions")
 
@@ -384,7 +409,13 @@ import DroidAllyStreaming
             selectedName.stringValue=app.name;selectedPackage.stringValue=app.packageName
             selectedName.toolTip=app.name;selectedPackage.toolTip=app.packageName
             selectedIcon.image=c.icons[c.iconKey(device,app)] ?? NSImage(systemSymbolName:"app",accessibilityDescription:nil)
-        } else {selectedName.stringValue="Select an app";selectedPackage.stringValue="Open it in its own Mac app window.";selectedIcon.image=NSImage(systemSymbolName:"app",accessibilityDescription:nil)}
+        } else {
+            selectedName.stringValue = "Select an app"
+            selectedPackage.stringValue = "Open it in its own Mac app window."
+            selectedName.toolTip = nil
+            selectedPackage.toolTip = nil
+            selectedIcon.image = NSImage(systemSymbolName: "app", accessibilityDescription: nil)
+        }
         empty.isHidden = !c.filtered.isEmpty
         appsScroll.isHidden=c.filtered.isEmpty
         if c.filtered.isEmpty {
@@ -441,6 +472,74 @@ import DroidAllyStreaming
         sessionJournalRecovery.isHidden = message == nil
         retrySessionJournal.isEnabled = controller.canRetrySessionJournal
     }
+    func updateSessionCards(_ sessions: [BridgeSession], launchedApps: [LaunchedDesktopApp]) {
+        guard let controller else { return }
+        let appNames = sessions.map { $0.descriptor.application.name } + launchedApps.map(\.app.name)
+        var seenNames = Set<String>()
+        var sharedNames = Set<String>()
+        for name in appNames where !seenNames.insert(name).inserted { sharedNames.insert(name) }
+
+        var cards: [SessionCardKey: RenderedSessionCard] = [:]
+        var ordered: [NSView] = []
+        @MainActor func append(_ key: SessionCardKey, content: SessionCardContent, name: String,
+                               build: (Bool) -> NSView) {
+            let showIdentity = sharedNames.contains(name)
+            let rendered: RenderedSessionCard
+            if let old = sessionCards[key], old.content == content, old.showIdentity == showIdentity {
+                rendered = old
+            } else {
+                rendered = RenderedSessionCard(content: content, showIdentity: showIdentity, view: build(showIdentity))
+            }
+            cards[key] = rendered
+            ordered.append(rendered.view)
+        }
+        let sorted = sessions.sorted { lhs, rhs in
+            let comparison = lhs.descriptor.application.name.localizedStandardCompare(rhs.descriptor.application.name)
+            if comparison == .orderedSame { return lhs.descriptor.id.uuidString < rhs.descriptor.id.uuidString }
+            return comparison == .orderedAscending
+        }
+        for session in sorted {
+            let presentation = LauncherSessionPresentation(controller: controller, session: session)
+            append(.local(presentation.id), content: .local(ObjectIdentifier(session), presentation), name: presentation.name) {
+                Self.sessionCard(controller: controller, session: session, presentation: presentation, showIdentity: $0)
+            }
+        }
+        for app in launchedApps {
+            append(.launched(app.process), content: .launched(app.presentation, app.app, app.device, app.actualBackend), name: app.app.name) {
+                Self.launchedAppCard(controller: controller, app: app, showIdentity: $0)
+            }
+        }
+        sessionCards = cards
+        reconcileSessionCards(ordered.isEmpty ? [emptySessionCard] : ordered, in: controller.sessionList)
+    }
+
+    private func reconcileSessionCards(_ ordered: [NSView], in stack: NSStackView) {
+        let current = stack.arrangedSubviews
+        guard !current.elementsEqual(ordered, by: { $0 === $1 }) else { return }
+        let window = stack.window
+        let focused = window?.firstResponder as? NSView
+        let retained = Set(ordered.map(ObjectIdentifier.init))
+        for view in current where !retained.contains(ObjectIdentifier(view)) {
+            stack.removeArrangedSubview(view)
+            view.removeFromSuperview()
+        }
+        var arranged = stack.arrangedSubviews
+        for (index, view) in ordered.enumerated() {
+            if arranged.indices.contains(index), arranged[index] === view { continue }
+            if let previous = arranged.firstIndex(where: { $0 === view }) {
+                stack.removeArrangedSubview(view)
+                arranged.remove(at: previous)
+            }
+            let needsWidthConstraint = view.superview !== stack
+            stack.insertArrangedSubview(view, at: index)
+            arranged.insert(view, at: index)
+            if needsWidthConstraint { view.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true }
+        }
+        if let window, let focused, focused.window === window, focused.isDescendant(of: stack), window.firstResponder !== focused {
+            window.makeFirstResponder(focused)
+        }
+    }
+
     static func sessionEmptyLabel()->NSView {
         let label=Self.label("No active sessions. Launch an app to open its own Mac window.",size:12,secondary:true)
         return label
@@ -454,14 +553,15 @@ import DroidAllyStreaming
         identityLabel.toolTip = identifiers
         return (identityLabel, "\(app.name), \(app.packageName), \(device.serial), \(backend)")
     }
-    static func sessionCard(controller c:LauncherController,id:UUID,session:BridgeSession,showIdentity:Bool)->NSView {
-        let descriptor=session.descriptor
-        let presentation = LauncherSessionPresentation(controller: c, session: session)
+    private static func sessionCard(controller c: LauncherController, session: BridgeSession,
+                                    presentation: LauncherSessionPresentation, showIdentity: Bool) -> NSView {
+        let descriptor = session.descriptor
+        let id = presentation.id
         let name=label(descriptor.application.name,size:13,weight:.semibold);name.maximumNumberOfLines=1;name.lineBreakMode = .byTruncatingTail;name.toolTip=descriptor.application.name
         let state=presentation.state
         let stateLabel=label(state.capitalized,size:11,weight:.medium,secondary:true);stateLabel.setContentCompressionResistancePriority(.required,for:.horizontal)
         if state == "disconnected" {stateLabel.stringValue = "Waiting to reconnect"}
-        if let display = session.appMovedToDisplay {stateLabel.stringValue = display == 0 ? "On phone" : "On another display"}
+        if let display = presentation.movedToDisplay {stateLabel.stringValue = display == 0 ? "On phone" : "On another display"}
         if state == "running" {stateLabel.textColor = .systemGreen} else if state == "failed" || state == "disconnected" {stateLabel.textColor = .systemOrange}
         let top=NSStackView(views:[name,stateLabel]);top.spacing=12
         let backend = descriptor.configuration.backend == .native ? "Native AppKit" : "scrcpy"
@@ -470,11 +570,11 @@ import DroidAllyStreaming
         let focus=ClosureButton(title:"Focus") { [weak c] in c?.focusSession(id) }
         focus.isEnabled=presentation.focus
         var controls=[focus]
-        if session.appMovedToDisplay != nil {
+        if presentation.movedToDisplay != nil {
             let move = ClosureButton(title: "Move to Mac") { [weak c] in c?.retry(id) }
             move.isEnabled = presentation.retry
             controls.append(move)
-        } else if session.state == .failed || session.state == .stopped || state == "disconnected" {
+        } else if presentation.showsRetryActions {
             let retry = ClosureButton(title: "Retry") { [weak c] in c?.retry(id) }
             let fallback: BackendKind = descriptor.configuration.backend == .native ? .scrcpy : .native
             let switchBackend = ClosureButton(title: fallback == .scrcpy ? "Try scrcpy" : "Try Native") { [weak c] in c?.retry(id, backend: fallback) }
@@ -582,6 +682,8 @@ import DroidAllyStreaming
 struct LauncherSessionPresentation:Equatable {
     let id:UUID,name:String,device:String,backend:String,state:String,error:String?,progress:String?
     let retry:Bool,focus:Bool
+    let movedToDisplay: Int32?
+    let showsRetryActions: Bool
     @MainActor init(controller:LauncherController,session:BridgeSession) {
         let descriptor=session.descriptor
         id=descriptor.id;name=descriptor.application.name;device=descriptor.device.model;backend=descriptor.configuration.backend.rawValue
@@ -592,7 +694,9 @@ struct LauncherSessionPresentation:Equatable {
         else if state == "starting", descriptor.configuration.backend == .scrcpy, controller.hosts[id] == nil { progress = session.startupProgress }
         else { progress = nil }
         retry = controller.canRetrySession(session)
-        if descriptor.configuration.backend == .native || session.appMovedToDisplay != nil {
+        movedToDisplay = session.appMovedToDisplay
+        showsRetryActions = session.state == .failed || session.state == .stopped || state == "disconnected"
+        if descriptor.configuration.backend == .native || movedToDisplay != nil {
             focus = controller.hosts[id] != nil && session.state != .stopping
         } else {
             focus = session.externalApplicationPID != nil

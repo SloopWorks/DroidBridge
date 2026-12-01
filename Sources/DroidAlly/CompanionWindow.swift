@@ -64,6 +64,7 @@ struct CompanionAppPresentation {
     }
 
     private static let companionPackage = "com.sloopworks.droidally"
+    private static let installCompanionInMain = "Open the main DroidAlly app on your Mac. In Devices, select this phone, then choose Install / Update Android Companion."
     private static let minimumCompanionAPI = 33
     private let adapter: CompanionDesktopAdapter
     private let embedded: Bool
@@ -139,6 +140,8 @@ struct CompanionAppPresentation {
     private var sessionStopControls: [SessionStopControl] = []
     private var sessionStopActionToken: UUID?
     private let pendingPairings = NSStackView()
+    private var savedPairingPickerRow: NSStackView?
+    private var savedPairingActions: NSStackView?
     private let hostRegistration = NSTextField(wrappingLabelWithString: "")
     private lazy var retryHostButton = button("Retry Mac Launch Registration") { [weak self] in
         guard let self else { return }
@@ -625,18 +628,29 @@ struct CompanionAppPresentation {
             row([.install, .open, .pair].compactMap { alternativeSetupButtons[$0] }),
             row([.checkSavedPairing, .wifi].compactMap { alternativeSetupButtons[$0] })
         ]
-        let content = column([
+        let pairingActions = row([refreshTrustsButton, disconnectCompanionButton, forgetPairingButton])
+        savedPairingActions = pairingActions
+        var views: [NSView] = [
             setupHeading, setupInstructions, adbDevices, row(embedded ? [primarySetupButton, progress] : [primarySetupButton]), pendingPairings
-        ] + alternativeSetupRows + [separator,
-            label("Saved Pairings", heading: true)
-        ] + (embedded ? [row([label("Manage pairing"), phones])] : []) + [
-            trustInstructions, row([refreshTrustsButton, disconnectCompanionButton, forgetPairingButton]), trusts,
+        ]
+        views.append(contentsOf: alternativeSetupRows)
+        views.append(contentsOf: [separator, label("Saved Pairings", heading: true)])
+        if embedded {
+            let pickerRow = row([label("Manage pairing"), phones])
+            savedPairingPickerRow = pickerRow
+            views.append(pickerRow)
+        }
+        views.append(contentsOf: [
+            trustInstructions, pairingActions, trusts,
             registrationSeparator, label("Launch from Android", heading: true), hostRegistration, row([retryHostButton])
         ])
-        page("Connection", content)
+        page("Connection", column(views))
     }
     private func setupPresentation() -> (heading: String, instructions: String, primary: SetupAction?, alternatives: Set<SetupAction>) {
-        let network: Set<SetupAction> = adapter.launcher?.isWrapper == false ? [.wifi] : []
+        let mainApp = adapter.launcher?.isWrapper == false
+        let network: Set<SetupAction> = mainApp ? [.wifi] : []
+        let install: Set<SetupAction> = mainApp ? [.install] : []
+        let installGuidance = mainApp ? "" : " " + Self.installCompanionInMain
         if let issue = setupDiscoveryIssue {
             return ("Couldn’t check Android devices", issue, .refreshDevices, network)
         }
@@ -666,7 +680,7 @@ struct CompanionAppPresentation {
         }
         let saved = adapter.device(for: device.serial)
         if saved?.paired == true, saved?.connected == true {
-            return ("\(device.model) is connected", "Browse Android apps. The companion also enables Handoff, notifications, and launch requests from the phone.", .browseApps, network.union([.open, .install]))
+            return ("\(device.model) is connected", "Browse Android apps. The companion also enables Handoff, notifications, and launch requests from the phone." + installGuidance, .browseApps, network.union(install).union([.open]))
         }
         if adapter.pendingPairings.contains(where: { $0.serial == device.serial }) {
             return ("Finish the approved pairing", "Android already approved this Mac. Use Finish Approved Pairing below to complete setup.", nil, network)
@@ -675,6 +689,9 @@ struct CompanionAppPresentation {
         case .unchecked, .checking:
             return ("Checking for the Android companion", "You can launch apps in Apps once Android is ready. Pairing adds Handoff and notification sharing.", nil, network)
         case .missing:
+            if !mainApp {
+                return ("Install the Android companion", Self.installCompanionInMain + " You can already launch Android apps from Apps.", nil, network)
+            }
             return ("Install the Android companion", "Install DroidAlly on \(device.model) for Handoff and notification sharing. You can already launch Android apps from Apps.", .install, network)
         case .installed, .opened, .unknown: break
         }
@@ -682,17 +699,18 @@ struct CompanionAppPresentation {
             if let error = saved.error, ["re_pair_required", "credential_unavailable", "trust_changed", "identity_mismatch", "server_pin_mismatch"].contains(error) {
                 return ("This pairing needs repair", "Under Saved Pairings choose \(saved.name), then choose Forget Pairing on This Mac. Remove this Mac from Trusted Macs on Android, then pair again.", nil, network.union([.open]))
             }
-            return ("Reconnect the Android companion", "Open DroidAlly on \(device.model) and tap Start connection service if it’s shown. Then choose Connect Companion to use the saved pairing.", .reconnect, network.union([.install, .open]))
+            return ("Reconnect the Android companion", "Open DroidAlly on \(device.model) and tap Start connection service if it’s shown. Then choose Connect Companion to use the saved pairing." + installGuidance, .reconnect, network.union(install).union([.open]))
         }
         let savedElsewhere: Set<SetupAction> = adapter.devices.contains(where: \.paired) ? [.checkSavedPairing] : []
-        let alternatives = network.union(savedElsewhere).union([.install])
+        let alternatives = network.union(savedElsewhere).union(install)
         if companionInstallation == .opened {
-            return ("Pair this Mac", "In DroidAlly on \(device.model), tap Start connection service if shown, then Pair a new Mac. Choose Pair Companion here to use the QR code or pairing link.", .pair, alternatives.union([.open]))
+            return ("Pair this Mac", "In DroidAlly on \(device.model), tap Start connection service if shown, then Pair a new Mac. Choose Pair Companion here to use the QR code or pairing link." + installGuidance, .pair, alternatives.union([.open]))
         }
+        let check = mainApp ? "Try Open Android Companion to check, or choose Install / Update Android Companion." : "Try Open Android Companion to check."
         let instructions = companionInstallation == .unknown
-            ? "The Mac couldn’t check whether DroidAlly is installed. Try Open Android Companion to check, or choose Install / Update Android Companion. If a pairing code is already displayed on Android, choose Pair Companion."
+            ? "The Mac couldn’t check whether DroidAlly is installed. \(check) If a pairing code is already displayed on Android, choose Pair Companion."
             : "Open DroidAlly on \(device.model), then tap Start connection service and Pair a new Mac. If a pairing code is already displayed, choose Pair Companion."
-        return ("Open DroidAlly on Android", instructions, .open, alternatives.union([.pair]))
+        return ("Open DroidAlly on Android", instructions + installGuidance, .open, alternatives.union([.pair]))
     }
     private func renderDeviceSetup(idle: Bool) {
         let state = setupPresentation()
@@ -711,8 +729,11 @@ struct CompanionAppPresentation {
         let isPaired = phone?.paired == true
         let brokerIssue = adapter.brokerUnavailableMessage
         let isConnected = isPaired && phone?.connected == true && brokerIssue == nil
+        let hasSavedPairings = adapter.devices.contains(where: \.paired)
         adbDevices.isEnabled = setupDiscoveryIssue == nil && adbDevices.numberOfItems > 0
-        phones.isEnabled = idle && phones.numberOfItems > 0
+        phones.isEnabled = idle && (embedded ? hasSavedPairings : phones.numberOfItems > 0)
+        savedPairingPickerRow?.isHidden = !hasSavedPairings
+        savedPairingActions?.isHidden = embedded && !isPaired
         refreshTrustsButton.isEnabled = idle && isConnected
         disconnectCompanionButton.isEnabled = idle && isConnected
         forgetPairingButton.isEnabled = idle && isPaired && brokerIssue == nil
@@ -720,9 +741,11 @@ struct CompanionAppPresentation {
         retryHostButton.title = setup ? "Retry Local Service Setup" : "Retry Mac Launch Registration"
         retryHostButton.isEnabled = idle && (setup ? adapter.canRetryBrokerSetup :
             adapter.launcher?.isWrapper == false && Bundle.main.bundleURL.pathExtension == "app" && brokerIssue == nil)
-        trusts.isHidden = brokerIssue != nil
+        trusts.isHidden = brokerIssue != nil || (embedded && !isPaired)
+        let choosePairing = "Choose a saved pairing to manage it. Device setup uses the phone selected in the toolbar."
+        let emptyPairings = "No saved pairings. Pair an Android device to review or forget its pairing here."
         let trustMessage = brokerIssue ?? phone.map { saved in
-            if !saved.paired { return "Choose a saved pairing to manage it." }
+            if !saved.paired { return hasSavedPairings ? choosePairing : emptyPairings }
             if saved.connected { return "\(saved.name) is connected. Refresh Trusted Macs to review phone access." }
             if let serial, saved.aliases.contains(serial) {
                 if let issue = setupDiscoveryIssue {
@@ -733,7 +756,7 @@ struct CompanionAppPresentation {
                 }
             }
             return "\(saved.name) is offline. Select it in the toolbar and connect its companion to review Trusted Macs. You can forget this Mac’s saved pairing while the phone is offline."
-        } ?? (phones.numberOfItems == 0 ? "Paired phones will appear here." : "Choose a saved pairing to manage it. Device setup continues to use the phone selected in the toolbar.")
+        } ?? (hasSavedPairings ? choosePairing : emptyPairings)
         if trustInstructions.stringValue != trustMessage { trustInstructions.stringValue = trustMessage }
     }
     private func performSetupAction(_ action: SetupAction) {
@@ -932,10 +955,17 @@ struct CompanionAppPresentation {
             "macOS couldn’t open Official Releases. Copy this address into your browser.\n\(url.absoluteString)")
     }
 
-    private func replaceDeviceChoices(in picker: NSPopUpButton, with choices: [(name: String, state: String, serial: String, id: String)]) {
+    private func replaceDeviceChoices(in picker: NSPopUpButton, with choices: [(name: String, state: String, serial: String, id: String)],
+                                      placeholder: String? = nil) {
         let names = Dictionary(grouping: choices, by: \.name)
         let serials = Dictionary(grouping: choices, by: \.serial)
         picker.removeAllItems()
+        if let placeholder {
+            picker.menu?.autoenablesItems = false
+            let item = NSMenuItem(title: placeholder, action: nil, keyEquivalent: "")
+            item.isEnabled = false
+            picker.menu?.addItem(item)
+        }
         for choice in choices {
             var title = "\(choice.name) · \(choice.state)"
             if names[choice.name, default: []].count > 1 {
@@ -956,15 +986,22 @@ struct CompanionAppPresentation {
         renderPendingPairings(force: availabilityChanged)
         let previous = selectedID
         if availabilityChanged || presentedDevices != adapter.devices {
-            replaceDeviceChoices(in: phones, with: adapter.devices.map { ($0.name, brokerUnavailable ? "Status unavailable" : ($0.connected ? "Connected" : "Offline"), $0.serial, $0.id) })
+            let choices = embedded ? adapter.devices.filter(\.paired) : adapter.devices
+            replaceDeviceChoices(in: phones, with: choices.map { ($0.name, brokerUnavailable ? "Status unavailable" : ($0.connected ? "Connected" : "Offline"), $0.serial, $0.id) },
+                                 placeholder: embedded ? "Choose a saved pairing" : nil)
             presentedDevices = adapter.devices
         }
         if embedded {
-            let desired = managingSavedPairing && activePage == .connection ? previous : hostSerial.flatMap { adapter.device(for: $0)?.id }
-            phones.selectItem(at: desired.flatMap { id in phones.itemArray.firstIndex(where: { ($0.representedObject as? String) == id }) } ?? -1)
-        } else if let previous, let index = phones.itemArray.firstIndex(where: { ($0.representedObject as? String) == previous }) { phones.selectItem(at: index) }
-        else if let serial = adapter.launcher?.selectedDevice?.serial, let device = adapter.device(for: serial), let index = phones.itemArray.firstIndex(where: { ($0.representedObject as? String) == device.id }) { phones.selectItem(at: index) }
-        selectedID = phones.selectedItem?.representedObject as? String
+            let managing = managingSavedPairing && activePage == .connection
+            let desired = managing ? previous : hostSerial.flatMap { adapter.device(for: $0)?.id }
+            let index = desired.flatMap { id in phones.itemArray.firstIndex { ($0.representedObject as? String) == id } }
+            phones.selectItem(at: index ?? (phones.numberOfItems > 0 ? 0 : -1))
+            selectedID = managing ? phones.selectedItem?.representedObject as? String : desired
+        } else {
+            if let previous, let index = phones.itemArray.firstIndex(where: { ($0.representedObject as? String) == previous }) { phones.selectItem(at: index) }
+            else if let serial = adapter.launcher?.selectedDevice?.serial, let device = adapter.device(for: serial), let index = phones.itemArray.firstIndex(where: { ($0.representedObject as? String) == device.id }) { phones.selectItem(at: index) }
+            selectedID = phones.selectedItem?.representedObject as? String
+        }
         let catalogOrigin = phone.flatMap { value in value.trustID.map { value.id + ":" + $0 } }
         if presentedCatalogOrigin != catalogOrigin { presentedCatalogOrigin = catalogOrigin; clearPhoneContent() }
         let notificationTrust = phone.flatMap { value in value.trustID.map { value.id + ":" + $0 } }
@@ -1117,6 +1154,7 @@ struct CompanionAppPresentation {
         }
     }
     private func installCompanion() {
+        guard adapter.launcher?.isWrapper == false else { status.stringValue = Self.installCompanionInMain; return }
         guard let serial = readySetupDevice?.serial, let adb = adapter.launcher?.toolchain.adb else { return }
         let apk = Bundle.main.bundleURL.appendingPathComponent("Contents/Resources/Companion/DroidAllyCompanion.apk")
         run("Installing the bundled Android companion on the selected device…", requiresBroker: false) { [weak self] in

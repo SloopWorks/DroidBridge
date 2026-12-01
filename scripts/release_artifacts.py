@@ -231,6 +231,16 @@ def is_flat_adhoc_output(output):
         return False
 
 
+def resume_inventory(inventory, evidence, dmg):
+    # Resume repeats these tool observations. Their wording can vary even
+    # when every artifact, submission receipt and verification record agrees.
+    observations = {f'{evidence}/gatekeeper.log'}
+    for upload in ('notarization.zip', dmg):
+        observations.update(f'{evidence}/{upload}.{suffix}' for suffix in ('notary.log', 'stapler.log'))
+    return {name: identity[:2] if name in observations and identity[0] == 'file' else identity
+            for name, identity in inventory.items()}
+
+
 def publish_cohort(source, output, signing, version, build, *, resume=False):
     if output.is_symlink():
         raise ValueError('Choose a real directory for DROIDALLY_OUTPUT_DIR')
@@ -290,8 +300,12 @@ def publish_cohort(source, output, signing, version, build, *, resume=False):
         fcntl.flock(acquired, fcntl.LOCK_EX)
         flat = signing == 'adhoc' and is_flat_adhoc_output(output)
         destination = output if flat else output / signing / f'{version}-{build}'
-        if resume and destination.is_dir() and not destination.is_symlink() and directory_inventory(destination) == inventory:
-            return destination
+        if resume and signing == 'developer-id' and (destination.exists() or destination.is_symlink()):
+            if (destination.is_dir() and not destination.is_symlink() and
+                    resume_inventory(directory_inventory(destination), evidence, dmg) == resume_inventory(inventory, evidence, dmg)):
+                return destination
+            raise ValueError(f'The published package at {destination} differs from this retained candidate. '
+                             'Inspect the retained stage and the published release receipts.')
         destination.parent.mkdir(parents=True, exist_ok=True)
         directory = Path(tempfile.mkdtemp(prefix=f'.{destination.name}.droidally-package-', dir=destination.parent))
         staged = directory / 'candidate'

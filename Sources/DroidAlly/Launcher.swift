@@ -70,7 +70,6 @@ final class LauncherController: NSWindowController, NSWindowDelegate, NSTableVie
     private var observedAppAPI: (device: AndroidDevice, level: Int?)?
     var deviceSelectionTask:Task<Void,Never>?
     var deviceSelectionTasks:[UUID:Task<Void,Never>]=[:]
-    var sessionPresentation:[LauncherSessionPresentation]?
     private var presentedSessionSerial: String?
     var sessionErrors: [UUID: String] = [:]
     var iconData: [String: Data] = [:]
@@ -85,7 +84,6 @@ final class LauncherController: NSWindowController, NSWindowDelegate, NSTableVie
     var appLaunchRequest: UUID?
     var appLaunchProgress: AppLaunchProgress?
     var launchedApps: [Int32: LaunchedDesktopApp] = [:]
-    var launchedAppPresentation: [String] = []
     var appSessionTimer: Timer?
     var appSessionPollTask: Task<Void, Never>?
     var wrapperSessionTask: Task<Void, Never>?
@@ -253,7 +251,7 @@ final class LauncherController: NSWindowController, NSWindowDelegate, NSTableVie
     func updateLauncherPresentation() {
         guard let launcherUI else { return }
         updateSharedPreferenceControls()
-        if presentedSessionSerial != selectedDevice?.serial {presentedSessionSerial=selectedDevice?.serial;sessionPresentation=nil;updateSessions();return}
+        if presentedSessionSerial != selectedDevice?.serial {presentedSessionSerial=selectedDevice?.serial;updateSessions();return}
         launcherUI.refresh();updateAudioPresentation();settingsWindowController?.refresh()
     }
     func tableViewSelectionDidChange(_ notification:Notification) {updateLauncherPresentation()}
@@ -978,28 +976,8 @@ final class LauncherController: NSWindowController, NSWindowDelegate, NSTableVie
         updateSessionCards()
     }
     private func updateSessionCards() {
-        guard launcherUI != nil else { return }
-        let visible=visibleSessions
-        let presentation=visible.values.map {LauncherSessionPresentation(controller:self,session:$0)}.sorted {$0.id.uuidString<$1.id.uuidString}
-        let external = visibleLaunchedApps
-        let externalPresentation = external.map(\.presentation)
-        guard presentation != sessionPresentation || externalPresentation != launchedAppPresentation else {updateLauncherPresentation();return}
-        sessionPresentation=presentation
-        launchedAppPresentation=externalPresentation
-        let appNames = visible.values.map { $0.descriptor.application.name } + external.map { $0.app.name }
-        var seenNames = Set<String>()
-        var sharedNames = Set<String>()
-        for name in appNames where !seenNames.insert(name).inserted { sharedNames.insert(name) }
-        for view in sessionList.arrangedSubviews {sessionList.removeArrangedSubview(view);view.removeFromSuperview()}
-        if visible.isEmpty && external.isEmpty {sessionList.addArrangedSubview(LauncherUI.sessionEmptyLabel())}
-        for (id,session) in visible.sorted(by:{$0.value.descriptor.application.name.localizedStandardCompare($1.value.descriptor.application.name) == .orderedAscending}) {
-            let row=LauncherUI.sessionCard(controller:self,id:id,session:session,showIdentity:sharedNames.contains(session.descriptor.application.name))
-            sessionList.addArrangedSubview(row);row.widthAnchor.constraint(equalTo:sessionList.widthAnchor).isActive=true
-        }
-        for app in external {
-            let row = LauncherUI.launchedAppCard(controller: self, app: app, showIdentity: sharedNames.contains(app.app.name))
-            sessionList.addArrangedSubview(row); row.widthAnchor.constraint(equalTo: sessionList.widthAnchor).isActive = true
-        }
+        guard let launcherUI else { return }
+        launcherUI.updateSessionCards(Array(visibleSessions.values), launchedApps: visibleLaunchedApps)
         updateLauncherPresentation()
     }
     var visibleSessions: [UUID:BridgeSession] {
