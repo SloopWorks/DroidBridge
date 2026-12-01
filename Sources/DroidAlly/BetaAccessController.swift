@@ -46,7 +46,6 @@ final class BetaAccessController: NSObject, NSWindowDelegate {
     private var hasOfferedActivation = false
     private var iteration = 0
     private var lastApplied = 0
-    private var lastActive: ContinuousClock.Instant?
     private var panel: NSPanel?
     private let label = NSTextField(wrappingLabelWithString: "")
     private let primary = NSButton(title: "Continue", target: nil, action: nil)
@@ -117,14 +116,11 @@ final class BetaAccessController: NSObject, NSWindowDelegate {
         let previous = state
         state = result
         if result == .active {
-            lastActive = .now
             if previous != .active { launcher.betaAccessRestored() }
         } else if !launcher.sessions.isEmpty {
-            // Keep a recently verified session through a short local broker
-            // restart. A definitive denial always drains immediately.
-            let inLocalRestartGrace = result == .unavailable &&
-                (lastActive.map { $0.duration(to: .now) < .seconds(90) } ?? false)
-            if !inLocalRestartGrace { launcher.drainBetaSessions(message: result.explanation) }
+            // Only the local signing owner can establish the signed lease
+            // window. Server outages still allow a valid cached grant.
+            launcher.drainBetaSessions(message: result.explanation)
         }
         if result == .activationRequired, !hasOfferedActivation, !launcher.isWrapper, activation == nil {
             hasOfferedActivation = true
