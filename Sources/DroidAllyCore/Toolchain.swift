@@ -1,6 +1,6 @@
 import Foundation
 
-public struct Toolchain {
+public struct Toolchain: Sendable {
     public let adb: String
     public let scrcpy: String
     public let server: String

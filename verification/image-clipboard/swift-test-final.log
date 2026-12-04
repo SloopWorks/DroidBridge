@@ -1,0 +1,1266 @@
++zsh:1> swift test --scratch-path .build/image-clipboard-final-tests
+Building for debugging...
+[0/30] /Users/patrick/workspace/DroidAlly-Image-Clipboard/.build/image-clipboard-final-tests/arm64-apple-macosx/debug/DroidAllyPackageTests.derived/runner.swift
+[1/30] Write sources
+[1/30] Write DroidAllySupervisor-entitlement.plist
+[1/30] Write sources
+[1/30] Write DroidAllyCompanionBroker-entitlement.plist
+[1/30] Write DroidAllyAvailability-entitlement.plist
+[1/30] Write DroidAlly-entitlement.plist
+[1/30] Write sources
+[14/30] Write swift-version--58304C5D6DBC2206.txt
+[15/84] Compiling DroidAllySupervisor main.c
+[16/84] Write Objects.LinkFileList
+[17/84] Linking DroidAllySupervisor
+[18/84] Applying DroidAllySupervisor
+[20/84] Compiling AnonymousUsage UsageReport.swift
+[21/84] Compiling AnonymousUsage UsageMeter.swift
+[22/84] Emitting module AnonymousUsage
+[23/86] Compiling DroidAllyCore ScrcpyPortLease.swift
+[24/86] Compiling DroidAllyCore ScrcpyStartupLease.swift
+[25/86] Compiling DroidAllyCore SessionConnection.swift
+[26/89] Compiling DroidAllyCore StartupFrameVisibility.swift
+[27/89] Compiling DroidAllyCore Toolchain.swift
+[28/89] Compiling DroidAllyCore WrapperBackup.swift
+[29/89] Compiling DroidAllyCore CompanionBrokerHost.swift
+[30/89] Compiling DroidAllyCore CompanionBrokerIPC.swift
+[31/89] Compiling DroidAllyCore CompanionBrokerInstaller.swift
+[32/89] Compiling DroidAllyCore CompanionBrokerJournal.swift
+[33/89] Compiling DroidAllyCore CompanionClient.swift
+/Users/patrick/workspace/DroidAlly-Image-Clipboard/Sources/DroidAllyCore/CompanionCredentialStore.swift:27:46: warning: 'SecKeychainSetUserInteractionAllowed' was deprecated in macOS 10.10: SecKeychain is deprecated [#DeprecatedDeclaration]
+25 |     // This public legacy API denies interaction for this broker process without
+26 |     // widening any item's ACL. Refuse work if that policy cannot be established.
+27 |     private static let noInteractionStatus = SecKeychainSetUserInteractionAllowed(false)
+   |                                              `- warning: 'SecKeychainSetUserInteractionAllowed' was deprecated in macOS 10.10: SecKeychain is deprecated [#DeprecatedDeclaration]
+28 |     private static var service: String { "com.sloopworks.droidally.companion.v1" + (CompanionQAScope.current?.keychainServiceSuffix ?? "") }
+29 |     private static func query(_ deviceID: String) throws -> [String: Any] {
+
+[#DeprecatedDeclaration]: <https://docs.swift.org/compiler/documentation/diagnostics/deprecated-declaration>
+[34/89] Compiling DroidAllyCore CompanionCredentialStore.swift
+/Users/patrick/workspace/DroidAlly-Image-Clipboard/Sources/DroidAllyCore/CompanionCredentialStore.swift:27:46: warning: 'SecKeychainSetUserInteractionAllowed' was deprecated in macOS 10.10: SecKeychain is deprecated [#DeprecatedDeclaration]
+25 |     // This public legacy API denies interaction for this broker process without
+26 |     // widening any item's ACL. Refuse work if that policy cannot be established.
+27 |     private static let noInteractionStatus = SecKeychainSetUserInteractionAllowed(false)
+   |                                              `- warning: 'SecKeychainSetUserInteractionAllowed' was deprecated in macOS 10.10: SecKeychain is deprecated [#DeprecatedDeclaration]
+28 |     private static var service: String { "com.sloopworks.droidally.companion.v1" + (CompanionQAScope.current?.keychainServiceSuffix ?? "") }
+29 |     private static func query(_ deviceID: String) throws -> [String: Any] {
+
+[#DeprecatedDeclaration]: <https://docs.swift.org/compiler/documentation/diagnostics/deprecated-declaration>
+[35/89] Compiling DroidAllyCore CompanionDiagnostics.swift
+/Users/patrick/workspace/DroidAlly-Image-Clipboard/Sources/DroidAllyCore/CompanionCredentialStore.swift:27:46: warning: 'SecKeychainSetUserInteractionAllowed' was deprecated in macOS 10.10: SecKeychain is deprecated [#DeprecatedDeclaration]
+25 |     // This public legacy API denies interaction for this broker process without
+26 |     // widening any item's ACL. Refuse work if that policy cannot be established.
+27 |     private static let noInteractionStatus = SecKeychainSetUserInteractionAllowed(false)
+   |                                              `- warning: 'SecKeychainSetUserInteractionAllowed' was deprecated in macOS 10.10: SecKeychain is deprecated [#DeprecatedDeclaration]
+28 |     private static var service: String { "com.sloopworks.droidally.companion.v1" + (CompanionQAScope.current?.keychainServiceSuffix ?? "") }
+29 |     private static func query(_ deviceID: String) throws -> [String: Any] {
+
+[#DeprecatedDeclaration]: <https://docs.swift.org/compiler/documentation/diagnostics/deprecated-declaration>
+[36/89] Compiling DroidAllyCore CompanionExportPolicy.swift
+/Users/patrick/workspace/DroidAlly-Image-Clipboard/Sources/DroidAllyCore/CompanionCredentialStore.swift:27:46: warning: 'SecKeychainSetUserInteractionAllowed' was deprecated in macOS 10.10: SecKeychain is deprecated [#DeprecatedDeclaration]
+25 |     // This public legacy API denies interaction for this broker process without
+26 |     // widening any item's ACL. Refuse work if that policy cannot be established.
+27 |     private static let noInteractionStatus = SecKeychainSetUserInteractionAllowed(false)
+   |                                              `- warning: 'SecKeychainSetUserInteractionAllowed' was deprecated in macOS 10.10: SecKeychain is deprecated [#DeprecatedDeclaration]
+28 |     private static var service: String { "com.sloopworks.droidally.companion.v1" + (CompanionQAScope.current?.keychainServiceSuffix ?? "") }
+29 |     private static func query(_ deviceID: String) throws -> [String: Any] {
+
+[#DeprecatedDeclaration]: <https://docs.swift.org/compiler/documentation/diagnostics/deprecated-declaration>
+[37/89] Compiling DroidAllyCore AppBinaryIdentity.swift
+[38/89] Compiling DroidAllyCore AvailabilityRuntimeStore.swift
+[39/89] Compiling DroidAllyCore CanonicalAliasAdmission.swift
+[40/89] Compiling DroidAllyCore CompanionActions.swift
+[41/89] Compiling DroidAllyCore CompanionForward.swift
+/Users/patrick/workspace/DroidAlly-Image-Clipboard/Sources/DroidAllyCore/CompanionPendingCredentialStore.swift:13:44: warning: 'SecKeychainSetUserInteractionAllowed' was deprecated in macOS 10.10: SecKeychain is deprecated [#DeprecatedDeclaration]
+11 |         public init(record: CompanionCredentialRecord, expires: Date) { self.record = record; self.expires = expires }
+12 |     }
+13 |     private static let interactionStatus = SecKeychainSetUserInteractionAllowed(false)
+   |                                            `- warning: 'SecKeychainSetUserInteractionAllowed' was deprecated in macOS 10.10: SecKeychain is deprecated [#DeprecatedDeclaration]
+14 |     private static var service: String { "com.sloopworks.droidally.companion.pending.v1" + (CompanionQAScope.current?.keychainServiceSuffix ?? "") }
+15 |     private static func query(_ id: UUID) throws -> [String: Any] {
+
+[#DeprecatedDeclaration]: <https://docs.swift.org/compiler/documentation/diagnostics/deprecated-declaration>
+[42/89] Compiling DroidAllyCore CompanionModels.swift
+/Users/patrick/workspace/DroidAlly-Image-Clipboard/Sources/DroidAllyCore/CompanionPendingCredentialStore.swift:13:44: warning: 'SecKeychainSetUserInteractionAllowed' was deprecated in macOS 10.10: SecKeychain is deprecated [#DeprecatedDeclaration]
+11 |         public init(record: CompanionCredentialRecord, expires: Date) { self.record = record; self.expires = expires }
+12 |     }
+13 |     private static let interactionStatus = SecKeychainSetUserInteractionAllowed(false)
+   |                                            `- warning: 'SecKeychainSetUserInteractionAllowed' was deprecated in macOS 10.10: SecKeychain is deprecated [#DeprecatedDeclaration]
+14 |     private static var service: String { "com.sloopworks.droidally.companion.pending.v1" + (CompanionQAScope.current?.keychainServiceSuffix ?? "") }
+15 |     private static func query(_ id: UUID) throws -> [String: Any] {
+
+[#DeprecatedDeclaration]: <https://docs.swift.org/compiler/documentation/diagnostics/deprecated-declaration>
+[43/89] Compiling DroidAllyCore CompanionPendingCredentialStore.swift
+/Users/patrick/workspace/DroidAlly-Image-Clipboard/Sources/DroidAllyCore/CompanionPendingCredentialStore.swift:13:44: warning: 'SecKeychainSetUserInteractionAllowed' was deprecated in macOS 10.10: SecKeychain is deprecated [#DeprecatedDeclaration]
+11 |         public init(record: CompanionCredentialRecord, expires: Date) { self.record = record; self.expires = expires }
+12 |     }
+13 |     private static let interactionStatus = SecKeychainSetUserInteractionAllowed(false)
+   |                                            `- warning: 'SecKeychainSetUserInteractionAllowed' was deprecated in macOS 10.10: SecKeychain is deprecated [#DeprecatedDeclaration]
+14 |     private static var service: String { "com.sloopworks.droidally.companion.pending.v1" + (CompanionQAScope.current?.keychainServiceSuffix ?? "") }
+15 |     private static func query(_ id: UUID) throws -> [String: Any] {
+
+[#DeprecatedDeclaration]: <https://docs.swift.org/compiler/documentation/diagnostics/deprecated-declaration>
+[44/89] Compiling DroidAllyCore CompanionPerformanceProfile.swift
+/Users/patrick/workspace/DroidAlly-Image-Clipboard/Sources/DroidAllyCore/CompanionPendingCredentialStore.swift:13:44: warning: 'SecKeychainSetUserInteractionAllowed' was deprecated in macOS 10.10: SecKeychain is deprecated [#DeprecatedDeclaration]
+11 |         public init(record: CompanionCredentialRecord, expires: Date) { self.record = record; self.expires = expires }
+12 |     }
+13 |     private static let interactionStatus = SecKeychainSetUserInteractionAllowed(false)
+   |                                            `- warning: 'SecKeychainSetUserInteractionAllowed' was deprecated in macOS 10.10: SecKeychain is deprecated [#DeprecatedDeclaration]
+14 |     private static var service: String { "com.sloopworks.droidally.companion.pending.v1" + (CompanionQAScope.current?.keychainServiceSuffix ?? "") }
+15 |     private static func query(_ id: UUID) throws -> [String: Any] {
+
+[#DeprecatedDeclaration]: <https://docs.swift.org/compiler/documentation/diagnostics/deprecated-declaration>
+[45/89] Compiling DroidAllyCore CompanionQAScope.swift
+[46/89] Compiling DroidAllyCore CompanionQRImageReader.swift
+[47/89] Compiling DroidAllyCore CompanionReleaseMetadata.swift
+[48/89] Compiling DroidAllyCore CompanionSetupValidation.swift
+[49/89] Compiling DroidAllyCore DeviceSelection.swift
+[50/89] Compiling DroidAllyCore DroidAllyPreferences.swift
+[51/89] Compiling DroidAllyCore InputGeometry.swift
+[52/89] Compiling DroidAllyCore ManagedAppRegistrationExecutor.swift
+[53/89] Compiling DroidAllyCore ManagedApps.swift
+[54/89] Compiling DroidAllyCore ManagedAppsCopy.swift
+[55/89] Compiling DroidAllyCore ManagedAvailabilityMonitor.swift
+[56/89] Compiling DroidAllyCore Models.swift
+[57/89] Compiling DroidAllyCore ADBPortableRuntime.swift
+[58/89] Compiling DroidAllyCore AndroidDiscovery.swift
+[59/89] Compiling DroidAllyCore AndroidIconProvider.swift
+[60/89] Compiling DroidAllyCore AndroidImageClipboard.swift
+[61/89] Emitting module DroidAllyCore
+/Users/patrick/workspace/DroidAlly-Image-Clipboard/Sources/DroidAllyCore/CompanionCredentialStore.swift:27:46: warning: 'SecKeychainSetUserInteractionAllowed' was deprecated in macOS 10.10: SecKeychain is deprecated [#DeprecatedDeclaration]
+25 |     // This public legacy API denies interaction for this broker process without
+26 |     // widening any item's ACL. Refuse work if that policy cannot be established.
+27 |     private static let noInteractionStatus = SecKeychainSetUserInteractionAllowed(false)
+   |                                              `- warning: 'SecKeychainSetUserInteractionAllowed' was deprecated in macOS 10.10: SecKeychain is deprecated [#DeprecatedDeclaration]
+28 |     private static var service: String { "com.sloopworks.droidally.companion.v1" + (CompanionQAScope.current?.keychainServiceSuffix ?? "") }
+29 |     private static func query(_ deviceID: String) throws -> [String: Any] {
+
+/Users/patrick/workspace/DroidAlly-Image-Clipboard/Sources/DroidAllyCore/CompanionPendingCredentialStore.swift:13:44: warning: 'SecKeychainSetUserInteractionAllowed' was deprecated in macOS 10.10: SecKeychain is deprecated [#DeprecatedDeclaration]
+11 |         public init(record: CompanionCredentialRecord, expires: Date) { self.record = record; self.expires = expires }
+12 |     }
+13 |     private static let interactionStatus = SecKeychainSetUserInteractionAllowed(false)
+   |                                            `- warning: 'SecKeychainSetUserInteractionAllowed' was deprecated in macOS 10.10: SecKeychain is deprecated [#DeprecatedDeclaration]
+14 |     private static var service: String { "com.sloopworks.droidally.companion.pending.v1" + (CompanionQAScope.current?.keychainServiceSuffix ?? "") }
+15 |     private static func query(_ id: UUID) throws -> [String: Any] {
+
+[#DeprecatedDeclaration]: <https://docs.swift.org/compiler/documentation/diagnostics/deprecated-declaration>
+[62/89] Compiling DroidAllyCore CompanionWirelessADB.swift
+[63/89] Compiling DroidAllyCore CompanionWirelessBonjour.swift
+[64/89] Compiling DroidAllyCore CompanionWirelessReconnect.swift
+[65/89] Compiling DroidAllyCore CoreAvailabilityAuthority.swift
+[66/89] Compiling DroidAllyCore DesktopAppSessions.swift
+[67/89] Compiling DroidAllyCore DeviceAudioPreferences.swift
+[68/89] Compiling DroidAllyCore DeviceAudioRoute.swift
+[69/89] Compiling DroidAllyCore DeviceReadiness.swift
+[70/89] Compiling DroidAllyCore PhoneDisplayPower.swift
+[71/89] Compiling DroidAllyCore ProcessRunner.swift
+[72/89] Compiling DroidAllyCore QuickOpen.swift
+[73/89] Compiling DroidAllyCore CompanionBrokerRegistry.swift
+[74/89] Compiling DroidAllyCore CompanionBrokerScheduler.swift
+[75/89] Compiling DroidAllyCore CompanionBrokerService.swift
+[76/89] Compiling DroidAllyCore CompanionBrokerTestingHooks.swift
+[77/99] Emitting module AnonymousUsageTests
+[78/99] Compiling AnonymousUsageTests UsageMeterTests.swift
+[79/103] Emitting module DroidAllyCompanionBroker
+[80/103] Compiling DroidAllyCompanionBroker main.swift
+[80/103] Write Objects.LinkFileList
+[82/103] Compiling DroidAllyStreaming Protocol.swift
+[83/103] Compiling DroidAllyStreaming SessionRecovery.swift
+[84/103] Compiling DroidAllyStreaming SocketTransport.swift
+[85/103] Compiling DroidAllyStreaming H264Decoder.swift
+[86/103] Compiling DroidAllyStreaming DeviceAudioArtifacts.swift
+[87/103] Compiling DroidAllyStreaming FrameMailbox.swift
+[88/103] Compiling DroidAllyStreaming AppDisplayWatch.swift
+[88/103] Linking DroidAllyCompanionBroker
+[89/103] Applying DroidAllyCompanionBroker
+[91/103] Emitting module DroidAllyAvailability
+[92/103] Compiling DroidAllyAvailability main.swift
+[92/103] Write Objects.LinkFileList
+[93/103] Linking DroidAllyAvailability
+[94/103] Applying DroidAllyAvailability
+[96/103] Emitting module DroidAllyStreaming
+[97/103] Compiling DroidAllyStreaming BridgeSession.swift
+[98/103] Compiling DroidAllyStreaming DeviceAudioRouter.swift
+[99/192] Compiling DroidAllyCoreTests DeviceAudioReadinessTests.swift
+[100/192] Compiling DroidAllyCoreTests DeviceAudioTests.swift
+[101/192] Compiling DroidAllyCoreTests DeviceReadinessTests.swift
+[102/192] Compiling DroidAllyCoreTests DeviceSelectionTests.swift
+[103/196] Compiling DroidAllyCoreTests QALifecycleTests.swift
+[104/196] Compiling DroidAllyCoreTests QuickOpenTests.swift
+[105/196] Compiling DroidAllyCoreTests ScrcpyPortLeaseTests.swift
+[106/196] Compiling DroidAllyCoreTests ScrcpyStartupLeaseTests.swift
+[107/196] Compiling DroidAllyCoreTests CompanionProfileCommitTests.swift
+[108/196] Compiling DroidAllyCoreTests CompanionQAScopeTests.swift
+[109/196] Compiling DroidAllyCoreTests CompanionQRImageReaderTests.swift
+[110/196] Compiling DroidAllyCoreTests CompanionReleaseMetadataTests.swift
+[111/196] Compiling DroidAllyCoreTests CompanionSecurityTests.swift
+[112/196] Compiling DroidAllyCoreTests DroidAllyPreferencesTests.swift
+[113/196] Compiling DroidAllyCoreTests FrameMailboxTests.swift
+[114/196] Compiling DroidAllyCoreTests HiddenIMEArgumentTests.swift
+[115/196] Compiling DroidAllyCoreTests InputGeometryTests.swift
+[116/196] Compiling DroidAllyCoreTests NativeDiagnosticsTests.swift
+[117/196] Compiling DroidAllyCoreTests NativeStartupExitTests.swift
+[118/196] Compiling DroidAllyCoreTests PhoneDisplayPowerQATests.swift
+[119/196] Compiling DroidAllyCoreTests PhoneDisplayPowerTests.swift
+[120/196] Compiling DroidAllyCoreTests DesktopAppSessionsTests.swift
+[121/196] Compiling DroidAllyCoreTests DesktopConfigurationTests.swift
+[122/196] Compiling DroidAllyCoreTests DeviceAudioPreferencesTests.swift
+[123/196] Compiling DroidAllyCoreTests DeviceAudioQATests.swift
+[124/196] Emitting module DroidAllyCoreTests
+[125/196] Compiling DroidAllyCoreTests ADBPortableRuntimeTests.swift
+[126/196] Compiling DroidAllyCoreTests AndroidDiscoveryTests.swift
+[127/196] Compiling DroidAllyCoreTests AndroidIconProviderTests.swift
+[128/196] Compiling DroidAllyCoreTests AndroidImageClipboardTests.swift
+[129/196] Compiling DroidAllyCoreTests AppDisplayWatchTests.swift
+[130/196] Compiling DroidAllyCoreTests CompanionExportPolicyTests.swift
+[131/196] Compiling DroidAllyCoreTests CompanionJournalSecurityTests.swift
+[132/196] Compiling DroidAllyCoreTests CompanionNotificationSecurityTests.swift
+[133/196] Compiling DroidAllyCoreTests CompanionPendingAdmissionTests.swift
+[134/196] Compiling DroidAllyCoreTests CompanionPerformanceTests.swift
+[135/196] Compiling DroidAllyCoreTests ManagedAppCatalogQATests.swift
+[136/196] Compiling DroidAllyCoreTests ManagedAppNamingQATests.swift
+[137/196] Compiling DroidAllyCoreTests ManagedAppsTests.swift
+[138/196] Compiling DroidAllyCoreTests ManagedAvailabilityMonitorTests.swift
+[139/196] Compiling DroidAllyCoreTests CompanionSetupValidationTests.swift
+[140/196] Compiling DroidAllyCoreTests CompanionTLSFixture.swift
+[141/196] Compiling DroidAllyCoreTests CompanionWirelessADBTests.swift
+[142/196] Compiling DroidAllyCoreTests CompanionWirelessReconnectTests.swift
+[143/196] Compiling DroidAllyCoreTests ConnectionRecoveryTests.swift
+[144/196] Compiling DroidAllyCoreTests AppPrivacyTests.swift
+[145/196] Compiling DroidAllyCoreTests AvailabilityRuntimeStoreTests.swift
+[146/196] Compiling DroidAllyCoreTests BrokerAdmissionTLSPeer.swift
+[147/196] Compiling DroidAllyCoreTests CanonicalAliasAdmissionTests.swift
+[148/196] Compiling DroidAllyCoreTests CompanionActionsTests.swift
+[149/196] Compiling DroidAllyCoreTests SessionRecoveryTests.swift
+[150/196] Compiling DroidAllyCoreTests StartupFrameVisibilityTests.swift
+[151/196] Compiling DroidAllyCoreTests StreamingTests.swift
+[152/196] Compiling DroidAllyCoreTests SupervisorDiagnosticsTests.swift
+[153/196] Compiling DroidAllyCoreTests CompanionCatalogSignalTests.swift
+[154/196] Compiling DroidAllyCoreTests CompanionCleanupSecurityTests.swift
+[155/196] Compiling DroidAllyCoreTests CompanionClockTests.swift
+[156/196] Compiling DroidAllyCoreTests CompanionCommandSecurityTests.swift
+[157/196] Compiling DroidAllyCoreTests CompanionDiagnosticsTests.swift
+[160/198] Compiling DroidAllyCoreTests CompanionBoundaryTests.swift
+[161/198] Compiling DroidAllyCoreTests CompanionBrokerSchedulerTests.swift
+[162/198] Compiling DroidAllyCoreTests CompanionBrokerTLSRaceTests.swift
+[163/198] Compiling DroidAllyCoreTests CompanionBrokerTests.swift
+[164/198] Compiling DroidAllyCoreTests CompanionCatalogReadScopeTests.swift
+[167/198] Emitting module DroidAlly
+[192/200] Compiling DroidAlly SessionRecovery.swift
+[193/200] Compiling DroidAlly main.swift
+[193/200] Write Objects.LinkFileList
+[195/200] Emitting module DroidAllyPackageTests
+[196/200] Compiling DroidAllyPackageTests runner.swift
+[196/200] Write Objects.LinkFileList
+[197/200] Linking DroidAlly
+[198/200] Applying DroidAlly
+[199/200] Linking DroidAllyPackageTests
+Build complete! (27.02s)
+Test Suite 'All tests' started at 2026-12-03 22:40:19.254.
+Test Suite 'DroidAllyPackageTests.xctest' started at 2026-12-03 22:40:19.259.
+Test Suite 'ADBPortableRuntimeTests' started at 2026-12-03 22:40:19.259.
+Test Case '-[DroidAllyCoreTests.ADBPortableRuntimeTests testLegacyStandaloneIdentityRemainsCompatibleAndMissingManifestCannotHideDynamicDependency]' started.
+Test Case '-[DroidAllyCoreTests.ADBPortableRuntimeTests testLegacyStandaloneIdentityRemainsCompatibleAndMissingManifestCannotHideDynamicDependency]' passed (1.066 seconds).
+Test Case '-[DroidAllyCoreTests.ADBPortableRuntimeTests testManifestTraversalSymlinksAndMissingDependenciesFailClosed]' started.
+Test Case '-[DroidAllyCoreTests.ADBPortableRuntimeTests testManifestTraversalSymlinksAndMissingDependenciesFailClosed]' passed (0.002 seconds).
+Test Case '-[DroidAllyCoreTests.ADBPortableRuntimeTests testPortableInventoryCopiesExactBytesAndBindsEveryDependency]' started.
+Test Case '-[DroidAllyCoreTests.ADBPortableRuntimeTests testPortableInventoryCopiesExactBytesAndBindsEveryDependency]' passed (0.002 seconds).
+Test Case '-[DroidAllyCoreTests.ADBPortableRuntimeTests testSignedRuntimeActuallyExecutesAfterRelocationAndAbsoluteDependencyIsRejected]' started.
+Test Case '-[DroidAllyCoreTests.ADBPortableRuntimeTests testSignedRuntimeActuallyExecutesAfterRelocationAndAbsoluteDependencyIsRejected]' passed (2.276 seconds).
+Test Case '-[DroidAllyCoreTests.ADBPortableRuntimeTests testUniversalLegacyADBReadsOnlyTheSupportedArchitecture]' started.
+Test Case '-[DroidAllyCoreTests.ADBPortableRuntimeTests testUniversalLegacyADBReadsOnlyTheSupportedArchitecture]' passed (0.439 seconds).
+Test Suite 'ADBPortableRuntimeTests' passed at 2026-12-03 22:40:23.043.
+	 Executed 5 tests, with 0 failures (0 unexpected) in 3.784 (3.785) seconds
+Test Suite 'AndroidDiscoveryTests' started at 2026-12-03 22:40:23.043.
+Test Case '-[DroidAllyCoreTests.AndroidDiscoveryTests testAppLabelsAndWrappedNames]' started.
+Test Case '-[DroidAllyCoreTests.AndroidDiscoveryTests testAppLabelsAndWrappedNames]' passed (0.001 seconds).
+Test Case '-[DroidAllyCoreTests.AndroidDiscoveryTests testDevicesPreserveUnavailableStates]' started.
+Test Case '-[DroidAllyCoreTests.AndroidDiscoveryTests testDevicesPreserveUnavailableStates]' passed (0.000 seconds).
+Test Case '-[DroidAllyCoreTests.AndroidDiscoveryTests testHostilePackageAndSerialRejected]' started.
+Test Case '-[DroidAllyCoreTests.AndroidDiscoveryTests testHostilePackageAndSerialRejected]' passed (0.000 seconds).
+Test Case '-[DroidAllyCoreTests.AndroidDiscoveryTests testLiveDiscoveryWhenOptedIn]' started.
+/Users/patrick/workspace/DroidAlly-Image-Clipboard/Tests/DroidAllyCoreTests/AndroidDiscoveryTests.swift:26: -[DroidAllyCoreTests.AndroidDiscoveryTests testLiveDiscoveryWhenOptedIn] : Test skipped - Set DROIDALLY_TEST_SERIAL to an emulator serial
+Test Case '-[DroidAllyCoreTests.AndroidDiscoveryTests testLiveDiscoveryWhenOptedIn]' skipped (0.001 seconds).
+Test Case '-[DroidAllyCoreTests.AndroidDiscoveryTests testRunnerDoesNotEvaluateShell]' started.
+Test Case '-[DroidAllyCoreTests.AndroidDiscoveryTests testRunnerDoesNotEvaluateShell]' passed (0.091 seconds).
+Test Case '-[DroidAllyCoreTests.AndroidDiscoveryTests testRunnerTimeoutAndFailure]' started.
+Test Case '-[DroidAllyCoreTests.AndroidDiscoveryTests testRunnerTimeoutAndFailure]' passed (0.307 seconds).
+Test Suite 'AndroidDiscoveryTests' passed at 2026-12-03 22:40:23.444.
+	 Executed 6 tests, with 1 test skipped and 0 failures (0 unexpected) in 0.400 (0.401) seconds
+Test Suite 'AndroidIconProviderTests' started at 2026-12-03 22:40:23.444.
+Test Case '-[DroidAllyCoreTests.AndroidIconProviderTests testBoundedRecoveryCursorReachesReceiptAfter128RetainedRequests]' started.
+Test Case '-[DroidAllyCoreTests.AndroidIconProviderTests testBoundedRecoveryCursorReachesReceiptAfter128RetainedRequests]' passed (11.731 seconds).
+Test Case '-[DroidAllyCoreTests.AndroidIconProviderTests testConcurrentRecoveryReturnsCanonicalCompletedResult]' started.
+Test Case '-[DroidAllyCoreTests.AndroidIconProviderTests testConcurrentRecoveryReturnsCanonicalCompletedResult]' passed (0.710 seconds).
+Test Case '-[DroidAllyCoreTests.AndroidIconProviderTests testFailedRequestCleanupRetainsReceiptUntilRecovery]' started.
+Test Case '-[DroidAllyCoreTests.AndroidIconProviderTests testFailedRequestCleanupRetainsReceiptUntilRecovery]' passed (0.747 seconds).
+Test Case '-[DroidAllyCoreTests.AndroidIconProviderTests testLiveAdaptiveAliasAndSystemIconsWhenOptedIn]' started.
+/Users/patrick/workspace/DroidAlly-Image-Clipboard/Tests/DroidAllyCoreTests/AndroidIconProviderTests.swift:238: -[DroidAllyCoreTests.AndroidIconProviderTests testLiveAdaptiveAliasAndSystemIconsWhenOptedIn] : Test skipped - Build icon helper and install icon fixture, then set DROIDALLY_TEST_SERIAL and DROIDALLY_TEST_ICONS=1
+Test Case '-[DroidAllyCoreTests.AndroidIconProviderTests testLiveAdaptiveAliasAndSystemIconsWhenOptedIn]' skipped (0.000 seconds).
+Test Case '-[DroidAllyCoreTests.AndroidIconProviderTests testPNGValidationRejectsMalformedAndWrongDimensions]' started.
+Test Case '-[DroidAllyCoreTests.AndroidIconProviderTests testPNGValidationRejectsMalformedAndWrongDimensions]' passed (0.006 seconds).
+Test Case '-[DroidAllyCoreTests.AndroidIconProviderTests testProviderCleansOwnedFilesOnSuccessAndHelperFailure]' started.
+Test Case '-[DroidAllyCoreTests.AndroidIconProviderTests testProviderCleansOwnedFilesOnSuccessAndHelperFailure]' passed (1.055 seconds).
+Test Case '-[DroidAllyCoreTests.AndroidIconProviderTests testRecoveryPreservesLiveOwnerAndRetriesOfflineExactPaths]' started.
+Test Case '-[DroidAllyCoreTests.AndroidIconProviderTests testRecoveryPreservesLiveOwnerAndRetriesOfflineExactPaths]' passed (0.915 seconds).
+Test Case '-[DroidAllyCoreTests.AndroidIconProviderTests testRecoveryWaitsForExactDelayedProducerBeforeRemovingReceipt]' started.
+Test Case '-[DroidAllyCoreTests.AndroidIconProviderTests testRecoveryWaitsForExactDelayedProducerBeforeRemovingReceipt]' passed (0.766 seconds).
+Test Suite 'AndroidIconProviderTests' passed at 2026-12-03 22:40:39.375.
+	 Executed 8 tests, with 1 test skipped and 0 failures (0 unexpected) in 15.930 (15.931) seconds
+Test Suite 'AndroidImageClipboardTests' started at 2026-12-03 22:40:39.375.
+Test Case '-[DroidAllyCoreTests.AndroidImageClipboardTests testClipboardCommandCancellationStopsTheChild]' started.
+Test Case '-[DroidAllyCoreTests.AndroidImageClipboardTests testClipboardCommandCancellationStopsTheChild]' passed (0.194 seconds).
+Test Case '-[DroidAllyCoreTests.AndroidImageClipboardTests testCompanionAuthorityMustResolveToBothExpectedComponents]' started.
+Test Case '-[DroidAllyCoreTests.AndroidImageClipboardTests testCompanionAuthorityMustResolveToBothExpectedComponents]' passed (0.001 seconds).
+Test Case '-[DroidAllyCoreTests.AndroidImageClipboardTests testFocusIsScopedToDisplayAndAndroidUser]' started.
+Test Case '-[DroidAllyCoreTests.AndroidImageClipboardTests testFocusIsScopedToDisplayAndAndroidUser]' passed (0.001 seconds).
+Test Case '-[DroidAllyCoreTests.AndroidImageClipboardTests testNoFocusedApplicationFailsClosed]' started.
+Test Case '-[DroidAllyCoreTests.AndroidImageClipboardTests testNoFocusedApplicationFailsClosed]' passed (0.000 seconds).
+Test Case '-[DroidAllyCoreTests.AndroidImageClipboardTests testProcessRunnerPreservesBinaryStandardInput]' started.
+Test Case '-[DroidAllyCoreTests.AndroidImageClipboardTests testProcessRunnerPreservesBinaryStandardInput]' passed (0.091 seconds).
+Test Suite 'AndroidImageClipboardTests' passed at 2026-12-03 22:40:39.662.
+	 Executed 5 tests, with 0 failures (0 unexpected) in 0.287 (0.288) seconds
+Test Suite 'AppDisplayWatchTests' started at 2026-12-03 22:40:39.662.
+Test Case '-[DroidAllyCoreTests.AppDisplayWatchTests testConfirmsSameTaskMovedAcrossDisplays]' started.
+Test Case '-[DroidAllyCoreTests.AppDisplayWatchTests testConfirmsSameTaskMovedAcrossDisplays]' passed (0.001 seconds).
+Test Case '-[DroidAllyCoreTests.AppDisplayWatchTests testDoesNotReportAnotherInstanceUserOrPackageAsTheMovedTask]' started.
+Test Case '-[DroidAllyCoreTests.AppDisplayWatchTests testDoesNotReportAnotherInstanceUserOrPackageAsTheMovedTask]' passed (0.000 seconds).
+Test Case '-[DroidAllyCoreTests.AppDisplayWatchTests testLaunchReceiptUsesExactPackageAndOneValidVirtualDisplay]' started.
+Test Case '-[DroidAllyCoreTests.AppDisplayWatchTests testLaunchReceiptUsesExactPackageAndOneValidVirtualDisplay]' passed (0.000 seconds).
+Test Case '-[DroidAllyCoreTests.AppDisplayWatchTests testUnknownOrTransientSampleDoesNotConfirmMove]' started.
+Test Case '-[DroidAllyCoreTests.AppDisplayWatchTests testUnknownOrTransientSampleDoesNotConfirmMove]' passed (0.000 seconds).
+Test Suite 'AppDisplayWatchTests' passed at 2026-12-03 22:40:39.664.
+	 Executed 4 tests, with 0 failures (0 unexpected) in 0.001 (0.001) seconds
+Test Suite 'AppPrivacyTests' started at 2026-12-03 22:40:39.664.
+Test Case '-[DroidAllyCoreTests.AppPrivacyTests testADBChildBrowsingPolicyDoesNotChangeParentEnvironment]' started.
+Test Case '-[DroidAllyCoreTests.AppPrivacyTests testADBChildBrowsingPolicyDoesNotChangeParentEnvironment]' passed (0.393 seconds).
+Test Case '-[DroidAllyCoreTests.AppPrivacyTests testLegacyBackupUnregistrationRemovesActualLaunchServicesRecord]' started.
+Test Case '-[DroidAllyCoreTests.AppPrivacyTests testLegacyBackupUnregistrationRemovesActualLaunchServicesRecord]' passed (19.411 seconds).
+Test Case '-[DroidAllyCoreTests.AppPrivacyTests testRetiredBackupRestoresExactMetadataAndRejectsSymlinks]' started.
+Test Case '-[DroidAllyCoreTests.AppPrivacyTests testRetiredBackupRestoresExactMetadataAndRejectsSymlinks]' passed (0.002 seconds).
+Test Case '-[DroidAllyCoreTests.AppPrivacyTests testSignedPayloadProvenance]' started.
+Test Case '-[DroidAllyCoreTests.AppPrivacyTests testSignedPayloadProvenance]' passed (0.562 seconds).
+Test Case '-[DroidAllyCoreTests.AppPrivacyTests testUniversalSlicesAndOverlaps]' started.
+Test Case '-[DroidAllyCoreTests.AppPrivacyTests testUniversalSlicesAndOverlaps]' passed (0.000 seconds).
+Test Case '-[DroidAllyCoreTests.AppPrivacyTests testUUIDIsolationAndStrictParsing]' started.
+Test Case '-[DroidAllyCoreTests.AppPrivacyTests testUUIDIsolationAndStrictParsing]' passed (0.000 seconds).
+Test Suite 'AppPrivacyTests' passed at 2026-12-03 22:41:00.032.
+	 Executed 6 tests, with 0 failures (0 unexpected) in 20.367 (20.368) seconds
+Test Suite 'AvailabilityRuntimeStoreTests' started at 2026-12-03 22:41:00.032.
+Test Case '-[DroidAllyCoreTests.AvailabilityRuntimeStoreTests testActualMappedExecutableIsPreservedUntilOwnedProcessExits]' started.
+Test Case '-[DroidAllyCoreTests.AvailabilityRuntimeStoreTests testActualMappedExecutableIsPreservedUntilOwnedProcessExits]' passed (3.650 seconds).
+Test Case '-[DroidAllyCoreTests.AvailabilityRuntimeStoreTests testCompleteStageRecoveryDoesNotRequireOriginalSources]' started.
+Test Case '-[DroidAllyCoreTests.AvailabilityRuntimeStoreTests testCompleteStageRecoveryDoesNotRequireOriginalSources]' passed (0.007 seconds).
+Test Case '-[DroidAllyCoreTests.AvailabilityRuntimeStoreTests testCorruptOrForeignGenerationContentsArePreserved]' started.
+Test Case '-[DroidAllyCoreTests.AvailabilityRuntimeStoreTests testCorruptOrForeignGenerationContentsArePreserved]' passed (0.032 seconds).
+Test Case '-[DroidAllyCoreTests.AvailabilityRuntimeStoreTests testCrashDuringRetirementDeletionRemovesOnlyReceiptedRemainingFiles]' started.
+Test Case '-[DroidAllyCoreTests.AvailabilityRuntimeStoreTests testCrashDuringRetirementDeletionRemovesOnlyReceiptedRemainingFiles]' passed (0.008 seconds).
+Test Case '-[DroidAllyCoreTests.AvailabilityRuntimeStoreTests testCrashLeftRetirementResumesAndCurrentPinRestores]' started.
+Test Case '-[DroidAllyCoreTests.AvailabilityRuntimeStoreTests testCrashLeftRetirementResumesAndCurrentPinRestores]' passed (0.028 seconds).
+Test Case '-[DroidAllyCoreTests.AvailabilityRuntimeStoreTests testCrashLeftRetirementWithLiveOrUnknownReferencesPreservesBytes]' started.
+Test Case '-[DroidAllyCoreTests.AvailabilityRuntimeStoreTests testCrashLeftRetirementWithLiveOrUnknownReferencesPreservesBytes]' passed (0.006 seconds).
+Test Case '-[DroidAllyCoreTests.AvailabilityRuntimeStoreTests testFullStoreReclaimsVerifiedUnusedGenerationAndPreservesCurrent]' started.
+Test Case '-[DroidAllyCoreTests.AvailabilityRuntimeStoreTests testFullStoreReclaimsVerifiedUnusedGenerationAndPreservesCurrent]' passed (0.038 seconds).
+Test Case '-[DroidAllyCoreTests.AvailabilityRuntimeStoreTests testOwnedPartialStageAndInterruptedRecoveryResumeWithPrefixProof]' started.
+Test Case '-[DroidAllyCoreTests.AvailabilityRuntimeStoreTests testOwnedPartialStageAndInterruptedRecoveryResumeWithPrefixProof]' passed (0.008 seconds).
+Test Case '-[DroidAllyCoreTests.AvailabilityRuntimeStoreTests testPartiallyDeletedPinnedRetirementWaitsForSuccessorAndUnknownBytesStay]' started.
+Test Case '-[DroidAllyCoreTests.AvailabilityRuntimeStoreTests testPartiallyDeletedPinnedRetirementWaitsForSuccessorAndUnknownBytesStay]' passed (0.007 seconds).
+Test Case '-[DroidAllyCoreTests.AvailabilityRuntimeStoreTests testPartialStageMissingSourceAndForeignBytesAreNeverDeleted]' started.
+Test Case '-[DroidAllyCoreTests.AvailabilityRuntimeStoreTests testPartialStageMissingSourceAndForeignBytesAreNeverDeleted]' passed (0.008 seconds).
+Test Case '-[DroidAllyCoreTests.AvailabilityRuntimeStoreTests testPortableCrashReceiptsRecoverPartialLibrariesAndRetirementWithoutManifest]' started.
+Test Case '-[DroidAllyCoreTests.AvailabilityRuntimeStoreTests testPortableCrashReceiptsRecoverPartialLibrariesAndRetirementWithoutManifest]' passed (0.009 seconds).
+Test Case '-[DroidAllyCoreTests.AvailabilityRuntimeStoreTests testPortableGenerationBindsLibraryBytesAndReclaimsUnderSameEightBound]' started.
+Test Case '-[DroidAllyCoreTests.AvailabilityRuntimeStoreTests testPortableGenerationBindsLibraryBytesAndReclaimsUnderSameEightBound]' passed (0.037 seconds).
+Test Case '-[DroidAllyCoreTests.AvailabilityRuntimeStoreTests testPostRenameReferenceRecheckRollsBackWithoutDeletingBytes]' started.
+Test Case '-[DroidAllyCoreTests.AvailabilityRuntimeStoreTests testPostRenameReferenceRecheckRollsBackWithoutDeletingBytes]' passed (0.047 seconds).
+Test Case '-[DroidAllyCoreTests.AvailabilityRuntimeStoreTests testRepeatedPublicationReusesIdentityWithoutGrowingStore]' started.
+Test Case '-[DroidAllyCoreTests.AvailabilityRuntimeStoreTests testRepeatedPublicationReusesIdentityWithoutGrowingStore]' passed (0.025 seconds).
+Test Case '-[DroidAllyCoreTests.AvailabilityRuntimeStoreTests testRunningLifetimeLeasesAndUnknownReferenceScanFailClosed]' started.
+Test Case '-[DroidAllyCoreTests.AvailabilityRuntimeStoreTests testRunningLifetimeLeasesAndUnknownReferenceScanFailClosed]' passed (0.052 seconds).
+Test Case '-[DroidAllyCoreTests.AvailabilityRuntimeStoreTests testUnreceiptedStageRemainsCountedAtCapacity]' started.
+Test Case '-[DroidAllyCoreTests.AvailabilityRuntimeStoreTests testUnreceiptedStageRemainsCountedAtCapacity]' passed (0.029 seconds).
+Test Suite 'AvailabilityRuntimeStoreTests' passed at 2026-12-03 22:41:04.024.
+	 Executed 16 tests, with 0 failures (0 unexpected) in 3.990 (3.992) seconds
+Test Suite 'CanonicalAliasAdmissionTests' started at 2026-12-03 22:41:04.024.
+Test Case '-[DroidAllyCoreTests.CanonicalAliasAdmissionTests testAbsentPolicyPreservesStandaloneAndCorruptPolicyFailsClosed]' started.
+Test Case '-[DroidAllyCoreTests.CanonicalAliasAdmissionTests testAbsentPolicyPreservesStandaloneAndCorruptPolicyFailsClosed]' passed (0.002 seconds).
+Test Case '-[DroidAllyCoreTests.CanonicalAliasAdmissionTests testCanonicalAudioIntentSharesAliasesAndKeepsLegacyPhoneChoice]' started.
+Test Case '-[DroidAllyCoreTests.CanonicalAliasAdmissionTests testCanonicalAudioIntentSharesAliasesAndKeepsLegacyPhoneChoice]' passed (0.004 seconds).
+Test Case '-[DroidAllyCoreTests.CanonicalAliasAdmissionTests testExplicitInstallationMoveCannotRekeyLiveCaptureAndPreservesStableLeaseIdentity]' started.
+Test Case '-[DroidAllyCoreTests.CanonicalAliasAdmissionTests testExplicitInstallationMoveCannotRekeyLiveCaptureAndPreservesStableLeaseIdentity]' passed (0.004 seconds).
+Test Case '-[DroidAllyCoreTests.CanonicalAliasAdmissionTests testFirstPairingRefusesToRekeyStandaloneCaptureUntilDrained]' started.
+Test Case '-[DroidAllyCoreTests.CanonicalAliasAdmissionTests testFirstPairingRefusesToRekeyStandaloneCaptureUntilDrained]' passed (0.002 seconds).
+Test Case '-[DroidAllyCoreTests.CanonicalAliasAdmissionTests testSameAliasConcurrentAndOtherAliasRefusedUntilLastLeaseDrains]' started.
+Test Case '-[DroidAllyCoreTests.CanonicalAliasAdmissionTests testSameAliasConcurrentAndOtherAliasRefusedUntilLastLeaseDrains]' passed (0.004 seconds).
+Test Case '-[DroidAllyCoreTests.CanonicalAliasAdmissionTests testStopDuringAliasAdmissionDoesNotRetainLateLeaseOrRunADB]' started.
+Test Case '-[DroidAllyCoreTests.CanonicalAliasAdmissionTests testStopDuringAliasAdmissionDoesNotRetainLateLeaseOrRunADB]' passed (0.013 seconds).
+Test Case '-[DroidAllyCoreTests.CanonicalAliasAdmissionTests testSupervisorRetainsLeaseAndCrashGuardDrainsOwnedChild]' started.
+Test Case '-[DroidAllyCoreTests.CanonicalAliasAdmissionTests testSupervisorRetainsLeaseAndCrashGuardDrainsOwnedChild]' passed (0.090 seconds).
+Test Suite 'CanonicalAliasAdmissionTests' passed at 2026-12-03 22:41:04.143.
+	 Executed 7 tests, with 0 failures (0 unexpected) in 0.118 (0.119) seconds
+Test Suite 'CompanionActionsTests' started at 2026-12-03 22:41:04.143.
+Test Case '-[DroidAllyCoreTests.CompanionActionsTests testPresetsBoundLaunchesAndRejectMalformedOrRepeatedPackages]' started.
+Test Case '-[DroidAllyCoreTests.CompanionActionsTests testPresetsBoundLaunchesAndRejectMalformedOrRepeatedPackages]' passed (0.000 seconds).
+Test Case '-[DroidAllyCoreTests.CompanionActionsTests testShareEffectsAreExplicitAndOpeningIsRestrictedToWebLinks]' started.
+Test Case '-[DroidAllyCoreTests.CompanionActionsTests testShareEffectsAreExplicitAndOpeningIsRestrictedToWebLinks]' passed (0.000 seconds).
+Test Suite 'CompanionActionsTests' passed at 2026-12-03 22:41:04.144.
+	 Executed 2 tests, with 0 failures (0 unexpected) in 0.001 (0.001) seconds
+Test Suite 'CompanionBoundaryTests' started at 2026-12-03 22:41:04.144.
+Test Case '-[DroidAllyCoreTests.CompanionBoundaryTests testCancellationBeforeStartAndWhileReceivingCompletesOnce]' started.
+Test Case '-[DroidAllyCoreTests.CompanionBoundaryTests testCancellationBeforeStartAndWhileReceivingCompletesOnce]' passed (1.391 seconds).
+Test Case '-[DroidAllyCoreTests.CompanionBoundaryTests testCanonicalCommandCarriesExpiryAndRejectsConflictingRetry]' started.
+Test Case '-[DroidAllyCoreTests.CompanionBoundaryTests testCanonicalCommandCarriesExpiryAndRejectsConflictingRetry]' passed (0.083 seconds).
+Test Case '-[DroidAllyCoreTests.CompanionBoundaryTests testCatalogDeletedIdentityAndUnicodeScalarBound]' started.
+Test Case '-[DroidAllyCoreTests.CompanionBoundaryTests testCatalogDeletedIdentityAndUnicodeScalarBound]' passed (0.110 seconds).
+Test Case '-[DroidAllyCoreTests.CompanionBoundaryTests testCatalogOptionalActivityRetainsUTF8ByteBound]' started.
+Test Case '-[DroidAllyCoreTests.CompanionBoundaryTests testCatalogOptionalActivityRetainsUTF8ByteBound]' passed (0.124 seconds).
+Test Case '-[DroidAllyCoreTests.CompanionBoundaryTests testCatalogSnapshotAndDeltaPreserveNonASCIILabelsAtScalarBoundary]' started.
+Test Case '-[DroidAllyCoreTests.CompanionBoundaryTests testCatalogSnapshotAndDeltaPreserveNonASCIILabelsAtScalarBoundary]' passed (0.127 seconds).
+Test Case '-[DroidAllyCoreTests.CompanionBoundaryTests testDeepJSONAndNonUTF8AreRejectedBeforeDecoding]' started.
+Test Case '-[DroidAllyCoreTests.CompanionBoundaryTests testDeepJSONAndNonUTF8AreRejectedBeforeDecoding]' passed (0.115 seconds).
+Test Case '-[DroidAllyCoreTests.CompanionBoundaryTests testForwardNoRebindAndExactCleanupWithOwnedFakeADB]' started.
+Test Case '-[DroidAllyCoreTests.CompanionBoundaryTests testForwardNoRebindAndExactCleanupWithOwnedFakeADB]' passed (0.827 seconds).
+Test Case '-[DroidAllyCoreTests.CompanionBoundaryTests testHelloRequiresUUIDAndPositiveOrderedProtocolRange]' started.
+Test Case '-[DroidAllyCoreTests.CompanionBoundaryTests testHelloRequiresUUIDAndPositiveOrderedProtocolRange]' passed (0.226 seconds).
+Test Case '-[DroidAllyCoreTests.CompanionBoundaryTests testKeychainCredentialRoundTripUsesDedicatedRandomIdentity]' started.
+Test Case '-[DroidAllyCoreTests.CompanionBoundaryTests testKeychainCredentialRoundTripUsesDedicatedRandomIdentity]' passed (0.045 seconds).
+Test Case '-[DroidAllyCoreTests.CompanionBoundaryTests testLegacyUnpinnedKeychainRecordRequiresPairingBeforeTransport]' started.
+Test Case '-[DroidAllyCoreTests.CompanionBoundaryTests testLegacyUnpinnedKeychainRecordRequiresPairingBeforeTransport]' passed (0.019 seconds).
+Test Case '-[DroidAllyCoreTests.CompanionBoundaryTests testPairingAndAuthenticatedIdentityBindExpectedInstallation]' started.
+Test Case '-[DroidAllyCoreTests.CompanionBoundaryTests testPairingAndAuthenticatedIdentityBindExpectedInstallation]' passed (0.135 seconds).
+Test Case '-[DroidAllyCoreTests.CompanionBoundaryTests testPNGMustActuallyDecodeAndValidPNGPasses]' started.
+Test Case '-[DroidAllyCoreTests.CompanionBoundaryTests testPNGMustActuallyDecodeAndValidPNGPasses]' passed (0.137 seconds).
+Test Case '-[DroidAllyCoreTests.CompanionBoundaryTests testRequestCorrelationAndMIMEAreRequired]' started.
+Test Case '-[DroidAllyCoreTests.CompanionBoundaryTests testRequestCorrelationAndMIMEAreRequired]' passed (0.139 seconds).
+Test Case '-[DroidAllyCoreTests.CompanionBoundaryTests testTransferReceiptAcknowledgesOnlyVerifiedWholeFileMetadata]' started.
+Test Case '-[DroidAllyCoreTests.CompanionBoundaryTests testTransferReceiptAcknowledgesOnlyVerifiedWholeFileMetadata]' passed (0.067 seconds).
+Test Suite 'CompanionBoundaryTests' passed at 2026-12-03 22:41:07.690.
+	 Executed 14 tests, with 0 failures (0 unexpected) in 3.544 (3.546) seconds
+Test Suite 'CompanionBrokerSchedulerTests' started at 2026-12-03 22:41:07.690.
+Test Case '-[DroidAllyCoreTests.CompanionBrokerSchedulerTests testBatteryAssetLimitDoesNotBlockAnotherPhone]' started.
+Test Case '-[DroidAllyCoreTests.CompanionBrokerSchedulerTests testBatteryAssetLimitDoesNotBlockAnotherPhone]' passed (0.032 seconds).
+Test Case '-[DroidAllyCoreTests.CompanionBrokerSchedulerTests testCancelledQueuedControlAndBulkReturnAcquiredSlots]' started.
+Test Case '-[DroidAllyCoreTests.CompanionBrokerSchedulerTests testCancelledQueuedControlAndBulkReturnAcquiredSlots]' passed (0.048 seconds).
+Test Case '-[DroidAllyCoreTests.CompanionBrokerSchedulerTests testControlQueueBoundAndCancelledWaitersLeaveNoGroupOwnership]' started.
+Test Case '-[DroidAllyCoreTests.CompanionBrokerSchedulerTests testControlQueueBoundAndCancelledWaitersLeaveNoGroupOwnership]' passed (0.009 seconds).
+Test Case '-[DroidAllyCoreTests.CompanionBrokerSchedulerTests testFourGlobalControlLanesPreserveFIFOAmongEligibleWaiters]' started.
+Test Case '-[DroidAllyCoreTests.CompanionBrokerSchedulerTests testFourGlobalControlLanesPreserveFIFOAmongEligibleWaiters]' passed (0.037 seconds).
+Test Case '-[DroidAllyCoreTests.CompanionBrokerSchedulerTests testImmediateCancellationNeverConsumesSlot]' started.
+Test Case '-[DroidAllyCoreTests.CompanionBrokerSchedulerTests testImmediateCancellationNeverConsumesSlot]' passed (0.001 seconds).
+Test Suite 'CompanionBrokerSchedulerTests' passed at 2026-12-03 22:41:07.819.
+	 Executed 5 tests, with 0 failures (0 unexpected) in 0.127 (0.129) seconds
+Test Suite 'CompanionBrokerTLSRaceTests' started at 2026-12-03 22:41:07.819.
+Test Case '-[DroidAllyCoreTests.CompanionBrokerTLSRaceTests testActualTLSApprovedAdmissionFaultsRemainExplicitAndRecoverable]' started.
+Test Case '-[DroidAllyCoreTests.CompanionBrokerTLSRaceTests testActualTLSApprovedAdmissionFaultsRemainExplicitAndRecoverable]' passed (0.670 seconds).
+Test Case '-[DroidAllyCoreTests.CompanionBrokerTLSRaceTests testBlockedRealTLSAuthenticatedIdentityDoesNotStallAnotherPhone]' started.
+Test Case '-[DroidAllyCoreTests.CompanionBrokerTLSRaceTests testBlockedRealTLSAuthenticatedIdentityDoesNotStallAnotherPhone]' passed (0.306 seconds).
+Test Case '-[DroidAllyCoreTests.CompanionBrokerTLSRaceTests testBlockedRealTLSHelloDoesNotStallAnotherPhysicalPhone]' started.
+Test Case '-[DroidAllyCoreTests.CompanionBrokerTLSRaceTests testBlockedRealTLSHelloDoesNotStallAnotherPhysicalPhone]' passed (0.301 seconds).
+Test Case '-[DroidAllyCoreTests.CompanionBrokerTLSRaceTests testBlockedTerminalReceiptShutdownCancelsWaveBeforeOwnerLeaseRelease]' started.
+Test Case '-[DroidAllyCoreTests.CompanionBrokerTLSRaceTests testBlockedTerminalReceiptShutdownCancelsWaveBeforeOwnerLeaseRelease]' passed (0.804 seconds).
+Test Case '-[DroidAllyCoreTests.CompanionBrokerTLSRaceTests testEnrollmentReplacementBeforeSecretRechecksRealTLSPinAndUUID]' started.
+Test Case '-[DroidAllyCoreTests.CompanionBrokerTLSRaceTests testEnrollmentReplacementBeforeSecretRechecksRealTLSPinAndUUID]' passed (0.262 seconds).
+Test Case '-[DroidAllyCoreTests.CompanionBrokerTLSRaceTests testForgetWhileRealPinnedTLSHelloIsSuspendedNeverSendsStoredBearer]' started.
+Test Case '-[DroidAllyCoreTests.CompanionBrokerTLSRaceTests testForgetWhileRealPinnedTLSHelloIsSuspendedNeverSendsStoredBearer]' passed (0.098 seconds).
+Test Case '-[DroidAllyCoreTests.CompanionBrokerTLSRaceTests testHeartbeatRequiresCapabilityAndRecoversMissingPeerSnapshot]' started.
+Test Case '-[DroidAllyCoreTests.CompanionBrokerTLSRaceTests testHeartbeatRequiresCapabilityAndRecoversMissingPeerSnapshot]' passed (0.344 seconds).
+Test Case '-[DroidAllyCoreTests.CompanionBrokerTLSRaceTests testRealAdmissionPeerProtocol]' started.
+Test Case '-[DroidAllyCoreTests.CompanionBrokerTLSRaceTests testRealAdmissionPeerProtocol]' passed (0.071 seconds).
+Test Suite 'CompanionBrokerTLSRaceTests' passed at 2026-12-03 22:41:10.676.
+	 Executed 8 tests, with 0 failures (0 unexpected) in 2.856 (2.857) seconds
+Test Suite 'CompanionBrokerTests' started at 2026-12-03 22:41:10.676.
+Test Case '-[DroidAllyCoreTests.CompanionBrokerTests testActualAnonymousXPCRoundTripNonceCapsCancellationAndGeneration]' started.
+Test Case '-[DroidAllyCoreTests.CompanionBrokerTests testActualAnonymousXPCRoundTripNonceCapsCancellationAndGeneration]' passed (0.009 seconds).
+Test Case '-[DroidAllyCoreTests.CompanionBrokerTests testActualXPCInFlightCancellationReturnsBeforeLateReply]' started.
+Test Case '-[DroidAllyCoreTests.CompanionBrokerTests testActualXPCInFlightCancellationReturnsBeforeLateReply]' passed (0.457 seconds).
+Test Case '-[DroidAllyCoreTests.CompanionBrokerTests testBrokerRejectsPinlessEnrollmentAndUnpinnedConnectBeforePhoneIO]' started.
+Test Case '-[DroidAllyCoreTests.CompanionBrokerTests testBrokerRejectsPinlessEnrollmentAndUnpinnedConnectBeforePhoneIO]' passed (0.002 seconds).
+Test Case '-[DroidAllyCoreTests.CompanionBrokerTests testDeadOwnersAndExpiredCommandsCannotReceive]' started.
+Test Case '-[DroidAllyCoreTests.CompanionBrokerTests testDeadOwnersAndExpiredCommandsCannotReceive]' passed (0.000 seconds).
+Test Case '-[DroidAllyCoreTests.CompanionBrokerTests testGenerationCannotRegressOrReassignSession]' started.
+Test Case '-[DroidAllyCoreTests.CompanionBrokerTests testGenerationCannotRegressOrReassignSession]' passed (0.000 seconds).
+Test Case '-[DroidAllyCoreTests.CompanionBrokerTests testIdenticalRetryDoesNotReopenConflictingRetryRejected]' started.
+Test Case '-[DroidAllyCoreTests.CompanionBrokerTests testIdenticalRetryDoesNotReopenConflictingRetryRejected]' passed (0.000 seconds).
+Test Case '-[DroidAllyCoreTests.CompanionBrokerTests testLocalForgetDeletesOnlyExactCredentialAndRetainsPolicyAndOtherPhone]' started.
+Test Case '-[DroidAllyCoreTests.CompanionBrokerTests testLocalForgetDeletesOnlyExactCredentialAndRetainsPolicyAndOtherPhone]' passed (0.064 seconds).
+Test Case '-[DroidAllyCoreTests.CompanionBrokerTests testMacIdentityPersistsBeforeAnyPhoneRequestAndUnsafeStateFailsClosed]' started.
+Test Case '-[DroidAllyCoreTests.CompanionBrokerTests testMacIdentityPersistsBeforeAnyPhoneRequestAndUnsafeStateFailsClosed]' passed (0.003 seconds).
+Test Case '-[DroidAllyCoreTests.CompanionBrokerTests testMailboxBackpressureAndBoundedPolling]' started.
+Test Case '-[DroidAllyCoreTests.CompanionBrokerTests testMailboxBackpressureAndBoundedPolling]' passed (0.001 seconds).
+Test Case '-[DroidAllyCoreTests.CompanionBrokerTests testNonceConstantTimeComparisonAndEnvelopeCorrelation]' started.
+Test Case '-[DroidAllyCoreTests.CompanionBrokerTests testNonceConstantTimeComparisonAndEnvelopeCorrelation]' passed (0.000 seconds).
+Test Case '-[DroidAllyCoreTests.CompanionBrokerTests testOnlyRegisteredLauncherCanOpenAndNoCrossPhoneStop]' started.
+Test Case '-[DroidAllyCoreTests.CompanionBrokerTests testOnlyRegisteredLauncherCanOpenAndNoCrossPhoneStop]' passed (0.000 seconds).
+Test Case '-[DroidAllyCoreTests.CompanionBrokerTests testOwnerKernelIdentityAndProcessReuse]' started.
+Test Case '-[DroidAllyCoreTests.CompanionBrokerTests testOwnerKernelIdentityAndProcessReuse]' passed (0.000 seconds).
+Test Case '-[DroidAllyCoreTests.CompanionBrokerTests testPhoneSessionCapacityIsGlobalAcrossProcesses]' started.
+Test Case '-[DroidAllyCoreTests.CompanionBrokerTests testPhoneSessionCapacityIsGlobalAcrossProcesses]' passed (0.000 seconds).
+Test Case '-[DroidAllyCoreTests.CompanionBrokerTests testRemoteExpiryNotExtendedAndFutureDeadlinesRejected]' started.
+Test Case '-[DroidAllyCoreTests.CompanionBrokerTests testRemoteExpiryNotExtendedAndFutureDeadlinesRejected]' passed (0.000 seconds).
+Test Case '-[DroidAllyCoreTests.CompanionBrokerTests testReplacementGenerationCancelsPriorMailbox]' started.
+Test Case '-[DroidAllyCoreTests.CompanionBrokerTests testReplacementGenerationCancelsPriorMailbox]' passed (0.000 seconds).
+Test Case '-[DroidAllyCoreTests.CompanionBrokerTests testSessionLabelsUseScalarBoundsRatherThanGraphemeOrByteCounts]' started.
+Test Case '-[DroidAllyCoreTests.CompanionBrokerTests testSessionLabelsUseScalarBoundsRatherThanGraphemeOrByteCounts]' passed (0.000 seconds).
+Test Case '-[DroidAllyCoreTests.CompanionBrokerTests testSessionValidationDoesNotPartiallyReplace]' started.
+Test Case '-[DroidAllyCoreTests.CompanionBrokerTests testSessionValidationDoesNotPartiallyReplace]' passed (0.000 seconds).
+Test Case '-[DroidAllyCoreTests.CompanionBrokerTests testSignedHostValidationRejectsSubstitutionSymlinkAndWrongProcess]' started.
+Test Case '-[DroidAllyCoreTests.CompanionBrokerTests testSignedHostValidationRejectsSubstitutionSymlinkAndWrongProcess]' passed (0.103 seconds).
+Test Case '-[DroidAllyCoreTests.CompanionBrokerTests testStopRoutesExactOwnerAndFencesAcknowledgement]' started.
+Test Case '-[DroidAllyCoreTests.CompanionBrokerTests testStopRoutesExactOwnerAndFencesAcknowledgement]' passed (0.000 seconds).
+Test Suite 'CompanionBrokerTests' passed at 2026-12-03 22:41:11.318.
+	 Executed 19 tests, with 0 failures (0 unexpected) in 0.641 (0.642) seconds
+Test Suite 'CompanionCatalogReadScopeTests' started at 2026-12-03 22:41:11.318.
+Test Case '-[DroidAllyCoreTests.CompanionCatalogReadScopeTests testDelayedCatalogAfterForgetNeverReturnsOldTrustDataEvenForLegacyReader]' started.
+Test Case '-[DroidAllyCoreTests.CompanionCatalogReadScopeTests testDelayedCatalogAfterForgetNeverReturnsOldTrustDataEvenForLegacyReader]' passed (0.222 seconds).
+Test Case '-[DroidAllyCoreTests.CompanionCatalogReadScopeTests testDelayedCatalogAfterTransportReplacementCannotPublishIntoNewConnection]' started.
+Test Case '-[DroidAllyCoreTests.CompanionCatalogReadScopeTests testDelayedCatalogAfterTransportReplacementCannotPublishIntoNewConnection]' passed (0.280 seconds).
+Test Case '-[DroidAllyCoreTests.CompanionCatalogReadScopeTests testExactCatalogReadReplayAfterForgetRechecksAuthorityInsteadOfReturningCachedData]' started.
+Test Case '-[DroidAllyCoreTests.CompanionCatalogReadScopeTests testExactCatalogReadReplayAfterForgetRechecksAuthorityInsteadOfReturningCachedData]' passed (0.112 seconds).
+Test Case '-[DroidAllyCoreTests.CompanionCatalogReadScopeTests testMatchingAndLegacyCatalogReadsRemainCompatible]' started.
+Test Case '-[DroidAllyCoreTests.CompanionCatalogReadScopeTests testMatchingAndLegacyCatalogReadsRemainCompatible]' passed (0.128 seconds).
+Test Case '-[DroidAllyCoreTests.CompanionCatalogReadScopeTests testWrongExpectedTrustFailsBeforeLocalExportPolicyRead]' started.
+Test Case '-[DroidAllyCoreTests.CompanionCatalogReadScopeTests testWrongExpectedTrustFailsBeforeLocalExportPolicyRead]' passed (0.100 seconds).
+Test Case '-[DroidAllyCoreTests.CompanionCatalogReadScopeTests testWrongOrMalformedExpectedTrustRejectsBeforeCatalogHTTP]' started.
+Test Case '-[DroidAllyCoreTests.CompanionCatalogReadScopeTests testWrongOrMalformedExpectedTrustRejectsBeforeCatalogHTTP]' passed (0.100 seconds).
+Test Suite 'CompanionCatalogReadScopeTests' passed at 2026-12-03 22:41:12.261.
+	 Executed 6 tests, with 0 failures (0 unexpected) in 0.942 (0.943) seconds
+Test Suite 'CompanionCatalogSignalTests' started at 2026-12-03 22:41:12.261.
+Test Case '-[DroidAllyCoreTests.CompanionCatalogSignalTests testAuthenticatedEventAdvancesOncePersistsCursorAndDoesNotCrowdInbox]' started.
+Test Case '-[DroidAllyCoreTests.CompanionCatalogSignalTests testAuthenticatedEventAdvancesOncePersistsCursorAndDoesNotCrowdInbox]' passed (0.119 seconds).
+Test Case '-[DroidAllyCoreTests.CompanionCatalogSignalTests testEpochDiscontinuityAdvancesTokenWithoutFetchingCatalog]' started.
+Test Case '-[DroidAllyCoreTests.CompanionCatalogSignalTests testEpochDiscontinuityAdvancesTokenWithoutFetchingCatalog]' passed (0.113 seconds).
+Test Case '-[DroidAllyCoreTests.CompanionCatalogSignalTests testLegacyJournalAuthenticatedConnectSeedsPersistentTokenAndStatusNeverFetchesCatalog]' started.
+Test Case '-[DroidAllyCoreTests.CompanionCatalogSignalTests testLegacyJournalAuthenticatedConnectSeedsPersistentTokenAndStatusNeverFetchesCatalog]' passed (0.101 seconds).
+Test Case '-[DroidAllyCoreTests.CompanionCatalogSignalTests testResetReplayAndReconnectCannotCollapseToOldEventTokenAndForgetClearsAuthority]' started.
+Test Case '-[DroidAllyCoreTests.CompanionCatalogSignalTests testResetReplayAndReconnectCannotCollapseToOldEventTokenAndForgetClearsAuthority]' passed (0.357 seconds).
+Test Case '-[DroidAllyCoreTests.CompanionCatalogSignalTests testSelfRevocationClearsCatalogSignalAndDedupAuthority]' started.
+Test Case '-[DroidAllyCoreTests.CompanionCatalogSignalTests testSelfRevocationClearsCatalogSignalAndDedupAuthority]' passed (0.126 seconds).
+Test Case '-[DroidAllyCoreTests.CompanionCatalogSignalTests testWrongTrustAndUnrelatedEventsCannotInvalidateCurrentCatalog]' started.
+Test Case '-[DroidAllyCoreTests.CompanionCatalogSignalTests testWrongTrustAndUnrelatedEventsCannotInvalidateCurrentCatalog]' passed (0.238 seconds).
+Test Suite 'CompanionCatalogSignalTests' passed at 2026-12-03 22:41:13.315.
+	 Executed 6 tests, with 0 failures (0 unexpected) in 1.054 (1.055) seconds
+Test Suite 'CompanionCleanupSecurityTests' started at 2026-12-03 22:41:13.315.
+Test Case '-[DroidAllyCoreTests.CompanionCleanupSecurityTests testForgetPersistenceFailureRetainsForwardAndRetriesCleanupBeforeStorageRecovery]' started.
+Test Case '-[DroidAllyCoreTests.CompanionCleanupSecurityTests testForgetPersistenceFailureRetainsForwardAndRetriesCleanupBeforeStorageRecovery]' passed (1.576 seconds).
+Test Case '-[DroidAllyCoreTests.CompanionCleanupSecurityTests testLegacyCredentialForAnotherPhoneCannotBlockHealthyNewAlias]' started.
+Test Case '-[DroidAllyCoreTests.CompanionCleanupSecurityTests testLegacyCredentialForAnotherPhoneCannotBlockHealthyNewAlias]' passed (0.120 seconds).
+Test Case '-[DroidAllyCoreTests.CompanionCleanupSecurityTests testShutdownDuringAuthenticatedIdentityCannotPublishLateAdmission]' started.
+Test Case '-[DroidAllyCoreTests.CompanionCleanupSecurityTests testShutdownDuringAuthenticatedIdentityCannotPublishLateAdmission]' passed (0.098 seconds).
+Test Case '-[DroidAllyCoreTests.CompanionCleanupSecurityTests testShutdownDuringPinnedHelloCannotSendStoredBearerOrPublishAdmission]' started.
+Test Case '-[DroidAllyCoreTests.CompanionCleanupSecurityTests testShutdownDuringPinnedHelloCannotSendStoredBearerOrPublishAdmission]' passed (0.100 seconds).
+Test Suite 'CompanionCleanupSecurityTests' passed at 2026-12-03 22:41:15.209.
+	 Executed 4 tests, with 0 failures (0 unexpected) in 1.894 (1.894) seconds
+Test Suite 'CompanionClockTests' started at 2026-12-03 22:41:15.210.
+Test Case '-[DroidAllyCoreTests.CompanionClockTests testActualTLSCancelledClockSamplingNeverPostsEffect]' started.
+Test Case '-[DroidAllyCoreTests.CompanionClockTests testActualTLSCancelledClockSamplingNeverPostsEffect]' passed (0.078 seconds).
+Test Case '-[DroidAllyCoreTests.CompanionClockTests testActualTLSEpochResetCannotRefreshCanonicalRequestExpiry]' started.
+Test Case '-[DroidAllyCoreTests.CompanionClockTests testActualTLSEpochResetCannotRefreshCanonicalRequestExpiry]' passed (0.082 seconds).
+Test Case '-[DroidAllyCoreTests.CompanionClockTests testActualTLSLocalExpiryNeverReissuesSameRequestID]' started.
+Test Case '-[DroidAllyCoreTests.CompanionClockTests testActualTLSLocalExpiryNeverReissuesSameRequestID]' passed (30.263 seconds).
+Test Case '-[DroidAllyCoreTests.CompanionClockTests testAdmissionAllowsTruthfulLateAckButCannotReviveOrRepoll]' started.
+Test Case '-[DroidAllyCoreTests.CompanionClockTests testAdmissionAllowsTruthfulLateAckButCannotReviveOrRepoll]' passed (0.000 seconds).
+Test Case '-[DroidAllyCoreTests.CompanionClockTests testCommittedIntentPendingReceiptIsCanonicalAndCannotClaimWrapper]' started.
+Test Case '-[DroidAllyCoreTests.CompanionClockTests testCommittedIntentPendingReceiptIsCanonicalAndCannotClaimWrapper]' passed (0.000 seconds).
+Test Case '-[DroidAllyCoreTests.CompanionClockTests testCommittedSelectionQueuedExpiryAndOwnerRejectionPreserveIntent]' started.
+Test Case '-[DroidAllyCoreTests.CompanionClockTests testCommittedSelectionQueuedExpiryAndOwnerRejectionPreserveIntent]' passed (0.000 seconds).
+Test Case '-[DroidAllyCoreTests.CompanionClockTests testCrashGapReplayedSelectionRecordsUnknownWithoutWrapperWork]' started.
+Test Case '-[DroidAllyCoreTests.CompanionClockTests testCrashGapReplayedSelectionRecordsUnknownWithoutWrapperWork]' passed (0.003 seconds).
+Test Case '-[DroidAllyCoreTests.CompanionClockTests testFreshnessRTTAndServiceEpochFailClosed]' started.
+Test Case '-[DroidAllyCoreTests.CompanionClockTests testFreshnessRTTAndServiceEpochFailClosed]' passed (0.000 seconds).
+Test Case '-[DroidAllyCoreTests.CompanionClockTests testFutureExpiredAndWidenedPeerBudgetsRejected]' started.
+Test Case '-[DroidAllyCoreTests.CompanionClockTests testFutureExpiredAndWidenedPeerBudgetsRejected]' passed (0.000 seconds).
+Test Case '-[DroidAllyCoreTests.CompanionClockTests testHungLiveAdmittedOwnersBecomeUnknownWithoutRequeueAndFreeCapacity]' started.
+Test Case '-[DroidAllyCoreTests.CompanionClockTests testHungLiveAdmittedOwnersBecomeUnknownWithoutRequeueAndFreeCapacity]' passed (0.003 seconds).
+Test Case '-[DroidAllyCoreTests.CompanionClockTests testLocalDeadlineSurvivesWallChangeButNeverBootResetOrExpiry]' started.
+Test Case '-[DroidAllyCoreTests.CompanionClockTests testLocalDeadlineSurvivesWallChangeButNeverBootResetOrExpiry]' passed (0.000 seconds).
+Test Case '-[DroidAllyCoreTests.CompanionClockTests testOwnerLossAdmittedUnknownAndQueuedExpiredNeverReopens]' started.
+Test Case '-[DroidAllyCoreTests.CompanionClockTests testOwnerLossAdmittedUnknownAndQueuedExpiredNeverReopens]' passed (0.000 seconds).
+Test Case '-[DroidAllyCoreTests.CompanionClockTests testPairingUsesPinnedPhoneWallSnapshotAndKeepsOriginalWindow]' started.
+Test Case '-[DroidAllyCoreTests.CompanionClockTests testPairingUsesPinnedPhoneWallSnapshotAndKeepsOriginalWindow]' passed (0.000 seconds).
+Test Case '-[DroidAllyCoreTests.CompanionClockTests testPinnedTLSIdentityChangeRejectsClockBeforeCommand]' started.
+Test Case '-[DroidAllyCoreTests.CompanionClockTests testPinnedTLSIdentityChangeRejectsClockBeforeCommand]' passed (0.089 seconds).
+Test Case '-[DroidAllyCoreTests.CompanionClockTests testStructuralQRParsingDoesNotTrustMacWallClock]' started.
+Test Case '-[DroidAllyCoreTests.CompanionClockTests testStructuralQRParsingDoesNotTrustMacWallClock]' passed (0.001 seconds).
+Test Case '-[DroidAllyCoreTests.CompanionClockTests testWallClockSkewAndJumpNeverChangesCommandBudget]' started.
+Test Case '-[DroidAllyCoreTests.CompanionClockTests testWallClockSkewAndJumpNeverChangesCommandBudget]' passed (0.001 seconds).
+Test Suite 'CompanionClockTests' passed at 2026-12-03 22:41:45.732.
+	 Executed 16 tests, with 0 failures (0 unexpected) in 30.521 (30.523) seconds
+Test Suite 'CompanionCommandSecurityTests' started at 2026-12-03 22:41:45.732.
+Test Case '-[DroidAllyCoreTests.CompanionCommandSecurityTests testActualXPCAdmissionGrantsExecutionOnlyOnceAcrossBothRetryIdentities]' started.
+Test Case '-[DroidAllyCoreTests.CompanionCommandSecurityTests testActualXPCAdmissionGrantsExecutionOnlyOnceAcrossBothRetryIdentities]' passed (0.009 seconds).
+Test Case '-[DroidAllyCoreTests.CompanionCommandSecurityTests testAggregateChildIdentityCannotBecomeAggregateParent]' started.
+Test Case '-[DroidAllyCoreTests.CompanionCommandSecurityTests testAggregateChildIdentityCannotBecomeAggregateParent]' passed (0.003 seconds).
+Test Case '-[DroidAllyCoreTests.CompanionCommandSecurityTests testAnotherPhoneHostCannotKeepMissingOwnersAdmittedCommandAlive]' started.
+Test Case '-[DroidAllyCoreTests.CompanionCommandSecurityTests testAnotherPhoneHostCannotKeepMissingOwnersAdmittedCommandAlive]' passed (0.000 seconds).
+Test Case '-[DroidAllyCoreTests.CompanionCommandSecurityTests testCompatibleLauncherNeverReroutesStopFromLegacyWindowOwner]' started.
+Test Case '-[DroidAllyCoreTests.CompanionCommandSecurityTests testCompatibleLauncherNeverReroutesStopFromLegacyWindowOwner]' passed (0.000 seconds).
+Test Case '-[DroidAllyCoreTests.CompanionCommandSecurityTests testExactAggregateRetryDoesNotCaptureNewSessions]' started.
+Test Case '-[DroidAllyCoreTests.CompanionCommandSecurityTests testExactAggregateRetryDoesNotCaptureNewSessions]' passed (0.003 seconds).
+Test Case '-[DroidAllyCoreTests.CompanionCommandSecurityTests testLegacyAcceptedRowsSettleUnknownAndNeverResumeBeforeTheirDeadline]' started.
+Test Case '-[DroidAllyCoreTests.CompanionCommandSecurityTests testLegacyAcceptedRowsSettleUnknownAndNeverResumeBeforeTheirDeadline]' passed (0.000 seconds).
+Test Case '-[DroidAllyCoreTests.CompanionCommandSecurityTests testLegacyWireOwnerRetainsDashboardButCannotPollOrReceiveActions]' started.
+Test Case '-[DroidAllyCoreTests.CompanionCommandSecurityTests testLegacyWireOwnerRetainsDashboardButCannotPollOrReceiveActions]' passed (0.003 seconds).
+Test Case '-[DroidAllyCoreTests.CompanionCommandSecurityTests testMissingChildCrashGapSettlesUnknownWithoutRequeue]' started.
+Test Case '-[DroidAllyCoreTests.CompanionCommandSecurityTests testMissingChildCrashGapSettlesUnknownWithoutRequeue]' passed (0.003 seconds).
+Test Case '-[DroidAllyCoreTests.CompanionCommandSecurityTests testOrdinaryCommandIdentityCannotBecomeStopAll]' started.
+Test Case '-[DroidAllyCoreTests.CompanionCommandSecurityTests testOrdinaryCommandIdentityCannotBecomeStopAll]' passed (0.007 seconds).
+Test Case '-[DroidAllyCoreTests.CompanionCommandSecurityTests testPersistedMissingCapabilityCannotBeAssignedOrReceiveAdmittedWork]' started.
+Test Case '-[DroidAllyCoreTests.CompanionCommandSecurityTests testPersistedMissingCapabilityCannotBeAssignedOrReceiveAdmittedWork]' passed (0.000 seconds).
+Test Case '-[DroidAllyCoreTests.CompanionCommandSecurityTests testPublishingAnotherPhoneDoesNotInvalidateSameProcessCommandGeneration]' started.
+Test Case '-[DroidAllyCoreTests.CompanionCommandSecurityTests testPublishingAnotherPhoneDoesNotInvalidateSameProcessCommandGeneration]' passed (0.000 seconds).
+Test Case '-[DroidAllyCoreTests.CompanionCommandSecurityTests testRealTLSDelayedAdmissionCannotGrantAfterForgetOrShutdown]' started.
+Test Case '-[DroidAllyCoreTests.CompanionCommandSecurityTests testRealTLSDelayedAdmissionCannotGrantAfterForgetOrShutdown]' passed (0.238 seconds).
+Test Case '-[DroidAllyCoreTests.CompanionCommandSecurityTests testStopAllIdentityCannotBeReusedAsDifferentKind]' started.
+Test Case '-[DroidAllyCoreTests.CompanionCommandSecurityTests testStopAllIdentityCannotBeReusedAsDifferentKind]' passed (0.004 seconds).
+Test Case '-[DroidAllyCoreTests.CompanionCommandSecurityTests testStopAllIdentityCannotBeReusedForAnotherPhone]' started.
+Test Case '-[DroidAllyCoreTests.CompanionCommandSecurityTests testStopAllIdentityCannotBeReusedForAnotherPhone]' passed (0.003 seconds).
+Test Case '-[DroidAllyCoreTests.CompanionCommandSecurityTests testUnknownAggregateOutcomeSurvivesChildReceiptEviction]' started.
+Test Case '-[DroidAllyCoreTests.CompanionCommandSecurityTests testUnknownAggregateOutcomeSurvivesChildReceiptEviction]' passed (0.005 seconds).
+Test Suite 'CompanionCommandSecurityTests' passed at 2026-12-03 22:41:46.014.
+	 Executed 15 tests, with 0 failures (0 unexpected) in 0.280 (0.281) seconds
+Test Suite 'CompanionDiagnosticsTests' started at 2026-12-03 22:41:46.014.
+Test Case '-[DroidAllyCoreTests.CompanionDiagnosticsTests testOnlyTypedOperationalFieldsCanLeaveDiagnostics]' started.
+Test Case '-[DroidAllyCoreTests.CompanionDiagnosticsTests testOnlyTypedOperationalFieldsCanLeaveDiagnostics]' passed (0.000 seconds).
+Test Case '-[DroidAllyCoreTests.CompanionDiagnosticsTests testUnknownInvalidAndMissingFactsAreNotReportedAsZero]' started.
+Test Case '-[DroidAllyCoreTests.CompanionDiagnosticsTests testUnknownInvalidAndMissingFactsAreNotReportedAsZero]' passed (0.000 seconds).
+Test Suite 'CompanionDiagnosticsTests' passed at 2026-12-03 22:41:46.014.
+	 Executed 2 tests, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+Test Suite 'CompanionJournalSecurityTests' started at 2026-12-03 22:41:46.014.
+Test Case '-[DroidAllyCoreTests.CompanionJournalSecurityTests testByteLimitAndNonprivateDirectoryFailBeforePublication]' started.
+Test Case '-[DroidAllyCoreTests.CompanionJournalSecurityTests testByteLimitAndNonprivateDirectoryFailBeforePublication]' passed (0.000 seconds).
+Test Case '-[DroidAllyCoreTests.CompanionJournalSecurityTests testPublicationFaultsExposeOnlyCompletePrivateOldOrNewDocuments]' started.
+Test Case '-[DroidAllyCoreTests.CompanionJournalSecurityTests testPublicationFaultsExposeOnlyCompletePrivateOldOrNewDocuments]' passed (0.003 seconds).
+Test Case '-[DroidAllyCoreTests.CompanionJournalSecurityTests testSymlinkAndHardlinkTargetsCannotOverwriteOtherFiles]' started.
+Test Case '-[DroidAllyCoreTests.CompanionJournalSecurityTests testSymlinkAndHardlinkTargetsCannotOverwriteOtherFiles]' passed (0.002 seconds).
+Test Suite 'CompanionJournalSecurityTests' passed at 2026-12-03 22:41:46.020.
+	 Executed 3 tests, with 0 failures (0 unexpected) in 0.005 (0.006) seconds
+Test Suite 'CompanionNotificationSecurityTests' started at 2026-12-03 22:41:46.020.
+Test Case '-[DroidAllyCoreTests.CompanionNotificationSecurityTests testAdmittedPreferenceCarriesExpectedTrustInCanonicalWirePayload]' started.
+Test Case '-[DroidAllyCoreTests.CompanionNotificationSecurityTests testAdmittedPreferenceCarriesExpectedTrustInCanonicalWirePayload]' passed (0.132 seconds).
+Test Case '-[DroidAllyCoreTests.CompanionNotificationSecurityTests testAuthenticatedEventFailureInvalidatesOnlyDeviceNotifications]' started.
+Test Case '-[DroidAllyCoreTests.CompanionNotificationSecurityTests testAuthenticatedEventFailureInvalidatesOnlyDeviceNotifications]' passed (0.108 seconds).
+Test Case '-[DroidAllyCoreTests.CompanionNotificationSecurityTests testCurrentNotificationActionsCarryOriginalTrust]' started.
+Test Case '-[DroidAllyCoreTests.CompanionNotificationSecurityTests testCurrentNotificationActionsCarryOriginalTrust]' passed (0.130 seconds).
+Test Case '-[DroidAllyCoreTests.CompanionNotificationSecurityTests testEventResetAndEpochChangeInvalidateOnlyDeviceNotifications]' started.
+Test Case '-[DroidAllyCoreTests.CompanionNotificationSecurityTests testEventResetAndEpochChangeInvalidateOnlyDeviceNotifications]' passed (0.215 seconds).
+Test Case '-[DroidAllyCoreTests.CompanionNotificationSecurityTests testHistoricalNotificationActionsAreRefusedBeforeWire]' started.
+Test Case '-[DroidAllyCoreTests.CompanionNotificationSecurityTests testHistoricalNotificationActionsAreRefusedBeforeWire]' passed (0.184 seconds).
+Test Case '-[DroidAllyCoreTests.CompanionNotificationSecurityTests testLegacyPhoneWithoutScopeCapabilityReceivesNoNotificationCommand]' started.
+Test Case '-[DroidAllyCoreTests.CompanionNotificationSecurityTests testLegacyPhoneWithoutScopeCapabilityReceivesNoNotificationCommand]' passed (0.097 seconds).
+Test Case '-[DroidAllyCoreTests.CompanionNotificationSecurityTests testMissingAndMismatchedTrustNeverSendNotificationPreference]' started.
+Test Case '-[DroidAllyCoreTests.CompanionNotificationSecurityTests testMissingAndMismatchedTrustNeverSendNotificationPreference]' passed (0.110 seconds).
+Test Case '-[DroidAllyCoreTests.CompanionNotificationSecurityTests testOldPollerFailureCannotRemoveReconnectedTransport]' started.
+Test Case '-[DroidAllyCoreTests.CompanionNotificationSecurityTests testOldPollerFailureCannotRemoveReconnectedTransport]' passed (0.347 seconds).
+Test Case '-[DroidAllyCoreTests.CompanionNotificationSecurityTests testQueuedPreferenceRevalidatesTrustBeforeEnteringWire]' started.
+Test Case '-[DroidAllyCoreTests.CompanionNotificationSecurityTests testQueuedPreferenceRevalidatesTrustBeforeEnteringWire]' passed (0.114 seconds).
+Test Suite 'CompanionNotificationSecurityTests' passed at 2026-12-03 22:41:47.458.
+	 Executed 9 tests, with 0 failures (0 unexpected) in 1.437 (1.438) seconds
+Test Suite 'CompanionPendingAdmissionTests' started at 2026-12-03 22:41:47.458.
+Test Case '-[DroidAllyCoreTests.CompanionPendingAdmissionTests testCandidateNeverAppearsInNormalAccountsAndWrongFinalizeIsFenced]' started.
+Test Case '-[DroidAllyCoreTests.CompanionPendingAdmissionTests testCandidateNeverAppearsInNormalAccountsAndWrongFinalizeIsFenced]' passed (0.085 seconds).
+Test Case '-[DroidAllyCoreTests.CompanionPendingAdmissionTests testConflictingStageSaveAndExpiredCallbackCannotFinalize]' started.
+Test Case '-[DroidAllyCoreTests.CompanionPendingAdmissionTests testConflictingStageSaveAndExpiredCallbackCannotFinalize]' passed (0.232 seconds).
+Test Case '-[DroidAllyCoreTests.CompanionPendingAdmissionTests testPendingJournalRefusesAutomaticConnectAndExpiredRecoveryBeforePhoneIO]' started.
+Test Case '-[DroidAllyCoreTests.CompanionPendingAdmissionTests testPendingJournalRefusesAutomaticConnectAndExpiredRecoveryBeforePhoneIO]' passed (0.007 seconds).
+Test Case '-[DroidAllyCoreTests.CompanionPendingAdmissionTests testPolicyBindFailureDoesNotPromoteCandidateAndForgetCanRetireIt]' started.
+Test Case '-[DroidAllyCoreTests.CompanionPendingAdmissionTests testPolicyBindFailureDoesNotPromoteCandidateAndForgetCanRetireIt]' passed (0.040 seconds).
+Test Suite 'CompanionPendingAdmissionTests' passed at 2026-12-03 22:41:47.821.
+	 Executed 4 tests, with 0 failures (0 unexpected) in 0.362 (0.363) seconds
+Test Suite 'CompanionPerformanceTests' started at 2026-12-03 22:41:47.821.
+Test Case '-[DroidAllyCoreTests.CompanionPerformanceTests testLegacyConfigurationKeepsThirtyFPSAndDecorations]' started.
+Test Case '-[DroidAllyCoreTests.CompanionPerformanceTests testLegacyConfigurationKeepsThirtyFPSAndDecorations]' passed (0.001 seconds).
+Test Case '-[DroidAllyCoreTests.CompanionPerformanceTests testPersistedInvalidRateFailsRatherThanClamping]' started.
+Test Case '-[DroidAllyCoreTests.CompanionPerformanceTests testPersistedInvalidRateFailsRatherThanClamping]' passed (0.000 seconds).
+Test Case '-[DroidAllyCoreTests.CompanionPerformanceTests testProfilesPreserveDisplayAndBackendAcrossPersistence]' started.
+Test Case '-[DroidAllyCoreTests.CompanionPerformanceTests testProfilesPreserveDisplayAndBackendAcrossPersistence]' passed (0.000 seconds).
+Test Suite 'CompanionPerformanceTests' passed at 2026-12-03 22:41:47.823.
+	 Executed 3 tests, with 0 failures (0 unexpected) in 0.001 (0.002) seconds
+Test Suite 'CompanionProfileCommitTests' started at 2026-12-03 22:41:47.823.
+Test Case '-[DroidAllyCoreTests.CompanionProfileCommitTests testProfilePublicationRequiresExactAdmittedOwnerAndAppliedPhoneReceipt]' started.
+Test Case '-[DroidAllyCoreTests.CompanionProfileCommitTests testProfilePublicationRequiresExactAdmittedOwnerAndAppliedPhoneReceipt]' passed (0.253 seconds).
+Test Case '-[DroidAllyCoreTests.CompanionProfileCommitTests testRevocationWhileQueuedCannotSendProfileThroughCapturedTransport]' started.
+Test Case '-[DroidAllyCoreTests.CompanionProfileCommitTests testRevocationWhileQueuedCannotSendProfileThroughCapturedTransport]' passed (0.207 seconds).
+Test Suite 'CompanionProfileCommitTests' passed at 2026-12-03 22:41:48.283.
+	 Executed 2 tests, with 0 failures (0 unexpected) in 0.460 (0.460) seconds
+Test Suite 'CompanionQAScopeTests' started at 2026-12-03 22:41:48.283.
+Test Case '-[DroidAllyCoreTests.CompanionQAScopeTests testExplicitScopeFiltersOnlyOneOwnedEmulatorAndSeparatesAllPaths]' started.
+Test Case '-[DroidAllyCoreTests.CompanionQAScopeTests testExplicitScopeFiltersOnlyOneOwnedEmulatorAndSeparatesAllPaths]' passed (0.001 seconds).
+Test Case '-[DroidAllyCoreTests.CompanionQAScopeTests testInvalidScopeCannotFallBackToProduction]' started.
+Test Case '-[DroidAllyCoreTests.CompanionQAScopeTests testInvalidScopeCannotFallBackToProduction]' passed (0.000 seconds).
+Test Suite 'CompanionQAScopeTests' passed at 2026-12-03 22:41:48.284.
+	 Executed 2 tests, with 0 failures (0 unexpected) in 0.001 (0.001) seconds
+Test Suite 'CompanionQRImageReaderTests' started at 2026-12-03 22:41:48.284.
+Test Case '-[DroidAllyCoreTests.CompanionQRImageReaderTests testActualImageDecodesCurrentPairingQRAndValidatesIdentity]' started.
+Test Case '-[DroidAllyCoreTests.CompanionQRImageReaderTests testActualImageDecodesCurrentPairingQRAndValidatesIdentity]' passed (0.146 seconds).
+Test Case '-[DroidAllyCoreTests.CompanionQRImageReaderTests testActualNonQRImageAndOversizedInputAreRejected]' started.
+Test Case '-[DroidAllyCoreTests.CompanionQRImageReaderTests testActualNonQRImageAndOversizedInputAreRejected]' passed (0.022 seconds).
+Test Suite 'CompanionQRImageReaderTests' passed at 2026-12-03 22:41:48.452.
+	 Executed 2 tests, with 0 failures (0 unexpected) in 0.167 (0.168) seconds
+Test Suite 'CompanionReleaseMetadataTests' started at 2026-12-03 22:41:48.452.
+Test Case '-[DroidAllyCoreTests.CompanionReleaseMetadataTests testNotarizedMetadataRequiresReviewedTeamSourceAndBuild]' started.
+Test Case '-[DroidAllyCoreTests.CompanionReleaseMetadataTests testNotarizedMetadataRequiresReviewedTeamSourceAndBuild]' passed (0.001 seconds).
+Test Case '-[DroidAllyCoreTests.CompanionReleaseMetadataTests testReleaseMetadataBindsExactVersionPlatformAndOfficialArtifact]' started.
+Test Case '-[DroidAllyCoreTests.CompanionReleaseMetadataTests testReleaseMetadataBindsExactVersionPlatformAndOfficialArtifact]' passed (0.000 seconds).
+Test Case '-[DroidAllyCoreTests.CompanionReleaseMetadataTests testReleaseMetadataRefusesSubstitutedURLsUnknownSigningAndUnsafeBounds]' started.
+Test Case '-[DroidAllyCoreTests.CompanionReleaseMetadataTests testReleaseMetadataRefusesSubstitutedURLsUnknownSigningAndUnsafeBounds]' passed (0.000 seconds).
+Test Case '-[DroidAllyCoreTests.CompanionReleaseMetadataTests testWireMetadataRejectsDuplicateEscapedKeysNestedValuesAndByteAbuse]' started.
+Test Case '-[DroidAllyCoreTests.CompanionReleaseMetadataTests testWireMetadataRejectsDuplicateEscapedKeysNestedValuesAndByteAbuse]' passed (0.000 seconds).
+Test Suite 'CompanionReleaseMetadataTests' passed at 2026-12-03 22:41:48.453.
+	 Executed 4 tests, with 0 failures (0 unexpected) in 0.001 (0.001) seconds
+Test Suite 'CompanionSecurityTests' started at 2026-12-03 22:41:48.453.
+Test Case '-[DroidAllyCoreTests.CompanionSecurityTests testCancellationDuringTLSHandshakeSendsNoApplicationBytes]' started.
+Test Case '-[DroidAllyCoreTests.CompanionSecurityTests testCancellationDuringTLSHandshakeSendsNoApplicationBytes]' passed (0.304 seconds).
+Test Case '-[DroidAllyCoreTests.CompanionSecurityTests testCredentialsRejectHeaderInjectionAndWrongLength]' started.
+Test Case '-[DroidAllyCoreTests.CompanionSecurityTests testCredentialsRejectHeaderInjectionAndWrongLength]' passed (0.000 seconds).
+Test Case '-[DroidAllyCoreTests.CompanionSecurityTests testDeclaredAndStreamedOversizeAreRejected]' started.
+Test Case '-[DroidAllyCoreTests.CompanionSecurityTests testDeclaredAndStreamedOversizeAreRejected]' passed (0.134 seconds).
+Test Case '-[DroidAllyCoreTests.CompanionSecurityTests testDifferentTLSLeafCannotHarvestPairingSecretOrSavedBearer]' started.
+Test Case '-[DroidAllyCoreTests.CompanionSecurityTests testDifferentTLSLeafCannotHarvestPairingSecretOrSavedBearer]' passed (0.113 seconds).
+Test Case '-[DroidAllyCoreTests.CompanionSecurityTests testDynamicPathsAndCommandNamesRejectBeforeNetwork]' started.
+Test Case '-[DroidAllyCoreTests.CompanionSecurityTests testDynamicPathsAndCommandNamesRejectBeforeNetwork]' passed (0.000 seconds).
+Test Case '-[DroidAllyCoreTests.CompanionSecurityTests testEndpointCannotRedirectAuthorityToNetworkOrUserInfo]' started.
+Test Case '-[DroidAllyCoreTests.CompanionSecurityTests testEndpointCannotRedirectAuthorityToNetworkOrUserInfo]' passed (0.000 seconds).
+Test Case '-[DroidAllyCoreTests.CompanionSecurityTests testFixtureWaitsForCompletePortPublicationBeforeSendingTLSRequest]' started.
+Test Case '-[DroidAllyCoreTests.CompanionSecurityTests testFixtureWaitsForCompletePortPublicationBeforeSendingTLSRequest]' passed (0.113 seconds).
+Test Case '-[DroidAllyCoreTests.CompanionSecurityTests testMalformedPNGIntegrityAndDimensionsRejected]' started.
+Test Case '-[DroidAllyCoreTests.CompanionSecurityTests testMalformedPNGIntegrityAndDimensionsRejected]' passed (0.055 seconds).
+Test Case '-[DroidAllyCoreTests.CompanionSecurityTests testMissingMalformedPinsFailBeforeTransport]' started.
+Test Case '-[DroidAllyCoreTests.CompanionSecurityTests testMissingMalformedPinsFailBeforeTransport]' passed (0.000 seconds).
+Test Case '-[DroidAllyCoreTests.CompanionSecurityTests testPinnedCertificateMustAlsoMatchExpectedLoopbackHost]' started.
+Test Case '-[DroidAllyCoreTests.CompanionSecurityTests testPinnedCertificateMustAlsoMatchExpectedLoopbackHost]' passed (0.057 seconds).
+Test Case '-[DroidAllyCoreTests.CompanionSecurityTests testRedirectIsRefusedRatherThanForwardingBearerCredential]' started.
+Test Case '-[DroidAllyCoreTests.CompanionSecurityTests testRedirectIsRefusedRatherThanForwardingBearerCredential]' passed (0.060 seconds).
+Test Case '-[DroidAllyCoreTests.CompanionSecurityTests testUnauthenticatedProtectedRequestDoesNotAttemptNetwork]' started.
+Test Case '-[DroidAllyCoreTests.CompanionSecurityTests testUnauthenticatedProtectedRequestDoesNotAttemptNetwork]' passed (0.000 seconds).
+Test Case '-[DroidAllyCoreTests.CompanionSecurityTests testUnknownProtocolCannotBeDecodedAsSuccess]' started.
+Test Case '-[DroidAllyCoreTests.CompanionSecurityTests testUnknownProtocolCannotBeDecodedAsSuccess]' passed (0.054 seconds).
+Test Suite 'CompanionSecurityTests' passed at 2026-12-03 22:41:49.346.
+	 Executed 13 tests, with 0 failures (0 unexpected) in 0.891 (0.893) seconds
+Test Suite 'CompanionSetupValidationTests' started at 2026-12-03 22:41:49.346.
+Test Case '-[DroidAllyCoreTests.CompanionSetupValidationTests testMissingPinMalformedFingerprintAndNoncanonicalSecretFailClosed]' started.
+Test Case '-[DroidAllyCoreTests.CompanionSetupValidationTests testMissingPinMalformedFingerprintAndNoncanonicalSecretFailClosed]' passed (0.000 seconds).
+Test Case '-[DroidAllyCoreTests.CompanionSetupValidationTests testPairingQRIsAnExpiringCapabilityWithoutNetworkAuthority]' started.
+Test Case '-[DroidAllyCoreTests.CompanionSetupValidationTests testPairingQRIsAnExpiringCapabilityWithoutNetworkAuthority]' passed (0.000 seconds).
+Test Case '-[DroidAllyCoreTests.CompanionSetupValidationTests testRejectAmbiguousOrNetworkBearingQR]' started.
+Test Case '-[DroidAllyCoreTests.CompanionSetupValidationTests testRejectAmbiguousOrNetworkBearingQR]' passed (0.000 seconds).
+Test Case '-[DroidAllyCoreTests.CompanionSetupValidationTests testWirelessEndpointCannotBecomeAnOptionShellOrArbitraryURL]' started.
+Test Case '-[DroidAllyCoreTests.CompanionSetupValidationTests testWirelessEndpointCannotBecomeAnOptionShellOrArbitraryURL]' passed (0.000 seconds).
+Test Suite 'CompanionSetupValidationTests' passed at 2026-12-03 22:41:49.347.
+	 Executed 4 tests, with 0 failures (0 unexpected) in 0.001 (0.001) seconds
+Test Suite 'CompanionWirelessADBTests' started at 2026-12-03 22:41:49.347.
+Test Case '-[DroidAllyCoreTests.CompanionWirelessADBTests testAmbiguousAndOfflineADBRowsCannotAuthorizeAProbe]' started.
+Test Case '-[DroidAllyCoreTests.CompanionWirelessADBTests testAmbiguousAndOfflineADBRowsCannotAuthorizeAProbe]' passed (0.000 seconds).
+Test Case '-[DroidAllyCoreTests.CompanionWirelessADBTests testBrowseMatchesOnlySelectedPairingOrRememberedConnection]' started.
+Test Case '-[DroidAllyCoreTests.CompanionWirelessADBTests testBrowseMatchesOnlySelectedPairingOrRememberedConnection]' passed (0.000 seconds).
+Test Case '-[DroidAllyCoreTests.CompanionWirelessADBTests testConnectVerifiesExactTransportIDInsteadOfAnyReadyDevice]' started.
+Test Case '-[DroidAllyCoreTests.CompanionWirelessADBTests testConnectVerifiesExactTransportIDInsteadOfAnyReadyDevice]' passed (0.379 seconds).
+Test Case '-[DroidAllyCoreTests.CompanionWirelessADBTests testFingerprintRejectsMissingAndMalformedAndroidIDs]' started.
+Test Case '-[DroidAllyCoreTests.CompanionWirelessADBTests testFingerprintRejectsMissingAndMalformedAndroidIDs]' passed (0.000 seconds).
+Test Case '-[DroidAllyCoreTests.CompanionWirelessADBTests testMismatchedFingerprintUnwindsOnlyNewlyOpenedEndpoint]' started.
+Test Case '-[DroidAllyCoreTests.CompanionWirelessADBTests testMismatchedFingerprintUnwindsOnlyNewlyOpenedEndpoint]' passed (0.634 seconds).
+Test Case '-[DroidAllyCoreTests.CompanionWirelessADBTests testOnlyAcceptExactADBPairingReceiptAndWellFormedGUID]' started.
+Test Case '-[DroidAllyCoreTests.CompanionWirelessADBTests testOnlyAcceptExactADBPairingReceiptAndWellFormedGUID]' passed (0.000 seconds).
+Test Case '-[DroidAllyCoreTests.CompanionWirelessADBTests testPairCodeUsesStdinAndIsRedactedFromReturnedOutput]' started.
+Test Case '-[DroidAllyCoreTests.CompanionWirelessADBTests testPairCodeUsesStdinAndIsRedactedFromReturnedOutput]' passed (0.215 seconds).
+Test Case '-[DroidAllyCoreTests.CompanionWirelessADBTests testQRUsesAndroidFormatAndFreshIndependentCredentials]' started.
+Test Case '-[DroidAllyCoreTests.CompanionWirelessADBTests testQRUsesAndroidFormatAndFreshIndependentCredentials]' passed (0.000 seconds).
+Test Case '-[DroidAllyCoreTests.CompanionWirelessADBTests testSavedBonjourCandidatesPreferReplacementAndKeepStableBound]' started.
+Test Case '-[DroidAllyCoreTests.CompanionWirelessADBTests testSavedBonjourCandidatesPreferReplacementAndKeepStableBound]' passed (0.000 seconds).
+Test Case '-[DroidAllyCoreTests.CompanionWirelessADBTests testSavedReconnectChecksOverlappingAddressesUntilOneIsVerified]' started.
+Test Case '-[DroidAllyCoreTests.CompanionWirelessADBTests testSavedReconnectChecksOverlappingAddressesUntilOneIsVerified]' passed (0.447 seconds).
+Test Case '-[DroidAllyCoreTests.CompanionWirelessADBTests testTimeoutAndCancellationFinishBoundedly]' started.
+Test Case '-[DroidAllyCoreTests.CompanionWirelessADBTests testTimeoutAndCancellationFinishBoundedly]' passed (0.225 seconds).
+Test Suite 'CompanionWirelessADBTests' passed at 2026-12-03 22:41:51.249.
+	 Executed 11 tests, with 0 failures (0 unexpected) in 1.901 (1.902) seconds
+Test Suite 'CompanionWirelessReconnectTests' started at 2026-12-03 22:41:51.249.
+Test Case '-[DroidAllyCoreTests.CompanionWirelessReconnectTests testAmbiguousHistoricalAddressRefusesBeforeAnyDeviceCommand]' started.
+Test Case '-[DroidAllyCoreTests.CompanionWirelessReconnectTests testAmbiguousHistoricalAddressRefusesBeforeAnyDeviceCommand]' passed (0.002 seconds).
+Test Case '-[DroidAllyCoreTests.CompanionWirelessReconnectTests testForgetFencesLateResultAndKeepsStaleAliasBlocked]' started.
+Test Case '-[DroidAllyCoreTests.CompanionWirelessReconnectTests testForgetFencesLateResultAndKeepsStaleAliasBlocked]' passed (0.003 seconds).
+Test Case '-[DroidAllyCoreTests.CompanionWirelessReconnectTests testNoEnrollmentDoesNotTouchNetworkAndInvalidGUIDIsRejected]' started.
+Test Case '-[DroidAllyCoreTests.CompanionWirelessReconnectTests testNoEnrollmentDoesNotTouchNetworkAndInvalidGUIDIsRejected]' passed (0.001 seconds).
+Test Case '-[DroidAllyCoreTests.CompanionWirelessReconnectTests testPerPhoneBackoffDoesNotStarveOtherSavedPhones]' started.
+Test Case '-[DroidAllyCoreTests.CompanionWirelessReconnectTests testPerPhoneBackoffDoesNotStarveOtherSavedPhones]' passed (0.002 seconds).
+Test Case '-[DroidAllyCoreTests.CompanionWirelessReconnectTests testPortAndIPRotationUsesGUIDAndPreservesHistoricalAliasCheckAcrossRestart]' started.
+Test Case '-[DroidAllyCoreTests.CompanionWirelessReconnectTests testPortAndIPRotationUsesGUIDAndPreservesHistoricalAliasCheckAcrossRestart]' passed (0.002 seconds).
+Test Case '-[DroidAllyCoreTests.CompanionWirelessReconnectTests testStorageRejectsSymlinkAndLeavesTargetUntouched]' started.
+Test Case '-[DroidAllyCoreTests.CompanionWirelessReconnectTests testStorageRejectsSymlinkAndLeavesTargetUntouched]' passed (0.001 seconds).
+Test Case '-[DroidAllyCoreTests.CompanionWirelessReconnectTests testUSBSelectionRequiresExactlyOneAuthorizedUSBTransportID]' started.
+Test Case '-[DroidAllyCoreTests.CompanionWirelessReconnectTests testUSBSelectionRequiresExactlyOneAuthorizedUSBTransportID]' passed (0.000 seconds).
+Test Case '-[DroidAllyCoreTests.CompanionWirelessReconnectTests testUSBWiFiHintRejectsOtherInterfacesAndAmbiguity]' started.
+Test Case '-[DroidAllyCoreTests.CompanionWirelessReconnectTests testUSBWiFiHintRejectsOtherInterfacesAndAmbiguity]' passed (0.000 seconds).
+Test Suite 'CompanionWirelessReconnectTests' passed at 2026-12-03 22:41:51.260.
+	 Executed 8 tests, with 0 failures (0 unexpected) in 0.011 (0.012) seconds
+Test Suite 'ConnectionRecoveryTests' started at 2026-12-03 22:41:51.260.
+Test Case '-[DroidAllyCoreTests.ConnectionRecoveryTests testBrieflyRunningSuccessorsDoNotResetRecoveryBudget]' started.
+Test Case '-[DroidAllyCoreTests.ConnectionRecoveryTests testBrieflyRunningSuccessorsDoNotResetRecoveryBudget]' passed (0.000 seconds).
+Test Case '-[DroidAllyCoreTests.ConnectionRecoveryTests testNormalFallbackWindowExitDoesNotRequestRecovery]' started.
+Test Case '-[DroidAllyCoreTests.ConnectionRecoveryTests testNormalFallbackWindowExitDoesNotRequestRecovery]' passed (1.182 seconds).
+Test Case '-[DroidAllyCoreTests.ConnectionRecoveryTests testSleepingStartupIsActionableAndDoesNotStageOrLaunchServer]' started.
+Test Case '-[DroidAllyCoreTests.ConnectionRecoveryTests testSleepingStartupIsActionableAndDoesNotStageOrLaunchServer]' passed (0.378 seconds).
+Test Case '-[DroidAllyCoreTests.ConnectionRecoveryTests testSleepReadinessUsesWakefulnessRatherThanPanelPower]' started.
+Test Case '-[DroidAllyCoreTests.ConnectionRecoveryTests testSleepReadinessUsesWakefulnessRatherThanPanelPower]' passed (0.000 seconds).
+Test Suite 'ConnectionRecoveryTests' passed at 2026-12-03 22:41:52.822.
+	 Executed 4 tests, with 0 failures (0 unexpected) in 1.561 (1.561) seconds
+Test Suite 'DesktopAppSessionsTests' started at 2026-12-03 22:41:52.822.
+Test Case '-[DroidAllyCoreTests.DesktopAppSessionsTests testBundleDirectoryURLHintDoesNotChangeObservedProcessIdentity]' started.
+Test Case '-[DroidAllyCoreTests.DesktopAppSessionsTests testBundleDirectoryURLHintDoesNotChangeObservedProcessIdentity]' passed (0.004 seconds).
+Test Case '-[DroidAllyCoreTests.DesktopAppSessionsTests testCancelledReaderDoesNotWaitForContendedLockDeadline]' started.
+Test Case '-[DroidAllyCoreTests.DesktopAppSessionsTests testCancelledReaderDoesNotWaitForContendedLockDeadline]' passed (0.112 seconds).
+Test Case '-[DroidAllyCoreTests.DesktopAppSessionsTests testConcurrentReadsNeverObservePartialPublication]' started.
+Test Case '-[DroidAllyCoreTests.DesktopAppSessionsTests testConcurrentReadsNeverObservePartialPublication]' passed (0.078 seconds).
+Test Case '-[DroidAllyCoreTests.DesktopAppSessionsTests testContendedLockHasBoundedWaitAndCanBeRetried]' started.
+Test Case '-[DroidAllyCoreTests.DesktopAppSessionsTests testContendedLockHasBoundedWaitAndCanBeRetried]' passed (1.005 seconds).
+Test Case '-[DroidAllyCoreTests.DesktopAppSessionsTests testLatePublisherAndCleanupCannotOverwriteNewGeneration]' started.
+Test Case '-[DroidAllyCoreTests.DesktopAppSessionsTests testLatePublisherAndCleanupCannotOverwriteNewGeneration]' passed (0.005 seconds).
+Test Case '-[DroidAllyCoreTests.DesktopAppSessionsTests testMalformedAndOversizedPayloadRejected]' started.
+Test Case '-[DroidAllyCoreTests.DesktopAppSessionsTests testMalformedAndOversizedPayloadRejected]' passed (0.003 seconds).
+Test Case '-[DroidAllyCoreTests.DesktopAppSessionsTests testNonRegularLockRejectedWithoutBlocking]' started.
+Test Case '-[DroidAllyCoreTests.DesktopAppSessionsTests testNonRegularLockRejectedWithoutBlocking]' passed (0.001 seconds).
+Test Case '-[DroidAllyCoreTests.DesktopAppSessionsTests testPayloadSymlinkAndHardlinkRejectedWithoutTouchingTarget]' started.
+Test Case '-[DroidAllyCoreTests.DesktopAppSessionsTests testPayloadSymlinkAndHardlinkRejectedWithoutTouchingTarget]' passed (0.005 seconds).
+Test Case '-[DroidAllyCoreTests.DesktopAppSessionsTests testPrivateRootAndParentSymlinkEnforced]' started.
+Test Case '-[DroidAllyCoreTests.DesktopAppSessionsTests testPrivateRootAndParentSymlinkEnforced]' passed (0.003 seconds).
+Test Case '-[DroidAllyCoreTests.DesktopAppSessionsTests testRoundTripAndExactExpectedProcessIdentity]' started.
+Test Case '-[DroidAllyCoreTests.DesktopAppSessionsTests testRoundTripAndExactExpectedProcessIdentity]' passed (0.005 seconds).
+Test Case '-[DroidAllyCoreTests.DesktopAppSessionsTests testSavedProcessReuseAndUnvalidatedMetadataDoNotBecomeTrusted]' started.
+Test Case '-[DroidAllyCoreTests.DesktopAppSessionsTests testSavedProcessReuseAndUnvalidatedMetadataDoNotBecomeTrusted]' passed (0.004 seconds).
+Test Case '-[DroidAllyCoreTests.DesktopAppSessionsTests testSessionBackendCanChangeWithoutChangingWrapperLaunchIdentity]' started.
+Test Case '-[DroidAllyCoreTests.DesktopAppSessionsTests testSessionBackendCanChangeWithoutChangingWrapperLaunchIdentity]' passed (0.006 seconds).
+Test Case '-[DroidAllyCoreTests.DesktopAppSessionsTests testSessionBoundsAndValidationPreserveLastGoodSnapshot]' started.
+Test Case '-[DroidAllyCoreTests.DesktopAppSessionsTests testSessionBoundsAndValidationPreserveLastGoodSnapshot]' passed (0.003 seconds).
+Test Suite 'DesktopAppSessionsTests' passed at 2026-12-03 22:41:54.057.
+	 Executed 13 tests, with 0 failures (0 unexpected) in 1.233 (1.235) seconds
+Test Suite 'DesktopConfigurationTests' started at 2026-12-03 22:41:54.057.
+Test Case '-[DroidAllyCoreTests.DesktopConfigurationTests testDecorationChoiceDoesNotRewriteSavedDescriptor]' started.
+Test Case '-[DroidAllyCoreTests.DesktopConfigurationTests testDecorationChoiceDoesNotRewriteSavedDescriptor]' passed (0.000 seconds).
+Test Case '-[DroidAllyCoreTests.DesktopConfigurationTests testLegacySessionKeepsDecorationsAndNewPreferenceRoundTrips]' started.
+Test Case '-[DroidAllyCoreTests.DesktopConfigurationTests testLegacySessionKeepsDecorationsAndNewPreferenceRoundTrips]' passed (0.000 seconds).
+Test Case '-[DroidAllyCoreTests.DesktopConfigurationTests testMirrorCaptureDefaultsToVirtualAndRoundTripsExplicitIntent]' started.
+Test Case '-[DroidAllyCoreTests.DesktopConfigurationTests testMirrorCaptureDefaultsToVirtualAndRoundTripsExplicitIntent]' passed (0.000 seconds).
+Test Suite 'DesktopConfigurationTests' passed at 2026-12-03 22:41:54.058.
+	 Executed 3 tests, with 0 failures (0 unexpected) in 0.001 (0.001) seconds
+Test Suite 'DeviceAudioArtifactTests' started at 2026-12-03 22:41:54.058.
+Test Case '-[DroidAllyCoreTests.DeviceAudioArtifactTests testDeadAttemptRemovedAndLiveAttemptPreserved]' started.
+Test Case '-[DroidAllyCoreTests.DeviceAudioArtifactTests testDeadAttemptRemovedAndLiveAttemptPreserved]' passed (0.005 seconds).
+Test Case '-[DroidAllyCoreTests.DeviceAudioArtifactTests testFailureDiagnosticsBoundedTo32FilesAnd64KiB]' started.
+Test Case '-[DroidAllyCoreTests.DeviceAudioArtifactTests testFailureDiagnosticsBoundedTo32FilesAnd64KiB]' passed (0.044 seconds).
+Test Case '-[DroidAllyCoreTests.DeviceAudioArtifactTests testHeldOwnerTokenPreservesUnpublishedLog]' started.
+Test Case '-[DroidAllyCoreTests.DeviceAudioArtifactTests testHeldOwnerTokenPreservesUnpublishedLog]' passed (0.001 seconds).
+Test Suite 'DeviceAudioArtifactTests' passed at 2026-12-03 22:41:54.108.
+	 Executed 3 tests, with 0 failures (0 unexpected) in 0.050 (0.051) seconds
+Test Suite 'DeviceAudioPreferencesTests' started at 2026-12-03 22:41:54.108.
+Test Case '-[DroidAllyCoreTests.DeviceAudioPreferencesTests testConcurrentIndependentChoicesMergeAndKeepAcceptedPhone]' started.
+Test Case '-[DroidAllyCoreTests.DeviceAudioPreferencesTests testConcurrentIndependentChoicesMergeAndKeepAcceptedPhone]' passed (0.004 seconds).
+Test Case '-[DroidAllyCoreTests.DeviceAudioPreferencesTests testInvalidSerialNeverCreatesOrChangesAudioStore]' started.
+Test Case '-[DroidAllyCoreTests.DeviceAudioPreferencesTests testInvalidSerialNeverCreatesOrChangesAudioStore]' passed (0.001 seconds).
+Test Case '-[DroidAllyCoreTests.DeviceAudioPreferencesTests testMissingStoreStartsEmptyAndMalformedStoreNeverFallsBackToGlobal]' started.
+Test Case '-[DroidAllyCoreTests.DeviceAudioPreferencesTests testMissingStoreStartsEmptyAndMalformedStoreNeverFallsBackToGlobal]' passed (0.001 seconds).
+Test Suite 'DeviceAudioPreferencesTests' passed at 2026-12-03 22:41:54.115.
+	 Executed 3 tests, with 0 failures (0 unexpected) in 0.006 (0.007) seconds
+Test Suite 'DeviceAudioQATests' started at 2026-12-03 22:41:54.115.
+Test Case '-[DroidAllyCoreTests.DeviceAudioQATests testQACapacityGrowthStopsPreviouslyDefaultMacCapture]' started.
+Test Case '-[DroidAllyCoreTests.DeviceAudioQATests testQACapacityGrowthStopsPreviouslyDefaultMacCapture]' passed (2.497 seconds).
+Test Case '-[DroidAllyCoreTests.DeviceAudioQATests testQADisconnectDuringSDKProbeDrainsWithoutLateCapture]' started.
+Test Case '-[DroidAllyCoreTests.DeviceAudioQATests testQADisconnectDuringSDKProbeDrainsWithoutLateCapture]' passed (0.721 seconds).
+Test Case '-[DroidAllyCoreTests.DeviceAudioQATests testQAFullPreferenceCapacityKeepsKnownRouteAndUnknownPhoneEscape]' started.
+Test Case '-[DroidAllyCoreTests.DeviceAudioQATests testQAFullPreferenceCapacityKeepsKnownRouteAndUnknownPhoneEscape]' passed (3.419 seconds).
+Test Case '-[DroidAllyCoreTests.DeviceAudioQATests testQAInvalidOwnershipSymlinkFailsWithoutLaunchingOrOverwritingTarget]' started.
+Test Case '-[DroidAllyCoreTests.DeviceAudioQATests testQAInvalidOwnershipSymlinkFailsWithoutLaunchingOrOverwritingTarget]' passed (0.129 seconds).
+Test Case '-[DroidAllyCoreTests.DeviceAudioQATests testQAObservedPTYTitlePrefixDoesNotHideInitializedAudioReceipt]' started.
+Test Case '-[DroidAllyCoreTests.DeviceAudioQATests testQAObservedPTYTitlePrefixDoesNotHideInitializedAudioReceipt]' passed (0.899 seconds).
+Test Case '-[DroidAllyCoreTests.DeviceAudioQATests testQAPhoneIntentDuringSDKProbeNeverSpawnsClient]' started.
+Test Case '-[DroidAllyCoreTests.DeviceAudioQATests testQAPhoneIntentDuringSDKProbeNeverSpawnsClient]' passed (1.725 seconds).
+Test Case '-[DroidAllyCoreTests.DeviceAudioQATests testQAPreferenceCapacityUnknownRouteAndAtomicRefusal]' started.
+Test Case '-[DroidAllyCoreTests.DeviceAudioQATests testQAPreferenceCapacityUnknownRouteAndAtomicRefusal]' passed (0.001 seconds).
+Test Case '-[DroidAllyCoreTests.DeviceAudioQATests testQAReadyClientFailureLatchesAndRetryLeavesOtherDeviceRunning]' started.
+Test Case '-[DroidAllyCoreTests.DeviceAudioQATests testQAReadyClientFailureLatchesAndRetryLeavesOtherDeviceRunning]' passed (3.573 seconds).
+Test Case '-[DroidAllyCoreTests.DeviceAudioQATests testQASeparateAudioAuthoritySurvivesLegacyGlobalPreferenceRewrite]' started.
+Test Case '-[DroidAllyCoreTests.DeviceAudioQATests testQASeparateAudioAuthoritySurvivesLegacyGlobalPreferenceRewrite]' passed (0.003 seconds).
+Test Case '-[DroidAllyCoreTests.DeviceAudioQATests testQASeparateAudioStoreBoundsAndBusyRefusalPreserveAcceptedBytes]' started.
+Test Case '-[DroidAllyCoreTests.DeviceAudioQATests testQASeparateAudioStoreBoundsAndBusyRefusalPreserveAcceptedBytes]' passed (0.119 seconds).
+Test Case '-[DroidAllyCoreTests.DeviceAudioQATests testQATwoSerialsHaveIndependentOwnershipAndPhoneRelease]' started.
+Test Case '-[DroidAllyCoreTests.DeviceAudioQATests testQATwoSerialsHaveIndependentOwnershipAndPhoneRelease]' passed (2.566 seconds).
+Test Suite 'DeviceAudioQATests' passed at 2026-12-03 22:42:09.770.
+	 Executed 11 tests, with 0 failures (0 unexpected) in 15.654 (15.655) seconds
+Test Suite 'DeviceAudioReadinessTests' started at 2026-12-03 22:42:09.770.
+Test Case '-[DroidAllyCoreTests.DeviceAudioReadinessTests testActualPinnedClientOSCWindowTitleBeforeOutputReady]' started.
+Test Case '-[DroidAllyCoreTests.DeviceAudioReadinessTests testActualPinnedClientOSCWindowTitleBeforeOutputReady]' passed (0.000 seconds).
+Test Case '-[DroidAllyCoreTests.DeviceAudioReadinessTests testBoundedInputAndCompleteLineRequirement]' started.
+Test Case '-[DroidAllyCoreTests.DeviceAudioReadinessTests testBoundedInputAndCompleteLineRequirement]' passed (0.003 seconds).
+Test Case '-[DroidAllyCoreTests.DeviceAudioReadinessTests testIncompleteOrPayloadMarkersNeverClaimReadiness]' started.
+Test Case '-[DroidAllyCoreTests.DeviceAudioReadinessTests testIncompleteOrPayloadMarkersNeverClaimReadiness]' passed (0.000 seconds).
+Test Suite 'DeviceAudioReadinessTests' passed at 2026-12-03 22:42:09.774.
+	 Executed 3 tests, with 0 failures (0 unexpected) in 0.004 (0.004) seconds
+Test Suite 'DeviceAudioTests' started at 2026-12-03 22:42:09.774.
+Test Case '-[DroidAllyCoreTests.DeviceAudioTests testAudioArgumentsCannotCaptureMicrophoneOrControlVideo]' started.
+Test Case '-[DroidAllyCoreTests.DeviceAudioTests testAudioArgumentsCannotCaptureMicrophoneOrControlVideo]' passed (0.000 seconds).
+Test Case '-[DroidAllyCoreTests.DeviceAudioTests testDecoderLogIsNotReadyAndFailureLatchRequiresExplicitRetry]' started.
+Test Case '-[DroidAllyCoreTests.DeviceAudioTests testDecoderLogIsNotReadyAndFailureLatchRequiresExplicitRetry]' passed (3.266 seconds).
+Test Case '-[DroidAllyCoreTests.DeviceAudioTests testLegacyPreferencesAndAtomicMerge]' started.
+Test Case '-[DroidAllyCoreTests.DeviceAudioTests testLegacyPreferencesAndAtomicMerge]' passed (0.001 seconds).
+Test Case '-[DroidAllyCoreTests.DeviceAudioTests testMissingOutputRefusesCapture]' started.
+Test Case '-[DroidAllyCoreTests.DeviceAudioTests testMissingOutputRefusesCapture]' passed (0.023 seconds).
+Test Case '-[DroidAllyCoreTests.DeviceAudioTests testPhoneRoundTripClearsFailureWithoutImplicitRestartLoop]' started.
+Test Case '-[DroidAllyCoreTests.DeviceAudioTests testPhoneRoundTripClearsFailureWithoutImplicitRestartLoop]' passed (1.224 seconds).
+Test Case '-[DroidAllyCoreTests.DeviceAudioTests testPositiveReadinessSingleOwnerHandoffAndRouteRelease]' started.
+Test Case '-[DroidAllyCoreTests.DeviceAudioTests testPositiveReadinessSingleOwnerHandoffAndRouteRelease]' passed (3.595 seconds).
+Test Suite 'DeviceAudioTests' passed at 2026-12-03 22:42:17.885.
+	 Executed 6 tests, with 0 failures (0 unexpected) in 8.110 (8.110) seconds
+Test Suite 'DeviceReadinessTests' started at 2026-12-03 22:42:17.885.
+Test Case '-[DroidAllyCoreTests.DeviceReadinessTests testBootReadinessProgressesWithoutLosingIntent]' started.
+Test Case '-[DroidAllyCoreTests.DeviceReadinessTests testBootReadinessProgressesWithoutLosingIntent]' passed (0.662 seconds).
+Test Case '-[DroidAllyCoreTests.DeviceReadinessTests testProbeTimeoutAndFiniteRetryCadence]' started.
+Test Case '-[DroidAllyCoreTests.DeviceReadinessTests testProbeTimeoutAndFiniteRetryCadence]' passed (0.193 seconds).
+Test Suite 'DeviceReadinessTests' passed at 2026-12-03 22:42:18.740.
+	 Executed 2 tests, with 0 failures (0 unexpected) in 0.854 (0.855) seconds
+Test Suite 'DeviceSelectionTests' started at 2026-12-03 22:42:18.740.
+Test Case '-[DroidAllyCoreTests.DeviceSelectionTests testExplicitSerialWinsOverFirstDevice]' started.
+Test Case '-[DroidAllyCoreTests.DeviceSelectionTests testExplicitSerialWinsOverFirstDevice]' passed (0.000 seconds).
+Test Case '-[DroidAllyCoreTests.DeviceSelectionTests testMissingExplicitSerialDoesNotQueryAnotherDevice]' started.
+Test Case '-[DroidAllyCoreTests.DeviceSelectionTests testMissingExplicitSerialDoesNotQueryAnotherDevice]' passed (0.000 seconds).
+Test Case '-[DroidAllyCoreTests.DeviceSelectionTests testUserSelectionAndDefault]' started.
+Test Case '-[DroidAllyCoreTests.DeviceSelectionTests testUserSelectionAndDefault]' passed (0.000 seconds).
+Test Suite 'DeviceSelectionTests' passed at 2026-12-03 22:42:18.740.
+	 Executed 3 tests, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+Test Suite 'DroidAllyPreferencesTests' started at 2026-12-03 22:42:18.740.
+Test Case '-[DroidAllyCoreTests.DroidAllyPreferencesTests testAtomicUpdatesMergeFieldsAndCorruptionFailsClosed]' started.
+Test Case '-[DroidAllyCoreTests.DroidAllyPreferencesTests testAtomicUpdatesMergeFieldsAndCorruptionFailsClosed]' passed (0.002 seconds).
+Test Case '-[DroidAllyCoreTests.DroidAllyPreferencesTests testDefaultsAndLegacyFieldsPreserveEnabledBehavior]' started.
+Test Case '-[DroidAllyCoreTests.DroidAllyPreferencesTests testDefaultsAndLegacyFieldsPreserveEnabledBehavior]' passed (0.000 seconds).
+Test Case '-[DroidAllyCoreTests.DroidAllyPreferencesTests testHeldWriterLockFailsWithinFiniteUIBudget]' started.
+Test Case '-[DroidAllyCoreTests.DroidAllyPreferencesTests testHeldWriterLockFailsWithinFiniteUIBudget]' passed (0.102 seconds).
+Test Case '-[DroidAllyCoreTests.DroidAllyPreferencesTests testInvalidScreenOffSerialIsRejectedWithoutReplacingAcceptedPreferences]' started.
+Test Case '-[DroidAllyCoreTests.DroidAllyPreferencesTests testInvalidScreenOffSerialIsRejectedWithoutReplacingAcceptedPreferences]' passed (0.001 seconds).
+Test Case '-[DroidAllyCoreTests.DroidAllyPreferencesTests testScreenOffPreferencesArePerDeviceAndSurviveOtherFieldUpdates]' started.
+Test Case '-[DroidAllyCoreTests.DroidAllyPreferencesTests testScreenOffPreferencesArePerDeviceAndSurviveOtherFieldUpdates]' passed (0.002 seconds).
+Test Suite 'DroidAllyPreferencesTests' passed at 2026-12-03 22:42:18.847.
+	 Executed 5 tests, with 0 failures (0 unexpected) in 0.106 (0.107) seconds
+Test Suite 'FrameMailboxTests' started at 2026-12-03 22:42:18.847.
+Test Case '-[DroidAllyCoreTests.FrameMailboxTests testBlockedDeliveryRetainsNewestImageAndAllCounters]' started.
+Test Case '-[DroidAllyCoreTests.FrameMailboxTests testBlockedDeliveryRetainsNewestImageAndAllCounters]' passed (0.001 seconds).
+Test Case '-[DroidAllyCoreTests.FrameMailboxTests testProducerDuringDeliverySchedulesOneSuccessorAndCancelDropsPending]' started.
+Test Case '-[DroidAllyCoreTests.FrameMailboxTests testProducerDuringDeliverySchedulesOneSuccessorAndCancelDropsPending]' passed (0.000 seconds).
+Test Suite 'FrameMailboxTests' passed at 2026-12-03 22:42:18.848.
+	 Executed 2 tests, with 0 failures (0 unexpected) in 0.001 (0.001) seconds
+Test Suite 'HiddenIMEArgumentTests' started at 2026-12-03 22:42:18.848.
+Test Case '-[DroidAllyCoreTests.HiddenIMEArgumentTests testBothActualSpawnPathsAlwaysHideIMEForNewAndRestoredSessions]' started.
+Test Case '-[DroidAllyCoreTests.HiddenIMEArgumentTests testBothActualSpawnPathsAlwaysHideIMEForNewAndRestoredSessions]' passed (41.086 seconds).
+Test Case '-[DroidAllyCoreTests.HiddenIMEArgumentTests testFallbackSuppressesButtonlessHoverAcrossSupportedAndroidVersions]' started.
+Test Case '-[DroidAllyCoreTests.HiddenIMEArgumentTests testFallbackSuppressesButtonlessHoverAcrossSupportedAndroidVersions]' passed (5.211 seconds).
+Test Case '-[DroidAllyCoreTests.HiddenIMEArgumentTests testMirrorSpawnCapturesPrimaryDisplayWithoutAppOrPhonePolicyChanges]' started.
+Test Case '-[DroidAllyCoreTests.HiddenIMEArgumentTests testMirrorSpawnCapturesPrimaryDisplayWithoutAppOrPhonePolicyChanges]' passed (10.036 seconds).
+Test Case '-[DroidAllyCoreTests.HiddenIMEArgumentTests testUnsupportedOrUnknownSDKFailsBeforeAppResolutionStagingOrChildLaunch]' started.
+Test Case '-[DroidAllyCoreTests.HiddenIMEArgumentTests testUnsupportedOrUnknownSDKFailsBeforeAppResolutionStagingOrChildLaunch]' passed (4.530 seconds).
+Test Suite 'HiddenIMEArgumentTests' passed at 2026-12-03 22:43:19.711.
+	 Executed 4 tests, with 0 failures (0 unexpected) in 60.863 (60.863) seconds
+Test Suite 'InputGeometryTests' started at 2026-12-03 22:43:19.711.
+Test Case '-[DroidAllyCoreTests.InputGeometryTests testDragClampsAndInvalidDimensions]' started.
+Test Case '-[DroidAllyCoreTests.InputGeometryTests testDragClampsAndInvalidDimensions]' passed (0.000 seconds).
+Test Case '-[DroidAllyCoreTests.InputGeometryTests testLetterboxAndCenter]' started.
+Test Case '-[DroidAllyCoreTests.InputGeometryTests testLetterboxAndCenter]' passed (0.000 seconds).
+Test Suite 'InputGeometryTests' passed at 2026-12-03 22:43:19.711.
+	 Executed 2 tests, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+Test Suite 'ManagedAppsTests' started at 2026-12-03 22:43:19.711.
+Test Case '-[DroidAllyCoreTests.ManagedAppsTests testAliasMoveKeepsExistingNewChoicesAndMostRestrictiveInheritedChoices]' started.
+Test Case '-[DroidAllyCoreTests.ManagedAppsTests testAliasMoveKeepsExistingNewChoicesAndMostRestrictiveInheritedChoices]' passed (0.010 seconds).
+Test Case '-[DroidAllyCoreTests.ManagedAppsTests testAvailabilityRequiresPositiveDeviceAndUnregisterBeforeMove]' started.
+Test Case '-[DroidAllyCoreTests.ManagedAppsTests testAvailabilityRequiresPositiveDeviceAndUnregisterBeforeMove]' passed (0.021 seconds).
+Test Case '-[DroidAllyCoreTests.ManagedAppsTests testBackupRetirementMigrationRetryAndRunningGuard]' started.
+Test Case '-[DroidAllyCoreTests.ManagedAppsTests testBackupRetirementMigrationRetryAndRunningGuard]' passed (0.017 seconds).
+Test Case '-[DroidAllyCoreTests.ManagedAppsTests testCatalogHeldLockRefusesWithinBoundAndHonorsCancellation]' started.
+Test Case '-[DroidAllyCoreTests.ManagedAppsTests testCatalogHeldLockRefusesWithinBoundAndHonorsCancellation]' passed (0.160 seconds).
+Test Case '-[DroidAllyCoreTests.ManagedAppsTests testCloneCopyIsolationAndCapacityRefusal]' started.
+Test Case '-[DroidAllyCoreTests.ManagedAppsTests testCloneCopyIsolationAndCapacityRefusal]' passed (0.002 seconds).
+Test Case '-[DroidAllyCoreTests.ManagedAppsTests testCloneFallbackAndExternalLinkRefusal]' started.
+Test Case '-[DroidAllyCoreTests.ManagedAppsTests testCloneFallbackAndExternalLinkRefusal]' passed (0.002 seconds).
+Test Case '-[DroidAllyCoreTests.ManagedAppsTests testCompanionAliasConflictRefusesWithoutLosingAcceptedPolicy]' started.
+Test Case '-[DroidAllyCoreTests.ManagedAppsTests testCompanionAliasConflictRefusesWithoutLosingAcceptedPolicy]' passed (0.002 seconds).
+Test Case '-[DroidAllyCoreTests.ManagedAppsTests testCompanionCorruptPolicyDeniesAndRecoversWithoutCacheLeak]' started.
+Test Case '-[DroidAllyCoreTests.ManagedAppsTests testCompanionCorruptPolicyDeniesAndRecoversWithoutCacheLeak]' passed (0.002 seconds).
+Test Case '-[DroidAllyCoreTests.ManagedAppsTests testCompanionExportAtomicOutcomePreservesCanonicalBooleanCompatibility]' started.
+Test Case '-[DroidAllyCoreTests.ManagedAppsTests testCompanionExportAtomicOutcomePreservesCanonicalBooleanCompatibility]' passed (0.004 seconds).
+Test Case '-[DroidAllyCoreTests.ManagedAppsTests testCompanionExportConcurrentOutcomeCommitsExactlyOnce]' started.
+Test Case '-[DroidAllyCoreTests.ManagedAppsTests testCompanionExportConcurrentOutcomeCommitsExactlyOnce]' passed (0.010 seconds).
+Test Case '-[DroidAllyCoreTests.ManagedAppsTests testCompanionExportRevisionsArePerPackageAndCanonical]' started.
+Test Case '-[DroidAllyCoreTests.ManagedAppsTests testCompanionExportRevisionsArePerPackageAndCanonical]' passed (0.005 seconds).
+Test Case '-[DroidAllyCoreTests.ManagedAppsTests testCompanionPolicyPermanentlyAdvancesLegacyReaderFence]' started.
+Test Case '-[DroidAllyCoreTests.ManagedAppsTests testCompanionPolicyPermanentlyAdvancesLegacyReaderFence]' passed (0.003 seconds).
+Test Case '-[DroidAllyCoreTests.ManagedAppsTests testCompanionPolicySurvivesLegacyCatalogRewrite]' started.
+Test Case '-[DroidAllyCoreTests.ManagedAppsTests testCompanionPolicySurvivesLegacyCatalogRewrite]' passed (0.002 seconds).
+Test Case '-[DroidAllyCoreTests.ManagedAppsTests testCompanionRePairPreservesSelectionAndFencesOldAuthority]' started.
+Test Case '-[DroidAllyCoreTests.ManagedAppsTests testCompanionRePairPreservesSelectionAndFencesOldAuthority]' passed (0.005 seconds).
+Test Case '-[DroidAllyCoreTests.ManagedAppsTests testCompanionSelectionDeniesStaleLaunchAndLateRegistration]' started.
+Test Case '-[DroidAllyCoreTests.ManagedAppsTests testCompanionSelectionDeniesStaleLaunchAndLateRegistration]' passed (0.020 seconds).
+Test Case '-[DroidAllyCoreTests.ManagedAppsTests testContendedCatalogLockHasFiniteAdmissionDeadline]' started.
+Test Case '-[DroidAllyCoreTests.ManagedAppsTests testContendedCatalogLockHasFiniteAdmissionDeadline]' passed (0.157 seconds).
+Test Case '-[DroidAllyCoreTests.ManagedAppsTests testDeletedWrapperCanBeRepairedWithoutBlockingHealthyOfflineMove]' started.
+Test Case '-[DroidAllyCoreTests.ManagedAppsTests testDeletedWrapperCanBeRepairedWithoutBlockingHealthyOfflineMove]' passed (0.030 seconds).
+Test Case '-[DroidAllyCoreTests.ManagedAppsTests testDeviceIdentityAndConcurrentReservationFence]' started.
+Test Case '-[DroidAllyCoreTests.ManagedAppsTests testDeviceIdentityAndConcurrentReservationFence]' passed (0.004 seconds).
+Test Case '-[DroidAllyCoreTests.ManagedAppsTests testDuplicateCurrentRegisterAcknowledgementIsIdempotent]' started.
+Test Case '-[DroidAllyCoreTests.ManagedAppsTests testDuplicateCurrentRegisterAcknowledgementIsIdempotent]' passed (0.008 seconds).
+Test Case '-[DroidAllyCoreTests.ManagedAppsTests testDuplicateUnregisterCompletionStillCompensatesAfterRegisterAck]' started.
+Test Case '-[DroidAllyCoreTests.ManagedAppsTests testDuplicateUnregisterCompletionStillCompensatesAfterRegisterAck]' passed (0.013 seconds).
+Test Case '-[DroidAllyCoreTests.ManagedAppsTests testExpiredReservationAndMalformedPublicationFailClosed]' started.
+Test Case '-[DroidAllyCoreTests.ManagedAppsTests testExpiredReservationAndMalformedPublicationFailClosed]' passed (0.003 seconds).
+Test Case '-[DroidAllyCoreTests.ManagedAppsTests testExplicitForgetPreservesChoicesAndRevisionBytes]' started.
+Test Case '-[DroidAllyCoreTests.ManagedAppsTests testExplicitForgetPreservesChoicesAndRevisionBytes]' passed (0.004 seconds).
+Test Case '-[DroidAllyCoreTests.ManagedAppsTests testExplicitNewInstallationAliasMoveInheritsChoicesAndStartsNewAuthority]' started.
+Test Case '-[DroidAllyCoreTests.ManagedAppsTests testExplicitNewInstallationAliasMoveInheritsChoicesAndStartsNewAuthority]' passed (0.007 seconds).
+Test Case '-[DroidAllyCoreTests.ManagedAppsTests testForeignSymlinkAndCorruptReservationRefused]' started.
+Test Case '-[DroidAllyCoreTests.ManagedAppsTests testForeignSymlinkAndCorruptReservationRefused]' passed (0.002 seconds).
+Test Case '-[DroidAllyCoreTests.ManagedAppsTests testGenerationReplacementAndRunningRefusal]' started.
+Test Case '-[DroidAllyCoreTests.ManagedAppsTests testGenerationReplacementAndRunningRefusal]' passed (0.017 seconds).
+Test Case '-[DroidAllyCoreTests.ManagedAppsTests testLargeCohortPolicyDeniesUntouchedRowsAndBatchesDrain]' started.
+Test Case '-[DroidAllyCoreTests.ManagedAppsTests testLargeCohortPolicyDeniesUntouchedRowsAndBatchesDrain]' passed (0.880 seconds).
+Test Case '-[DroidAllyCoreTests.ManagedAppsTests testLateOldGenerationRegisterPreservesSuccessorReceipt]' started.
+Test Case '-[DroidAllyCoreTests.ManagedAppsTests testLateOldGenerationRegisterPreservesSuccessorReceipt]' passed (0.022 seconds).
+Test Case '-[DroidAllyCoreTests.ManagedAppsTests testManagedUpgradePreservesAcceptedFriendlyNameAndBackend]' started.
+Test Case '-[DroidAllyCoreTests.ManagedAppsTests testManagedUpgradePreservesAcceptedFriendlyNameAndBackend]' passed (0.006 seconds).
+Test Case '-[DroidAllyCoreTests.ManagedAppsTests testManifestCacheInvalidatesAcrossIndependentCatalogWriter]' started.
+Test Case '-[DroidAllyCoreTests.ManagedAppsTests testManifestCacheInvalidatesAcrossIndependentCatalogWriter]' passed (0.013 seconds).
+Test Case '-[DroidAllyCoreTests.ManagedAppsTests testManualAdoptionPreservesIntentAndArchivesOnlyAfterUnregister]' started.
+Test Case '-[DroidAllyCoreTests.ManagedAppsTests testManualAdoptionPreservesIntentAndArchivesOnlyAfterUnregister]' passed (0.013 seconds).
+Test Case '-[DroidAllyCoreTests.ManagedAppsTests testMissingRootCannotFollowReplacedParentSymlink]' started.
+Test Case '-[DroidAllyCoreTests.ManagedAppsTests testMissingRootCannotFollowReplacedParentSymlink]' passed (0.001 seconds).
+Test Case '-[DroidAllyCoreTests.ManagedAppsTests testMoveJournalRecoveryAndTamperedActionFailClosed]' started.
+Test Case '-[DroidAllyCoreTests.ManagedAppsTests testMoveJournalRecoveryAndTamperedActionFailClosed]' passed (0.009 seconds).
+Test Case '-[DroidAllyCoreTests.ManagedAppsTests testNamingAbandonedClaimDoesNotPermanentlyDisambiguateSuccessor]' started.
+Test Case '-[DroidAllyCoreTests.ManagedAppsTests testNamingAbandonedClaimDoesNotPermanentlyDisambiguateSuccessor]' passed (0.003 seconds).
+Test Case '-[DroidAllyCoreTests.ManagedAppsTests testNamingAbsentLegacyAppDoesNotBlockHealthyUpgradeAndKeepsHistory]' started.
+Test Case '-[DroidAllyCoreTests.ManagedAppsTests testNamingAbsentLegacyAppDoesNotBlockHealthyUpgradeAndKeepsHistory]' passed (0.023 seconds).
+Test Case '-[DroidAllyCoreTests.ManagedAppsTests testNamingAccentDistinctNamesDoNotNeedQualifier]' started.
+Test Case '-[DroidAllyCoreTests.ManagedAppsTests testNamingAccentDistinctNamesDoNotNeedQualifier]' passed (0.004 seconds).
+Test Case '-[DroidAllyCoreTests.ManagedAppsTests testNamingDeadLegacyReservationWithoutAcceptedAppDoesNotBlockForever]' started.
+Test Case '-[DroidAllyCoreTests.ManagedAppsTests testNamingDeadLegacyReservationWithoutAcceptedAppDoesNotBlockForever]' passed (0.018 seconds).
+Test Case '-[DroidAllyCoreTests.ManagedAppsTests testNamingDeletedButRunningLegacyPathStillBlocksCompatibilityBarrier]' started.
+Test Case '-[DroidAllyCoreTests.ManagedAppsTests testNamingDeletedButRunningLegacyPathStillBlocksCompatibilityBarrier]' passed (0.020 seconds).
+Test Case '-[DroidAllyCoreTests.ManagedAppsTests testNamingForeignPathsRemainUntouchedAndReadableQualifierAdvances]' started.
+Test Case '-[DroidAllyCoreTests.ManagedAppsTests testNamingForeignPathsRemainUntouchedAndReadableQualifierAdvances]' passed (0.010 seconds).
+Test Case '-[DroidAllyCoreTests.ManagedAppsTests testNamingForeignPublicDestinationAppearingAfterStageRemainsUntouched]' started.
+Test Case '-[DroidAllyCoreTests.ManagedAppsTests testNamingForeignPublicDestinationAppearingAfterStageRemainsUntouched]' passed (0.011 seconds).
+Test Case '-[DroidAllyCoreTests.ManagedAppsTests testNamingInactiveAcceptedOwnerAndUnicodeCaseCollisions]' started.
+Test Case '-[DroidAllyCoreTests.ManagedAppsTests testNamingInactiveAcceptedOwnerAndUnicodeCaseCollisions]' passed (0.008 seconds).
+Test Case '-[DroidAllyCoreTests.ManagedAppsTests testNamingLateOldPathUnregisterCannotMoveNewPathBeforeItsOwnAck]' started.
+Test Case '-[DroidAllyCoreTests.ManagedAppsTests testNamingLateOldPathUnregisterCannotMoveNewPathBeforeItsOwnAck]' passed (0.034 seconds).
+Test Case '-[DroidAllyCoreTests.ManagedAppsTests testNamingLegacyBarrierWaitsForAllOtherAcceptedBundles]' started.
+Test Case '-[DroidAllyCoreTests.ManagedAppsTests testNamingLegacyBarrierWaitsForAllOtherAcceptedBundles]' passed (0.028 seconds).
+Test Case '-[DroidAllyCoreTests.ManagedAppsTests testNamingLegacyLiveReservationBlocksCleanPhaseUntilReleased]' started.
+Test Case '-[DroidAllyCoreTests.ManagedAppsTests testNamingLegacyLiveReservationBlocksCleanPhaseUntilReleased]' passed (0.017 seconds).
+Test Case '-[DroidAllyCoreTests.ManagedAppsTests testNamingLegacyOfflineMigrationPreservesIdentityAndPriorBytes]' started.
+Test Case '-[DroidAllyCoreTests.ManagedAppsTests testNamingLegacyOfflineMigrationPreservesIdentityAndPriorBytes]' passed (0.020 seconds).
+Test Case '-[DroidAllyCoreTests.ManagedAppsTests testNamingOnlineMigrationUnregistersOldURLAndCompensatesLateRegister]' started.
+Test Case '-[DroidAllyCoreTests.ManagedAppsTests testNamingOnlineMigrationUnregistersOldURLAndCompensatesLateRegister]' passed (0.029 seconds).
+Test Case '-[DroidAllyCoreTests.ManagedAppsTests testNamingRegisterDispatchedBeforeCodeUpgradeStillCompensatesAfterRename]' started.
+Test Case '-[DroidAllyCoreTests.ManagedAppsTests testNamingRegisterDispatchedBeforeCodeUpgradeStillCompensatesAfterRename]' passed (0.034 seconds).
+Test Case '-[DroidAllyCoreTests.ManagedAppsTests testNamingReservationsDisambiguateOnlyActualSameDeviceCollision]' started.
+Test Case '-[DroidAllyCoreTests.ManagedAppsTests testNamingReservationsDisambiguateOnlyActualSameDeviceCollision]' passed (0.006 seconds).
+Test Case '-[DroidAllyCoreTests.ManagedAppsTests testNamingSavedAssetsPreserveOptionsAndRejectStaleOrSymlinkedReads]' started.
+Test Case '-[DroidAllyCoreTests.ManagedAppsTests testNamingSavedAssetsPreserveOptionsAndRejectStaleOrSymlinkedReads]' passed (0.014 seconds).
+Test Case '-[DroidAllyCoreTests.ManagedAppsTests testNamingUniqueAppsHaveOnlyFriendlyFilename]' started.
+Test Case '-[DroidAllyCoreTests.ManagedAppsTests testNamingUniqueAppsHaveOnlyFriendlyFilename]' passed (0.003 seconds).
+Test Case '-[DroidAllyCoreTests.ManagedAppsTests testNewDenyPolicyPersistsEvenWhenOneOwnedPathFailsValidation]' started.
+Test Case '-[DroidAllyCoreTests.ManagedAppsTests testNewDenyPolicyPersistsEvenWhenOneOwnedPathFailsValidation]' passed (0.018 seconds).
+Test Case '-[DroidAllyCoreTests.ManagedAppsTests testNewInstallationCannotStealAliasWithoutExplicitForgetAndPair]' started.
+Test Case '-[DroidAllyCoreTests.ManagedAppsTests testNewInstallationCannotStealAliasWithoutExplicitForgetAndPair]' passed (0.004 seconds).
+Test Case '-[DroidAllyCoreTests.ManagedAppsTests testRepairRefusesForeignExistingBundleBeforePublication]' started.
+Test Case '-[DroidAllyCoreTests.ManagedAppsTests testRepairRefusesForeignExistingBundleBeforePublication]' passed (0.009 seconds).
+Test Case '-[DroidAllyCoreTests.ManagedAppsTests testStaleRegistrationCreatesDurableCompensation]' started.
+Test Case '-[DroidAllyCoreTests.ManagedAppsTests testStaleRegistrationCreatesDurableCompensation]' passed (0.011 seconds).
+Test Case '-[DroidAllyCoreTests.ManagedAppsTests testUnregisterAdmissionRefusesForeignReplacementAtOwnedURL]' started.
+Test Case '-[DroidAllyCoreTests.ManagedAppsTests testUnregisterAdmissionRefusesForeignReplacementAtOwnedURL]' passed (0.010 seconds).
+Test Case '-[DroidAllyCoreTests.ManagedAppsTests testUnregisterFinishingAfterCurrentRegisterRetainsCompensation]' started.
+Test Case '-[DroidAllyCoreTests.ManagedAppsTests testUnregisterFinishingAfterCurrentRegisterRetainsCompensation]' passed (0.016 seconds).
+Test Suite 'ManagedAppsTests' passed at 2026-12-03 22:43:21.521.
+	 Executed 55 tests, with 0 failures (0 unexpected) in 1.803 (1.809) seconds
+Test Suite 'ManagedAvailabilityMonitorTests' started at 2026-12-03 22:43:21.521.
+Test Case '-[DroidAllyCoreTests.ManagedAvailabilityMonitorTests testDeviceQueryFailureHidesPreviouslyAcceptedApps]' started.
+Test Case '-[DroidAllyCoreTests.ManagedAvailabilityMonitorTests testDeviceQueryFailureHidesPreviouslyAcceptedApps]' passed (0.021 seconds).
+Test Case '-[DroidAllyCoreTests.ManagedAvailabilityMonitorTests testFeatureOffNeverCallsADBAndHidesAcceptedHistory]' started.
+Test Case '-[DroidAllyCoreTests.ManagedAvailabilityMonitorTests testFeatureOffNeverCallsADBAndHidesAcceptedHistory]' passed (0.018 seconds).
+Test Case '-[DroidAllyCoreTests.ManagedAvailabilityMonitorTests testFlagChangedDuringProbePreventsPublicationAndCancellationDoesNotPublish]' started.
+Test Case '-[DroidAllyCoreTests.ManagedAvailabilityMonitorTests testFlagChangedDuringProbePreventsPublicationAndCancellationDoesNotPublish]' passed (0.011 seconds).
+Test Case '-[DroidAllyCoreTests.ManagedAvailabilityMonitorTests testFlagChangedDuringRegistrationStopsRemainingAdmission]' started.
+Test Case '-[DroidAllyCoreTests.ManagedAvailabilityMonitorTests testFlagChangedDuringRegistrationStopsRemainingAdmission]' passed (0.022 seconds).
+Test Case '-[DroidAllyCoreTests.ManagedAvailabilityMonitorTests testMoreThanEightDevicesDoNotAlternateOfflineAndAbsentInvalidatesImmediately]' started.
+Test Case '-[DroidAllyCoreTests.ManagedAvailabilityMonitorTests testMoreThanEightDevicesDoNotAlternateOfflineAndAbsentInvalidatesImmediately]' passed (0.114 seconds).
+Test Case '-[DroidAllyCoreTests.ManagedAvailabilityMonitorTests testPoisonedPrecheckDoesNotLoseEarlierReceiptsOrStarveLaterHealthyActions]' started.
+Test Case '-[DroidAllyCoreTests.ManagedAvailabilityMonitorTests testPoisonedPrecheckDoesNotLoseEarlierReceiptsOrStarveLaterHealthyActions]' passed (0.035 seconds).
+Test Case '-[DroidAllyCoreTests.ManagedAvailabilityMonitorTests testSlowReadinessAdvancesOnlyVisitedCursorAndTTLExpires]' started.
+Test Case '-[DroidAllyCoreTests.ManagedAvailabilityMonitorTests testSlowReadinessAdvancesOnlyVisitedCursorAndTTLExpires]' passed (0.142 seconds).
+Test Suite 'ManagedAvailabilityMonitorTests' passed at 2026-12-03 22:43:21.884.
+	 Executed 7 tests, with 0 failures (0 unexpected) in 0.363 (0.364) seconds
+Test Suite 'NativeDiagnosticsTests' started at 2026-12-03 22:43:21.884.
+Test Case '-[DroidAllyCoreTests.NativeDiagnosticsTests testDecoderCallbackFailureIsObservableAndLaterOutputCanRecover]' started.
+Test Case '-[DroidAllyCoreTests.NativeDiagnosticsTests testDecoderCallbackFailureIsObservableAndLaterOutputCanRecover]' passed (0.012 seconds).
+Test Case '-[DroidAllyCoreTests.NativeDiagnosticsTests testStartupDiagnosticDistinguishesMissingAndUndecodedMedia]' started.
+Test Case '-[DroidAllyCoreTests.NativeDiagnosticsTests testStartupDiagnosticDistinguishesMissingAndUndecodedMedia]' passed (0.000 seconds).
+Test Suite 'NativeDiagnosticsTests' passed at 2026-12-03 22:43:21.897.
+	 Executed 2 tests, with 0 failures (0 unexpected) in 0.012 (0.013) seconds
+Test Suite 'NativeStartupExitTests' started at 2026-12-03 22:43:21.897.
+Test Case '-[DroidAllyCoreTests.NativeStartupExitTests testCleanProcessExitBeforeFirstFramePreservesActionableFailure]' started.
+Test Case '-[DroidAllyCoreTests.NativeStartupExitTests testCleanProcessExitBeforeFirstFramePreservesActionableFailure]' passed (3.124 seconds).
+Test Suite 'NativeStartupExitTests' passed at 2026-12-03 22:43:25.021.
+	 Executed 1 test, with 0 failures (0 unexpected) in 3.124 (3.124) seconds
+Test Suite 'PhoneDisplayPowerQATests' started at 2026-12-03 22:43:25.021.
+Test Case '-[DroidAllyCoreTests.PhoneDisplayPowerQATests testQAAodOnExplicitlyRestoresPolicy]' started.
+Test Case '-[DroidAllyCoreTests.PhoneDisplayPowerQATests testQAAodOnExplicitlyRestoresPolicy]' passed (0.004 seconds).
+Test Case '-[DroidAllyCoreTests.PhoneDisplayPowerQATests testQAAPI35UsesLegacyOnAndAPI37ResetsThenWakesDisplayZero]' started.
+Test Case '-[DroidAllyCoreTests.PhoneDisplayPowerQATests testQAAPI35UsesLegacyOnAndAPI37ResetsThenWakesDisplayZero]' passed (0.002 seconds).
+Test Case '-[DroidAllyCoreTests.PhoneDisplayPowerQATests testQAAPI37AsleepWithoutAdvertisedWakeRemainsAnError]' started.
+Test Case '-[DroidAllyCoreTests.PhoneDisplayPowerQATests testQAAPI37AsleepWithoutAdvertisedWakeRemainsAnError]' passed (0.001 seconds).
+Test Case '-[DroidAllyCoreTests.PhoneDisplayPowerQATests testQADeferredOffCannotClaimOnFromStaleOnSample]' started.
+Test Case '-[DroidAllyCoreTests.PhoneDisplayPowerQATests testQADeferredOffCannotClaimOnFromStaleOnSample]' passed (0.414 seconds).
+Test Case '-[DroidAllyCoreTests.PhoneDisplayPowerQATests testQADeferredOnCannotClaimOffFromStaleOffSample]' started.
+Test Case '-[DroidAllyCoreTests.PhoneDisplayPowerQATests testQADeferredOnCannotClaimOffFromStaleOffSample]' passed (0.412 seconds).
+Test Case '-[DroidAllyCoreTests.PhoneDisplayPowerQATests testQAExitZeroWithoutStateChangeDoesNotVerifyEitherDirection]' started.
+Test Case '-[DroidAllyCoreTests.PhoneDisplayPowerQATests testQAExitZeroWithoutStateChangeDoesNotVerifyEitherDirection]' passed (0.825 seconds).
+Test Case '-[DroidAllyCoreTests.PhoneDisplayPowerQATests testQAHeldFirstDeviceDoesNotBlockSecondDevice]' started.
+Test Case '-[DroidAllyCoreTests.PhoneDisplayPowerQATests testQAHeldFirstDeviceDoesNotBlockSecondDevice]' passed (0.081 seconds).
+Test Case '-[DroidAllyCoreTests.PhoneDisplayPowerQATests testQAHeldMutexCancellationAndTimeoutNeverReachAndroid]' started.
+Test Case '-[DroidAllyCoreTests.PhoneDisplayPowerQATests testQAHeldMutexCancellationAndTimeoutNeverReachAndroid]' passed (0.245 seconds).
+Test Case '-[DroidAllyCoreTests.PhoneDisplayPowerQATests testQAInFlightOffAndQueuedOnReconcileBeforeMutexRelease]' started.
+Test Case '-[DroidAllyCoreTests.PhoneDisplayPowerQATests testQAInFlightOffAndQueuedOnReconcileBeforeMutexRelease]' passed (0.053 seconds).
+Test Case '-[DroidAllyCoreTests.PhoneDisplayPowerQATests testQAInFlightOnAndNewOffRespectLatestIntent]' started.
+Test Case '-[DroidAllyCoreTests.PhoneDisplayPowerQATests testQAInFlightOnAndNewOffRespectLatestIntent]' passed (0.008 seconds).
+Test Case '-[DroidAllyCoreTests.PhoneDisplayPowerQATests testQAKnownDozeActuatesAndRequiresVerifiedOff]' started.
+Test Case '-[DroidAllyCoreTests.PhoneDisplayPowerQATests testQAKnownDozeActuatesAndRequiresVerifiedOff]' passed (0.001 seconds).
+Test Case '-[DroidAllyCoreTests.PhoneDisplayPowerQATests testQALegacyUnadvertisedCommandsAreLimitedToAPI35AndVerifiedState]' started.
+Test Case '-[DroidAllyCoreTests.PhoneDisplayPowerQATests testQALegacyUnadvertisedCommandsAreLimitedToAPI35AndVerifiedState]' passed (0.002 seconds).
+Test Case '-[DroidAllyCoreTests.PhoneDisplayPowerQATests testQAMissingStateAndUnsupportedHelpNeverActuate]' started.
+Test Case '-[DroidAllyCoreTests.PhoneDisplayPowerQATests testQAMissingStateAndUnsupportedHelpNeverActuate]' passed (0.002 seconds).
+Test Case '-[DroidAllyCoreTests.PhoneDisplayPowerQATests testQAQueuedBothDirectionsRecheckIntentAfterRealCrossProcessLock]' started.
+Test Case '-[DroidAllyCoreTests.PhoneDisplayPowerQATests testQAQueuedBothDirectionsRecheckIntentAfterRealCrossProcessLock]' passed (0.323 seconds).
+Test Suite 'PhoneDisplayPowerQATests' passed at 2026-12-03 22:43:27.396.
+	 Executed 14 tests, with 0 failures (0 unexpected) in 2.374 (2.375) seconds
+Test Suite 'PhoneDisplayPowerTests' started at 2026-12-03 22:43:27.396.
+Test Case '-[DroidAllyCoreTests.PhoneDisplayPowerTests testAlwaysOnDisplayDozeCanBeExplicitlyTurnedOff]' started.
+Test Case '-[DroidAllyCoreTests.PhoneDisplayPowerTests testAlwaysOnDisplayDozeCanBeExplicitlyTurnedOff]' passed (0.007 seconds).
+Test Case '-[DroidAllyCoreTests.PhoneDisplayPowerTests testCapturedStockAPI35HelpWithoutPowerCommandsSupportsVerifiedOffAndOn]' started.
+Test Case '-[DroidAllyCoreTests.PhoneDisplayPowerTests testCapturedStockAPI35HelpWithoutPowerCommandsSupportsVerifiedOffAndOn]' passed (0.003 seconds).
+Test Case '-[DroidAllyCoreTests.PhoneDisplayPowerTests testClearedIntentDuringOffCompensatesOnBeforeUnlock]' started.
+Test Case '-[DroidAllyCoreTests.PhoneDisplayPowerTests testClearedIntentDuringOffCompensatesOnBeforeUnlock]' passed (0.003 seconds).
+Test Case '-[DroidAllyCoreTests.PhoneDisplayPowerTests testHeldMutexFreshIntentRecheckAndCancellation]' started.
+Test Case '-[DroidAllyCoreTests.PhoneDisplayPowerTests testHeldMutexFreshIntentRecheckAndCancellation]' passed (0.140 seconds).
+Test Case '-[DroidAllyCoreTests.PhoneDisplayPowerTests testNoOptInDoesNotExecuteADBAndExitZeroIsNotProof]' started.
+Test Case '-[DroidAllyCoreTests.PhoneDisplayPowerTests testNoOptInDoesNotExecuteADBAndExitZeroIsNotProof]' passed (0.416 seconds).
+Test Case '-[DroidAllyCoreTests.PhoneDisplayPowerTests testParserUsesPhysicalZeroNotCommittedOrVirtualState]' started.
+Test Case '-[DroidAllyCoreTests.PhoneDisplayPowerTests testParserUsesPhysicalZeroNotCommittedOrVirtualState]' passed (0.000 seconds).
+Test Case '-[DroidAllyCoreTests.PhoneDisplayPowerTests testReadOnlyHelpCanRetainExpectedNonzeroOutputWithoutWeakeningDefaultExecution]' started.
+Test Case '-[DroidAllyCoreTests.PhoneDisplayPowerTests testReadOnlyHelpCanRetainExpectedNonzeroOutputWithoutWeakeningDefaultExecution]' passed (0.187 seconds).
+Test Case '-[DroidAllyCoreTests.PhoneDisplayPowerTests testSymlinkLockRefusedWithoutTouchingTarget]' started.
+Test Case '-[DroidAllyCoreTests.PhoneDisplayPowerTests testSymlinkLockRefusedWithoutTouchingTarget]' passed (0.003 seconds).
+Test Suite 'PhoneDisplayPowerTests' passed at 2026-12-03 22:43:28.156.
+	 Executed 8 tests, with 0 failures (0 unexpected) in 0.759 (0.760) seconds
+Test Suite 'QALifecycleTests' started at 2026-12-03 22:43:28.156.
+Test Case '-[DroidAllyCoreTests.QALifecycleTests testActualNativeCancelledStartAndRepeatedCleanup]' started.
+/Users/patrick/workspace/DroidAlly-Image-Clipboard/Tests/DroidAllyCoreTests/QALifecycleTests.swift:27: -[DroidAllyCoreTests.QALifecycleTests testActualNativeCancelledStartAndRepeatedCleanup] : Test skipped - Opt in after coordinating exclusive emulator sessions
+Test Case '-[DroidAllyCoreTests.QALifecycleTests testActualNativeCancelledStartAndRepeatedCleanup]' skipped (0.000 seconds).
+Test Case '-[DroidAllyCoreTests.QALifecycleTests testLateForwardCleanupPreservesOtherSerialAndOtherSessionSocket]' started.
+Test Case '-[DroidAllyCoreTests.QALifecycleTests testLateForwardCleanupPreservesOtherSerialAndOtherSessionSocket]' passed (3.020 seconds).
+Test Case '-[DroidAllyCoreTests.QALifecycleTests testRejectsInvalidInputsBeforeAnySpawn]' started.
+Test Case '-[DroidAllyCoreTests.QALifecycleTests testRejectsInvalidInputsBeforeAnySpawn]' passed (0.001 seconds).
+Test Case '-[DroidAllyCoreTests.QALifecycleTests testStopAndWaitIncludesLateForwardAllocation]' started.
+Test Case '-[DroidAllyCoreTests.QALifecycleTests testStopAndWaitIncludesLateForwardAllocation]' passed (1.574 seconds).
+Test Suite 'QALifecycleTests' passed at 2026-12-03 22:43:32.752.
+	 Executed 4 tests, with 1 test skipped and 0 failures (0 unexpected) in 4.595 (4.596) seconds
+Test Suite 'QuickOpenTests' started at 2026-12-03 22:43:32.752.
+Test Case '-[DroidAllyCoreTests.QuickOpenTests testConnectionEdgesWaitForReadinessWithoutRepeatingOnBootFlaps]' started.
+Test Case '-[DroidAllyCoreTests.QuickOpenTests testConnectionEdgesWaitForReadinessWithoutRepeatingOnBootFlaps]' passed (0.000 seconds).
+Test Case '-[DroidAllyCoreTests.QuickOpenTests testExplicitSaveRecoversCorruptionButOrdinaryUpdatesFailClosed]' started.
+Test Case '-[DroidAllyCoreTests.QuickOpenTests testExplicitSaveRecoversCorruptionButOrdinaryUpdatesFailClosed]' passed (0.001 seconds).
+Test Case '-[DroidAllyCoreTests.QuickOpenTests testPreferencesRoundTripAndRejectInvalidExternalIdentity]' started.
+Test Case '-[DroidAllyCoreTests.QuickOpenTests testPreferencesRoundTripAndRejectInvalidExternalIdentity]' passed (0.001 seconds).
+Test Case '-[DroidAllyCoreTests.QuickOpenTests testUnauthorizedRearmsAndUnselectedDeviceNeverOpens]' started.
+Test Case '-[DroidAllyCoreTests.QuickOpenTests testUnauthorizedRearmsAndUnselectedDeviceNeverOpens]' passed (0.000 seconds).
+Test Suite 'QuickOpenTests' passed at 2026-12-03 22:43:32.755.
+	 Executed 4 tests, with 0 failures (0 unexpected) in 0.003 (0.003) seconds
+Test Suite 'ScrcpyPortLeaseTests' started at 2026-12-03 22:43:32.755.
+Test Case '-[DroidAllyCoreTests.ScrcpyPortLeaseTests testConcurrentLeasesAreDistinctAndReleaseIsReusable]' started.
+Test Case '-[DroidAllyCoreTests.ScrcpyPortLeaseTests testConcurrentLeasesAreDistinctAndReleaseIsReusable]' passed (0.001 seconds).
+Test Case '-[DroidAllyCoreTests.ScrcpyPortLeaseTests testForeignListenerIsSkippedWithoutReplacement]' started.
+Test Case '-[DroidAllyCoreTests.ScrcpyPortLeaseTests testForeignListenerIsSkippedWithoutReplacement]' passed (0.001 seconds).
+Test Case '-[DroidAllyCoreTests.ScrcpyPortLeaseTests testInheritedLeaseSurvivesHostReferenceReleaseWithoutListeningSocket]' started.
+Test Case '-[DroidAllyCoreTests.ScrcpyPortLeaseTests testInheritedLeaseSurvivesHostReferenceReleaseWithoutListeningSocket]' passed (0.521 seconds).
+Test Suite 'ScrcpyPortLeaseTests' passed at 2026-12-03 22:43:33.278.
+	 Executed 3 tests, with 0 failures (0 unexpected) in 0.522 (0.523) seconds
+Test Suite 'ScrcpyStartupLeaseTests' started at 2026-12-03 22:43:33.278.
+Test Case '-[DroidAllyCoreTests.ScrcpyStartupLeaseTests testActualChildCannotAcquireHeldDeviceAndDoesNotPinGateAfterExec]' started.
+Test Case '-[DroidAllyCoreTests.ScrcpyStartupLeaseTests testActualChildCannotAcquireHeldDeviceAndDoesNotPinGateAfterExec]' passed (0.511 seconds).
+Test Case '-[DroidAllyCoreTests.ScrcpyStartupLeaseTests testDifferentDevicesDoNotBlockAndCancellationReleasesWaiter]' started.
+Test Case '-[DroidAllyCoreTests.ScrcpyStartupLeaseTests testDifferentDevicesDoNotBlockAndCancellationReleasesWaiter]' passed (0.033 seconds).
+Test Case '-[DroidAllyCoreTests.ScrcpyStartupLeaseTests testSameDeviceExcludesAndReleaseAdmitsNextStartup]' started.
+Test Case '-[DroidAllyCoreTests.ScrcpyStartupLeaseTests testSameDeviceExcludesAndReleaseAdmitsNextStartup]' passed (0.096 seconds).
+Test Case '-[DroidAllyCoreTests.ScrcpyStartupLeaseTests testSymlinkRefusedAndLockPermissionsArePrivate]' started.
+Test Case '-[DroidAllyCoreTests.ScrcpyStartupLeaseTests testSymlinkRefusedAndLockPermissionsArePrivate]' passed (0.001 seconds).
+Test Suite 'ScrcpyStartupLeaseTests' passed at 2026-12-03 22:43:33.920.
+	 Executed 4 tests, with 0 failures (0 unexpected) in 0.641 (0.642) seconds
+Test Suite 'SessionRecoveryTests' started at 2026-12-03 22:43:33.920.
+Test Case '-[DroidAllyCoreTests.SessionRecoveryTests testReceiptValidationRejectsTraversalAndShellCharacters]' started.
+Test Case '-[DroidAllyCoreTests.SessionRecoveryTests testReceiptValidationRejectsTraversalAndShellCharacters]' passed (0.000 seconds).
+Test Case '-[DroidAllyCoreTests.SessionRecoveryTests testRecoveryScopesExactDeadOwnerResourcesAndRetainsOffline]' started.
+Test Case '-[DroidAllyCoreTests.SessionRecoveryTests testRecoveryScopesExactDeadOwnerResourcesAndRetainsOffline]' passed (0.653 seconds).
+Test Suite 'SessionRecoveryTests' passed at 2026-12-03 22:43:34.574.
+	 Executed 2 tests, with 0 failures (0 unexpected) in 0.654 (0.654) seconds
+Test Suite 'StartupFrameVisibilityTests' started at 2026-12-03 22:43:34.574.
+Test Case '-[DroidAllyCoreTests.StartupFrameVisibilityTests testColoredAndLightSplashContentIsVisible]' started.
+Test Case '-[DroidAllyCoreTests.StartupFrameVisibilityTests testColoredAndLightSplashContentIsVisible]' passed (0.000 seconds).
+Test Case '-[DroidAllyCoreTests.StartupFrameVisibilityTests testInitialSolidBlackAndNearBlackAreHeld]' started.
+Test Case '-[DroidAllyCoreTests.StartupFrameVisibilityTests testInitialSolidBlackAndNearBlackAreHeld]' passed (0.000 seconds).
+Test Suite 'StartupFrameVisibilityTests' passed at 2026-12-03 22:43:34.574.
+	 Executed 2 tests, with 0 failures (0 unexpected) in 0.001 (0.001) seconds
+Test Suite 'StreamingTests' started at 2026-12-03 22:43:34.574.
+Test Case '-[DroidAllyCoreTests.StreamingTests testActualNativeConcurrentStreams]' started.
+/Users/patrick/workspace/DroidAlly-Image-Clipboard/Tests/DroidAllyCoreTests/StreamingTests.swift:29: -[DroidAllyCoreTests.StreamingTests testActualNativeConcurrentStreams] : Test skipped - Set DROIDALLY_INTEGRATION=1 with emulator-5580 running
+Test Case '-[DroidAllyCoreTests.StreamingTests testActualNativeConcurrentStreams]' skipped (0.000 seconds).
+Test Case '-[DroidAllyCoreTests.StreamingTests testAnnexBUnits]' started.
+Test Case '-[DroidAllyCoreTests.StreamingTests testAnnexBUnits]' passed (0.000 seconds).
+Test Case '-[DroidAllyCoreTests.StreamingTests testUnicodeLimitDoesNotSplitCodePoint]' started.
+Test Case '-[DroidAllyCoreTests.StreamingTests testUnicodeLimitDoesNotSplitCodePoint]' passed (0.000 seconds).
+Test Case '-[DroidAllyCoreTests.StreamingTests testWireMessagesMatchPinnedScrcpy]' started.
+Test Case '-[DroidAllyCoreTests.StreamingTests testWireMessagesMatchPinnedScrcpy]' passed (0.000 seconds).
+Test Suite 'StreamingTests' passed at 2026-12-03 22:43:34.575.
+	 Executed 4 tests, with 1 test skipped and 0 failures (0 unexpected) in 0.001 (0.001) seconds
+Test Suite 'SupervisorDiagnosticsTests' started at 2026-12-03 22:43:34.575.
+Test Case '-[DroidAllyCoreTests.SupervisorDiagnosticsTests testAlreadyAbsentExactListenerIsAnIdempotentSuccess]' started.
+Test Case '-[DroidAllyCoreTests.SupervisorDiagnosticsTests testAlreadyAbsentExactListenerIsAnIdempotentSuccess]' passed (0.413 seconds).
+Test Case '-[DroidAllyCoreTests.SupervisorDiagnosticsTests testOtherFailuresRemainVisibleIncludingDifferentListener]' started.
+Test Case '-[DroidAllyCoreTests.SupervisorDiagnosticsTests testOtherFailuresRemainVisibleIncludingDifferentListener]' passed (0.718 seconds).
+Test Case '-[DroidAllyCoreTests.SupervisorDiagnosticsTests testTerminalOutputRelaysBufferedClientBeforeItExits]' started.
+Test Case '-[DroidAllyCoreTests.SupervisorDiagnosticsTests testTerminalOutputRelaysBufferedClientBeforeItExits]' passed (0.143 seconds).
+Test Suite 'SupervisorDiagnosticsTests' passed at 2026-12-03 22:43:35.850.
+	 Executed 3 tests, with 0 failures (0 unexpected) in 1.274 (1.274) seconds
+Test Suite 'UsageMeterTests' started at 2026-12-03 22:43:35.850.
+Test Case '-[AnonymousUsageTests.UsageMeterTests testClippingAndRolloverTickDefersDeliveryUntilForegroundTransition]' started.
+Test Case '-[AnonymousUsageTests.UsageMeterTests testClippingAndRolloverTickDefersDeliveryUntilForegroundTransition]' passed (0.074 seconds).
+Test Case '-[AnonymousUsageTests.UsageMeterTests testCorruptAggregateIsPurgedAndCannotRevivePriorGrant]' started.
+Test Case '-[AnonymousUsageTests.UsageMeterTests testCorruptAggregateIsPurgedAndCannotRevivePriorGrant]' passed (0.004 seconds).
+Test Case '-[AnonymousUsageTests.UsageMeterTests testDeferredSocketRechecksConsentRevision]' started.
+Test Case '-[AnonymousUsageTests.UsageMeterTests testDeferredSocketRechecksConsentRevision]' passed (0.005 seconds).
+Test Case '-[AnonymousUsageTests.UsageMeterTests testDenyByDefaultScopeAndOwner]' started.
+Test Case '-[AnonymousUsageTests.UsageMeterTests testDenyByDefaultScopeAndOwner]' passed (0.009 seconds).
+Test Case '-[AnonymousUsageTests.UsageMeterTests testEndpointPolicyWithoutNetwork]' started.
+Test Case '-[AnonymousUsageTests.UsageMeterTests testEndpointPolicyWithoutNetwork]' passed (0.000 seconds).
+Test Case '-[AnonymousUsageTests.UsageMeterTests testHeldAccountingLockCannotPreventWithdrawalOrReviveDeferredSend]' started.
+Test Case '-[AnonymousUsageTests.UsageMeterTests testHeldAccountingLockCannotPreventWithdrawalOrReviveDeferredSend]' passed (0.034 seconds).
+Test Case '-[AnonymousUsageTests.UsageMeterTests testInvalidAccountingLockStillRemovesPermission]' started.
+Test Case '-[AnonymousUsageTests.UsageMeterTests testInvalidAccountingLockStillRemovesPermission]' passed (0.002 seconds).
+Test Case '-[AnonymousUsageTests.UsageMeterTests testMissingLegacyPermissionAndInaccessibleAuthorityFailClosed]' started.
+Test Case '-[AnonymousUsageTests.UsageMeterTests testMissingLegacyPermissionAndInaccessibleAuthorityFailClosed]' passed (0.010 seconds).
+Test Case '-[AnonymousUsageTests.UsageMeterTests testParallelDrainAndExpiry]' started.
+Test Case '-[AnonymousUsageTests.UsageMeterTests testParallelDrainAndExpiry]' passed (0.012 seconds).
+Test Case '-[AnonymousUsageTests.UsageMeterTests testPrivateLedgerCreationReplacementAndLegacyModeRepair]' started.
+Test Case '-[AnonymousUsageTests.UsageMeterTests testPrivateLedgerCreationReplacementAndLegacyModeRepair]' passed (0.006 seconds).
+Test Case '-[AnonymousUsageTests.UsageMeterTests testWithdrawalPurgesAndFencesExistingWrapper]' started.
+Test Case '-[AnonymousUsageTests.UsageMeterTests testWithdrawalPurgesAndFencesExistingWrapper]' passed (0.008 seconds).
+Test Suite 'UsageMeterTests' passed at 2026-12-03 22:43:36.015.
+	 Executed 11 tests, with 0 failures (0 unexpected) in 0.164 (0.166) seconds
+Test Suite 'DroidAllyPackageTests.xctest' passed at 2026-12-03 22:43:36.015.
+	 Executed 407 tests, with 4 tests skipped and 0 failures (0 unexpected) in 196.708 (196.757) seconds
+Test Suite 'All tests' passed at 2026-12-03 22:43:36.016.
+	 Executed 407 tests, with 4 tests skipped and 0 failures (0 unexpected) in 196.708 (196.762) seconds
+◇ Test run started.
+↳ Testing Library Version: 1501
+↳ Target Platform: arm64e-apple-macos14.0
+✔ Test run with 0 tests in 0 suites passed after 0.001 seconds.

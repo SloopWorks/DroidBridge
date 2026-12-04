@@ -1,0 +1,25 @@
++zsh:3> target=emulator-5580 
++zsh:4> adb -s emulator-5580 emu avd name
++zsh:4> tr -d '\r'
++zsh:4> sed -n 1p
++zsh:4> test DroidBridge_API35 '=' DroidBridge_API35
++zsh:5> adb -s emulator-5580 root
++zsh:6> adb -s emulator-5580 wait-for-device
++zsh:7> adb -s emulator-5580 shell id -u
++zsh:7> tr -d '\r'
++zsh:7> test 0 '=' 0
++zsh:8> adb -s emulator-5580 shell cmd phone cc set-value -s 0 enabledMMS false
+Previous value: 
+enabledMMS                                                             BOOLEAN         true
+New value: 
+enabledMMS                                                             BOOLEAN         false
++zsh:9> adb -s emulator-5580 shell cmd phone cc get-value -s 0 enabledMMS
+enabledMMS                                                             BOOLEAN         false
++zsh:10> adb -s emulator-5580 unroot
++zsh:11> adb -s emulator-5580 wait-for-device
++zsh:12> adb -s emulator-5580 shell id -u
++zsh:12> tr -d '\r'
++zsh:12> test 2000 '=' 2000
++zsh:13> adb -s emulator-5580 shell cmd role add-role-holder --user 0 android.app.role.SMS com.android.messaging
++zsh:14> adb -s emulator-5580 forward --list
++zsh:14> awk '$1 == "emulator-5580"'

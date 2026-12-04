@@ -1,0 +1,8 @@
++zsh:45> /usr/bin/open -a '/Users/patrick/Applications/DroidAlly Image Clipboard Preview/DroidAlly.app'
++zsh:46> .build/verify-installed-messages-paste '/Users/patrick/Applications/DroidAlly Image Clipboard Preview/DroidAlly.app' /Users/patrick/workspace/DroidAlly-Image-Clipboard/verification/image-clipboard/messages-mac-source.png 393 1699 1080 1920
+Command–V with synthetic image dispatched to packaged DroidAlly PID 64018
++zsh:10> preview_app='/Users/patrick/Applications/DroidAlly Image Clipboard Preview/DroidAlly.app' 
++zsh:11> /usr/bin/open -a '/Users/patrick/Applications/DroidAlly Image Clipboard Preview/DroidAlly.app'
++zsh:12> .build/verify-installed-messages-paste '/Users/patrick/Applications/DroidAlly Image Clipboard Preview/DroidAlly.app' /Users/patrick/workspace/DroidAlly-Image-Clipboard/verification/image-clipboard/messages-mac-source.png 393 1699 1080 1920
+Video bounds: (1056.0, 402.0) (646.0, 411.0); selecting Android editor at screen point (1347.5328125, 765.6921875)
+Command–V with synthetic image dispatched to packaged DroidAlly PID 64018

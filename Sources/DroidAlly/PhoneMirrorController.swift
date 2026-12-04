@@ -137,6 +137,7 @@ final class PhoneMirrorController {
             guard let self, let session, self.session === session else { return }
             session.sendInput(event)
         }
+        view.video.bindImagePaste(to: session)
         session.onState = { [weak self, weak session] state, message in
             guard state == .failed, let self, let session, self.session === session else { return }
             self.handleFailure(message, reason: session.recoveryReason)
@@ -164,6 +165,7 @@ final class PhoneMirrorController {
         guard let session else { return }
         view.video.clearEmbeddedFrame()
         view.video.input = nil
+        view.video.bindImagePaste(to: nil)
         self.session = nil
         session.onFrame = nil
         session.onState = nil

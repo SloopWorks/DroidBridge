@@ -28,6 +28,11 @@ final class AndroidVideoView: NSView {
     }
     private var embeddedTouch: (Int, Int, Int, Int)?
     private var embeddedKeys = Set<UInt32>()
+    private weak var imagePasteSession: BridgeSession?
+    private var imagePasteRequest: UUID?
+    private var imagePasteTask: Task<Void, Never>?
+    private var imagePasteStatusTask: Task<Void, Never>?
+    private let imagePasteStatus = ImageClipboardStatusView()
     var onLeaveEmbeddedFocus: (() -> Void)?
     var applicationName = "Android app" { didSet {updateLoading()} }
     var applicationIcon: NSImage?
@@ -54,6 +59,14 @@ final class AndroidVideoView: NSView {
         retryButton.bezelStyle = .rounded; retryButton.target = self; retryButton.action = #selector(retry(_:)); retryButton.isHidden = true
         retryButton.setAccessibilityLabel("Retry Android connection")
         addSubview(retryButton)
+        imagePasteStatus.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(imagePasteStatus)
+        NSLayoutConstraint.activate([
+            imagePasteStatus.centerXAnchor.constraint(equalTo: centerXAnchor),
+            imagePasteStatus.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -14),
+            imagePasteStatus.widthAnchor.constraint(lessThanOrEqualTo: widthAnchor, constant: -24),
+            imagePasteStatus.widthAnchor.constraint(lessThanOrEqualToConstant: 420),
+        ])
         updateLoading()
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) unavailable") }
@@ -77,7 +90,13 @@ final class AndroidVideoView: NSView {
     override var acceptsFirstResponder: Bool { !isEmbedded || acceptsAndroidInput }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { !isEmbedded }
     override var isFlipped: Bool { true }
-    var statusMessage: String? { didSet { updateLoading(); needsDisplay = true } }
+    var statusMessage: String? {
+        didSet {
+            if statusMessage != nil { cancelImagePaste() }
+            updateLoading()
+            needsDisplay = true
+        }
+    }
     var acceptsAndroidInput: Bool {frameImage != nil && statusMessage == nil}
     var dragging = false
     var videoRect: NSRect {
@@ -109,8 +128,10 @@ final class AndroidVideoView: NSView {
         else { super.drawFocusRingMask() }
     }
     override func resignFirstResponder() -> Bool {
+        guard super.resignFirstResponder() else { return false }
         if isEmbedded { endEmbeddedInteraction() }
-        return super.resignFirstResponder()
+        else { cancelImagePaste() }
+        return true
     }
     private func endEmbeddedTouch() {
         if let (x, y, width, height) = embeddedTouch {
@@ -120,6 +141,7 @@ final class AndroidVideoView: NSView {
         dragging = false
     }
     func endEmbeddedInteraction() {
+        cancelImagePaste()
         endEmbeddedTouch()
         for code in embeddedKeys { key(code, action: 1) }
         embeddedKeys.removeAll()
@@ -142,6 +164,7 @@ final class AndroidVideoView: NSView {
     }
     override func mouseDown(with event: NSEvent) {
         guard point(event) != nil else { return }
+        cancelImagePaste()
         if isEmbedded {
             guard let window, window.isKeyWindow, window.makeFirstResponder(self) else { return }
         } else { window?.makeFirstResponder(self) }
@@ -153,6 +176,7 @@ final class AndroidVideoView: NSView {
     override func rightMouseDown(with event: NSEvent) {
         guard acceptsAndroidInput else { return }
         if isEmbedded, window?.isKeyWindow != true || point(event) == nil { return }
+        cancelImagePaste()
         input?(.back)
     }
     override func scrollWheel(with event: NSEvent) {
@@ -189,7 +213,7 @@ final class AndroidVideoView: NSView {
         }
         if event.modifierFlags.contains(.command) {
             switch event.charactersIgnoringModifiers?.lowercased() {
-            case "v": if let text = NSPasteboard.general.string(forType: .string) { input?(.clipboard(text, paste: true)) }
+            case "v": paste(nil)
             case "a": key(29, meta: 0x1000); key(29, action: 1, meta: 0x1000)
             case "c": key(31, meta: 0x1000); key(31, action: 1, meta: 0x1000)
             case "x": key(52, meta: 0x1000); key(52, action: 1, meta: 0x1000)
@@ -206,8 +230,91 @@ final class AndroidVideoView: NSView {
     }
     @objc func copy(_ sender: Any?) { key(31, meta: 0x1000); key(31, action: 1, meta: 0x1000) }
     @objc func cut(_ sender: Any?) { key(52, meta: 0x1000); key(52, action: 1, meta: 0x1000) }
-    @objc func paste(_ sender: Any?) { guard acceptsAndroidInput else {return};if let text = NSPasteboard.general.string(forType: .string) { input?(.clipboard(text, paste: true)) } }
+    @objc func paste(_ sender: Any?) { paste(from: .general) }
     @objc override func selectAll(_ sender: Any?) { key(29, meta: 0x1000); key(29, action: 1, meta: 0x1000) }
+
+    func paste(from pasteboard: NSPasteboard) {
+        guard acceptsAndroidInput, let window, window.isKeyWindow, window.firstResponder === self else { return }
+        do {
+            if let image = try ImageClipboardSource.read(from: pasteboard) {
+                pasteImage(image)
+            } else if let text = pasteboard.string(forType: .string) {
+                cancelImagePaste()
+                input?(.clipboard(text, paste: true))
+            }
+        } catch {
+            cancelImagePaste()
+            showImagePasteStatus(error.localizedDescription, expires: true)
+        }
+    }
+
+    func bindImagePaste(to session: BridgeSession?) {
+        cancelImagePaste()
+        imagePasteSession = session
+    }
+
+    func cancelImagePaste() {
+        imagePasteRequest = nil
+        imagePasteTask?.cancel()
+        imagePasteTask = nil
+        hideImagePasteStatus()
+    }
+
+    private func pastesInto(_ session: BridgeSession) -> Bool {
+        imagePasteSession === session && session.state == .running && acceptsAndroidInput
+            && window?.isKeyWindow == true && window?.firstResponder === self
+    }
+
+    private func pasteImage(_ source: ImageClipboardSource) {
+        guard imagePasteTask == nil else { return }
+        guard let session = imagePasteSession, pastesInto(session) else {
+            showImagePasteStatus("Image paste is unavailable in this Android window.", expires: true)
+            return
+        }
+        let request = UUID()
+        imagePasteRequest = request
+        showImagePasteStatus("Preparing image for Android…", expires: false)
+        imagePasteTask = Task { [weak self, weak session] in
+            defer {
+                if let self, self.imagePasteRequest == request {
+                    self.imagePasteRequest = nil
+                    self.imagePasteTask = nil
+                    if self.imagePasteStatusTask == nil { self.hideImagePasteStatus() }
+                }
+            }
+            do {
+                guard let self, let session, self.pastesInto(session), self.imagePasteRequest == request else { return }
+                try await session.pasteImage(validateTarget: { [weak self, weak session] in
+                    guard let self, let session else { return false }
+                    return self.imagePasteRequest == request && self.pastesInto(session)
+                }) {
+                    let png = try await ImageClipboardEncoder.shared.png(from: source)
+                    try Task.checkCancellation()
+                    self.showImagePasteStatus("Pasting image into Android…", expires: false)
+                    return png
+                }
+            } catch is CancellationError { }
+            catch {
+                guard let self, self.imagePasteRequest == request else { return }
+                self.showImagePasteStatus(error.localizedDescription, expires: true)
+            }
+        }
+    }
+
+    private func showImagePasteStatus(_ message: String, expires: Bool) {
+        imagePasteStatusTask?.cancel()
+        imagePasteStatus.show(message)
+        imagePasteStatusTask = expires ? Task { [weak self] in
+            do { try await Task.sleep(for: .seconds(6)) } catch { return }
+            self?.hideImagePasteStatus()
+        } : nil
+    }
+
+    private func hideImagePasteStatus() {
+        imagePasteStatusTask?.cancel()
+        imagePasteStatusTask = nil
+        imagePasteStatus.isHidden = true
+    }
 }
 
 @MainActor
@@ -289,6 +396,7 @@ final class NativeWindowController: NSWindowController, NSWindowDelegate {
             self.resizeDisplay()
         }
         video.input = { [weak session] event in session?.sendInput(event) }
+        video.bindImagePaste(to: session.descriptor.configuration.backend == .native ? session : nil)
         session.onStartupProgress = { [weak video] message in video?.loadingMessage = message }
         session.onFrame = { [weak self, weak session] frame in
             guard let self, let session, self.session === session else { return }
@@ -365,5 +473,6 @@ final class NativeWindowController: NSWindowController, NSWindowDelegate {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.25, execute: item)
     }
     func windowDidMove(_ notification: Notification) { if CompanionQAScope.current == nil { window?.saveFrame(usingName: frameName) } }
-    func windowWillClose(_ notification: Notification) { if let session { recordQAMetrics(session.metrics, final: true) };blankNoticeTask?.cancel();blankNoticeTask=nil;if CompanionQAScope.current == nil { window?.saveFrame(usingName: frameName) }; resizing?.cancel(); onClose?() }
+    func windowDidResignKey(_ notification: Notification) { video.cancelImagePaste() }
+    func windowWillClose(_ notification: Notification) { video.bindImagePaste(to: nil);if let session { recordQAMetrics(session.metrics, final: true) };blankNoticeTask?.cancel();blankNoticeTask=nil;if CompanionQAScope.current == nil { window?.saveFrame(usingName: frameName) }; resizing?.cancel(); onClose?() }
 }

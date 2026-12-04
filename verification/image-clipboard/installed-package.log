@@ -1,0 +1,12 @@
++zsh:3> preview_dir='/Users/patrick/Applications/DroidAlly Image Clipboard Preview' 
++zsh:4> mkdir -p '/Users/patrick/Applications/DroidAlly Image Clipboard Preview'
++zsh:5> ditto dist/DroidAlly.app '/Users/patrick/Applications/DroidAlly Image Clipboard Preview/DroidAlly.app'
++zsh:6> cmp dist/DroidAlly.app/Contents/MacOS/DroidAlly '/Users/patrick/Applications/DroidAlly Image Clipboard Preview/DroidAlly.app/Contents/MacOS/DroidAlly'
++zsh:7> codesign --verify --deep --strict '--verbose=2' '/Users/patrick/Applications/DroidAlly Image Clipboard Preview/DroidAlly.app'
+/Users/patrick/Applications/DroidAlly Image Clipboard Preview/DroidAlly.app: valid on disk
+/Users/patrick/Applications/DroidAlly Image Clipboard Preview/DroidAlly.app: satisfies its Designated Requirement
++zsh:8> cd dist
++zsh:8> shasum -a 256 -c SHA256SUMS
+DroidAlly-0.2.0-arm64.dmg: OK
+DroidAlly-0.2.0-arm64.zip: OK
++zsh:28> open -n -a '/Users/patrick/Applications/DroidAlly Image Clipboard Preview/DroidAlly.app' --stdout /Users/patrick/workspace/DroidAlly-Image-Clipboard/verification/image-clipboard/installed-app.stdout.log --stderr /Users/patrick/workspace/DroidAlly-Image-Clipboard/verification/image-clipboard/installed-app.stderr.log --args --companion-qa-root /private/tmp/droidally-image-messages-preview.9EjeWM --serial emulator-5580

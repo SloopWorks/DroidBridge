@@ -1,0 +1,12 @@
+Isolated AppKit clipboard and PNG normalization runtime checks.
+The harness writes only to a unique NSPasteboard. No device or Android endpoint is used.
+
++ swiftc -target arm64-apple-macos13.0 -parse-as-library -I /Users/patrick/workspace/DroidAlly-Image-Clipboard/.build/arm64-apple-macosx/debug/Modules Sources/DroidAlly/ImageClipboardPaste.swift /tmp/droidally-clipboard-mac.pTyRzl/Exercise.swift /Users/patrick/workspace/DroidAlly-Image-Clipboard/.build/arm64-apple-macosx/debug/DroidAllyCore.build/*.o -o /tmp/droidally-clipboard-mac.pTyRzl/Exercise-integrated
++ /tmp/droidally-clipboard-mac.pTyRzl/Exercise-integrated /tmp/droidally-clipboard-mac.pTyRzl
+PASS: mixed TIFF/title takes image path, normalized PNG downscales proportionally and preserves alpha
+PASS: plain text remains available to the existing text route
+PASS: a single local file URL reads and encodes off MainActor
+PASS: malformed image with accompanying text is rejected as an image
+PASS: remote URL and symbolic-link file are rejected
+
+Scope: image classification and normalization only. Android recipient and AppKit-to-Android paste dispatch are verified separately.

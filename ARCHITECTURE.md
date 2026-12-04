@@ -65,6 +65,22 @@ releases its capture. On Android 15, display-0 mirroring uses scrcpy's private
 encoder surface. The app-window controllers own task displays and restore
 intent, and the device controllers own panel power and audio routing.
 
+## Native image paste
+
+The shared AppKit video view admits explicit Command–V and Edit → Paste while
+it is the key window's responder. It preserves scrcpy's text path and encodes
+one copied image as a bounded PNG off the main actor. The native session
+captures the exact Android display, focused window and user. It rechecks that
+target and the session generation before publication and key dispatch.
+
+The Mac streams the PNG over authorized ADB stdin to an Android Companion
+provider whose command interface requires the shell UID. The Companion checks
+size, PNG dimensions and digest before publishing a temporary read-only image
+URI as Android clipboard content. Android handles URI grants. A private
+per-device/user Mac lease serializes image publication and key dispatch across
+the launcher and wrappers. The current Android editor decides how to use the
+image, and the user sends any resulting message from that app.
+
 `DesktopSettingsWindowController` owns a conventional Command-Comma Settings window for General, Integration and About; device audio/screen/profile controls remain contextual in Device Settings. Settings reuses controller-owned controls and existing shared preferences, with scoped QA defaults for backend, reconnect and remembered pane. No cloud account or licensing UI is invented. Diagnostics and manual release information are Help destinations.
 
 Presentation refresh performs no network, catalog or process admission. Sidebar and session documents track their own scroll viewport widths. A per-session presentation fingerprint preserves control identity and keyboard focus during unchanged polling. App discovery uses explicit loading/error serials plus a request-generation fence; superseded selection tasks are retained and all are drained on shutdown. Launch and Spotlight setup enablement share their action predicates, and numeric app counts require an authorized, ready, matching loaded catalog. Return routes only from search/table; Find App and workspace navigation shortcuts leave Android-window shortcuts alone.

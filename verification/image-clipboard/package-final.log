@@ -1,0 +1,219 @@
++zsh:1> env 'DROIDALLY_SIGNING_MODE=adhoc' 'ADB_PATH=/Users/patrick/workspace/DroidAlly/.build/adb-runtime/adb' scripts/package.sh
+Package Python: /Library/Frameworks/Python.framework/Versions/3.14/bin/python3 3.14.5
+To honour the JVM settings for this build a single-use Daemon process will be forked. For more on this, please refer to https://docs.gradle.org/8.14.3/userguide/gradle_daemon.html#sec:disabling_the_daemon in the Gradle documentation.
+Daemon will be stopped at the end of the build 
+WARNING: We recommend using a newer Android Gradle plugin to use compile SDK version 37.0
+
+This Android Gradle plugin (8.13.2) was tested up to compile SDK version 36.1.
+
+You are strongly encouraged to update your project to use a newer
+Android Gradle plugin that has been tested with compile SDK version 37.0.
+
+If you are already using the latest version of the Android Gradle plugin,
+you may need to wait until a newer version with support for compile SDK version 37.0 is available.
+
+For more information refer to the compatibility table:
+https://d.android.com/r/tools/api-level-support
+
+To suppress this warning, add/update
+    android.suppressUnsupportedCompileSdk=37.0
+to this project's gradle.properties.
+> Task :app:preBuild UP-TO-DATE
+> Task :app:preReleaseBuild UP-TO-DATE
+> Task :app:mergeReleaseJniLibFolders UP-TO-DATE
+> Task :app:mergeReleaseNativeLibs NO-SOURCE
+> Task :app:stripReleaseDebugSymbols NO-SOURCE
+> Task :app:extractReleaseNativeSymbolTables NO-SOURCE
+> Task :app:mergeReleaseNativeDebugMetadata NO-SOURCE
+> Task :app:mergeReleaseArtProfile UP-TO-DATE
+> Task :app:expandReleaseL8ArtProfileWildcards UP-TO-DATE
+> Task :app:checkReleaseDuplicateClasses UP-TO-DATE
+> Task :app:buildKotlinToolingMetadata UP-TO-DATE
+> Task :app:checkKotlinGradlePluginConfigurationErrors SKIPPED
+> Task :app:generateReleaseBuildConfig UP-TO-DATE
+> Task :app:checkReleaseAarMetadata UP-TO-DATE
+> Task :app:processReleaseNavigationResources UP-TO-DATE
+> Task :app:compileReleaseNavigationResources UP-TO-DATE
+> Task :app:generateReleaseResValues UP-TO-DATE
+> Task :app:mapReleaseSourceSetPaths UP-TO-DATE
+> Task :app:generateReleaseResources UP-TO-DATE
+> Task :app:mergeReleaseResources UP-TO-DATE
+> Task :app:packageReleaseResources UP-TO-DATE
+> Task :app:parseReleaseLocalResources UP-TO-DATE
+> Task :app:createReleaseCompatibleScreenManifests UP-TO-DATE
+> Task :app:extractDeepLinksRelease UP-TO-DATE
+> Task :app:processReleaseMainManifest UP-TO-DATE
+> Task :app:processReleaseManifest UP-TO-DATE
+> Task :app:processReleaseManifestForPackage UP-TO-DATE
+> Task :app:processReleaseResources UP-TO-DATE
+> Task :app:javaPreCompileRelease UP-TO-DATE
+> Task :app:desugarReleaseFileDependencies UP-TO-DATE
+> Task :app:mergeReleaseStartupProfile UP-TO-DATE
+> Task :app:mergeExtDexRelease UP-TO-DATE
+> Task :app:mergeReleaseShaders UP-TO-DATE
+> Task :app:compileReleaseShaders NO-SOURCE
+> Task :app:generateReleaseAssets UP-TO-DATE
+> Task :app:mergeReleaseAssets UP-TO-DATE
+> Task :app:compressReleaseAssets UP-TO-DATE
+> Task :app:extractReleaseVersionControlInfo UP-TO-DATE
+> Task :app:extractProguardFiles UP-TO-DATE
+> Task :app:optimizeReleaseResources UP-TO-DATE
+> Task :app:collectReleaseDependencies UP-TO-DATE
+> Task :app:sdkReleaseDependencyData UP-TO-DATE
+> Task :app:validateSigningRelease UP-TO-DATE
+> Task :app:writeReleaseAppMetadata UP-TO-DATE
+> Task :app:writeReleaseSigningConfigVersions UP-TO-DATE
+> Task :app:compileReleaseKotlin
+> Task :app:compileReleaseJavaWithJavac UP-TO-DATE
+> Task :app:dexBuilderRelease
+> Task :app:mergeReleaseGlobalSynthetics UP-TO-DATE
+> Task :app:generateReleaseLintVitalReportModel
+> Task :app:processReleaseJavaRes UP-TO-DATE
+> Task :app:mergeReleaseJavaResource UP-TO-DATE
+> Task :app:mergeDexRelease
+> Task :app:l8DexDesugarLibRelease
+> Task :app:compileReleaseArtProfile
+> Task :app:lintVitalAnalyzeRelease
+> Task :app:lintVitalReportRelease UP-TO-DATE
+> Task :app:lintVitalRelease
+> Task :app:packageRelease
+> Task :app:createReleaseApkListingFileRedirect UP-TO-DATE
+> Task :app:assembleRelease
+
+BUILD SUCCESSFUL in 29s
+51 actionable tasks: 9 executed, 42 up-to-date
+ninja: Entering directory `/Users/patrick/workspace/DroidAlly-Image-Clipboard/.build/audio-client/build'
+ninja: no work to do.
+INFO: autodetecting backend as ninja
+INFO: calculating backend command to run: /opt/homebrew/bin/ninja -C /Users/patrick/workspace/DroidAlly-Image-Clipboard/.build/audio-client/build
+scrcpy 5.0.1 <https://github.com/Genymobile/scrcpy>
+
+Dependencies (compiled / linked):
+ - SDL: 3.4.18 / 3.4.18
+ - libavcodec: 63.1.102 / 63.1.102
+ - libavformat: 63.1.102 / 63.1.102
+ - libavutil: 61.1.102 / 61.1.102
+Pinned source a60891aea193d92e7e5c3942700eca63f9d19a5f; audio readiness patch 992a7eb323547f1d77b87ed8e6b9c638826a4e026b2ec397ebb66a86a8a1759e
+[0/1] Planning build
+Building for production...
+[0/5] Write sources
+[1/5] Write swift-version--58304C5D6DBC2206.txt
+[3/6] Compiling DroidAllyCore ADBPortableRuntime.swift
+/Users/patrick/workspace/DroidAlly-Image-Clipboard/Sources/DroidAllyCore/CompanionCredentialStore.swift:27:46: warning: 'SecKeychainSetUserInteractionAllowed' was deprecated in macOS 10.10: SecKeychain is deprecated [#DeprecatedDeclaration]
+25 |     // This public legacy API denies interaction for this broker process without
+26 |     // widening any item's ACL. Refuse work if that policy cannot be established.
+27 |     private static let noInteractionStatus = SecKeychainSetUserInteractionAllowed(false)
+   |                                              `- warning: 'SecKeychainSetUserInteractionAllowed' was deprecated in macOS 10.10: SecKeychain is deprecated [#DeprecatedDeclaration]
+28 |     private static var service: String { "com.sloopworks.droidally.companion.v1" + (CompanionQAScope.current?.keychainServiceSuffix ?? "") }
+29 |     private static func query(_ deviceID: String) throws -> [String: Any] {
+
+/Users/patrick/workspace/DroidAlly-Image-Clipboard/Sources/DroidAllyCore/CompanionPendingCredentialStore.swift:13:44: warning: 'SecKeychainSetUserInteractionAllowed' was deprecated in macOS 10.10: SecKeychain is deprecated [#DeprecatedDeclaration]
+11 |         public init(record: CompanionCredentialRecord, expires: Date) { self.record = record; self.expires = expires }
+12 |     }
+13 |     private static let interactionStatus = SecKeychainSetUserInteractionAllowed(false)
+   |                                            `- warning: 'SecKeychainSetUserInteractionAllowed' was deprecated in macOS 10.10: SecKeychain is deprecated [#DeprecatedDeclaration]
+14 |     private static var service: String { "com.sloopworks.droidally.companion.pending.v1" + (CompanionQAScope.current?.keychainServiceSuffix ?? "") }
+15 |     private static func query(_ id: UUID) throws -> [String: Any] {
+
+[#DeprecatedDeclaration]: <https://docs.swift.org/compiler/documentation/diagnostics/deprecated-declaration>
+[4/9] Compiling DroidAllyCompanionBroker main.swift
+[4/10] Write Objects.LinkFileList
+[5/10] Linking DroidAllyCompanionBroker
+[7/10] Compiling DroidAllyAvailability main.swift
+[7/11] Write Objects.LinkFileList
+[8/11] Linking DroidAllyAvailability
+[10/11] Compiling DroidAllyStreaming AppDisplayWatch.swift
+[11/12] Compiling DroidAlly AppLaunch.swift
+[11/13] Write Objects.LinkFileList
+[12/13] Linking DroidAlly
+Build complete! (63.15s)
+warning: [options] bootstrap class path not set in conjunction with -source 8
+warning: [options] source value 8 is obsolete and will be removed in a future release
+warning: [options] target value 8 is obsolete and will be removed in a future release
+warning: [options] To suppress warnings about obsolete options, use -Xlint:-options.
+Note: /Users/patrick/workspace/DroidAlly-Image-Clipboard/android/icon-helper/com/sloopworks/droidally/icons/IconHelper.java uses or overrides a deprecated API.
+Note: Recompile with -Xlint:deprecation for details.
+4 warnings
+/Users/patrick/workspace/DroidAlly-Image-Clipboard/.build/icon-helper/icon-helper.jar
+Copied exact companion APK notices.
+{"portable": true, "files": ["adb", "adb-libbrotlicommon.1.2.0.dylib", "adb-libbrotlidec.1.2.0.dylib", "adb-libbrotlienc.1.2.0.dylib", "adb-liblz4.1.10.0.dylib", "adb-libusb-1.0.0.dylib", "adb-libzstd.1.5.7.dylib"], "verified_signatures_and_load_closure": true}
+{"portable": true, "files": ["adb", "adb-libbrotlicommon.1.2.0.dylib", "adb-libbrotlidec.1.2.0.dylib", "adb-libbrotlienc.1.2.0.dylib", "adb-liblz4.1.10.0.dylib", "adb-libusb-1.0.0.dylib", "adb-libzstd.1.5.7.dylib"], "verified_signatures_and_load_closure": true}
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Image-Clipboard/.build/droidally-runtime.KmgEuL/Runtime/bin/scrcpy
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Image-Clipboard/.build/droidally-runtime.KmgEuL/Runtime/bin/scrcpy
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Image-Clipboard/.build/droidally-runtime.KmgEuL/Runtime/bin/scrcpy
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Image-Clipboard/.build/droidally-runtime.KmgEuL/Runtime/bin/scrcpy
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Image-Clipboard/.build/droidally-runtime.KmgEuL/Runtime/bin/scrcpy
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Image-Clipboard/.build/droidally-runtime.KmgEuL/Runtime/bin/scrcpy
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Image-Clipboard/.build/droidally-runtime.KmgEuL/Runtime/lib/libavformat.63.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Image-Clipboard/.build/droidally-runtime.KmgEuL/Runtime/lib/libavformat.63.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Image-Clipboard/.build/droidally-runtime.KmgEuL/Runtime/lib/libavformat.63.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Image-Clipboard/.build/droidally-runtime.KmgEuL/Runtime/lib/libavformat.63.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Image-Clipboard/.build/droidally-runtime.KmgEuL/Runtime/lib/libavformat.63.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Image-Clipboard/.build/droidally-runtime.KmgEuL/Runtime/lib/libavformat.63.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Image-Clipboard/.build/droidally-runtime.KmgEuL/Runtime/lib/libavformat.63.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Image-Clipboard/.build/droidally-runtime.KmgEuL/Runtime/lib/libavformat.63.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Image-Clipboard/.build/droidally-runtime.KmgEuL/Runtime/lib/libavformat.63.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Image-Clipboard/.build/droidally-runtime.KmgEuL/Runtime/lib/libavformat.63.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Image-Clipboard/.build/droidally-runtime.KmgEuL/Runtime/lib/libavformat.63.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Image-Clipboard/.build/droidally-runtime.KmgEuL/Runtime/lib/libavformat.63.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Image-Clipboard/.build/droidally-runtime.KmgEuL/Runtime/lib/libavformat.63.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Image-Clipboard/.build/droidally-runtime.KmgEuL/Runtime/lib/libavformat.63.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Image-Clipboard/.build/droidally-runtime.KmgEuL/Runtime/lib/libavformat.63.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Image-Clipboard/.build/droidally-runtime.KmgEuL/Runtime/lib/libavcodec.63.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Image-Clipboard/.build/droidally-runtime.KmgEuL/Runtime/lib/libavcodec.63.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Image-Clipboard/.build/droidally-runtime.KmgEuL/Runtime/lib/libavcodec.63.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Image-Clipboard/.build/droidally-runtime.KmgEuL/Runtime/lib/libavcodec.63.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Image-Clipboard/.build/droidally-runtime.KmgEuL/Runtime/lib/libavcodec.63.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Image-Clipboard/.build/droidally-runtime.KmgEuL/Runtime/lib/libavcodec.63.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Image-Clipboard/.build/droidally-runtime.KmgEuL/Runtime/lib/libavcodec.63.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Image-Clipboard/.build/droidally-runtime.KmgEuL/Runtime/lib/libavcodec.63.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Image-Clipboard/.build/droidally-runtime.KmgEuL/Runtime/lib/libavcodec.63.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Image-Clipboard/.build/droidally-runtime.KmgEuL/Runtime/lib/libavcodec.63.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Image-Clipboard/.build/droidally-runtime.KmgEuL/Runtime/lib/libavcodec.63.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Image-Clipboard/.build/droidally-runtime.KmgEuL/Runtime/lib/libavcodec.63.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Image-Clipboard/.build/droidally-runtime.KmgEuL/Runtime/lib/libavcodec.63.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Image-Clipboard/.build/droidally-runtime.KmgEuL/Runtime/lib/libavcodec.63.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Image-Clipboard/.build/droidally-runtime.KmgEuL/Runtime/lib/libavutil.61.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Image-Clipboard/.build/droidally-runtime.KmgEuL/Runtime/lib/libavutil.61.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Image-Clipboard/.build/droidally-runtime.KmgEuL/Runtime/lib/libavutil.61.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Image-Clipboard/.build/droidally-runtime.KmgEuL/Runtime/lib/libavutil.61.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Image-Clipboard/.build/droidally-runtime.KmgEuL/Runtime/lib/libswresample.7.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Image-Clipboard/.build/droidally-runtime.KmgEuL/Runtime/lib/libswresample.7.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Image-Clipboard/.build/droidally-runtime.KmgEuL/Runtime/lib/libswresample.7.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Image-Clipboard/.build/droidally-runtime.KmgEuL/Runtime/lib/libswresample.7.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Image-Clipboard/.build/droidally-runtime.KmgEuL/Runtime/lib/libswresample.7.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Image-Clipboard/.build/droidally-runtime.KmgEuL/Runtime/lib/libSDL3.0.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Image-Clipboard/.build/droidally-runtime.KmgEuL/Runtime/lib/libSDL3.0.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Image-Clipboard/.build/droidally-runtime.KmgEuL/Runtime/lib/libusb-1.0.0.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Image-Clipboard/.build/droidally-runtime.KmgEuL/Runtime/lib/libusb-1.0.0.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Image-Clipboard/.build/droidally-runtime.KmgEuL/Runtime/lib/libssl.4.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Image-Clipboard/.build/droidally-runtime.KmgEuL/Runtime/lib/libssl.4.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Image-Clipboard/.build/droidally-runtime.KmgEuL/Runtime/lib/libssl.4.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Image-Clipboard/.build/droidally-runtime.KmgEuL/Runtime/lib/libcrypto.4.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Image-Clipboard/.build/droidally-runtime.KmgEuL/Runtime/lib/libcrypto.4.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Image-Clipboard/.build/droidally-runtime.KmgEuL/Runtime/lib/libvpx.12.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Image-Clipboard/.build/droidally-runtime.KmgEuL/Runtime/lib/libvpx.12.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Image-Clipboard/.build/droidally-runtime.KmgEuL/Runtime/lib/liblzma.5.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Image-Clipboard/.build/droidally-runtime.KmgEuL/Runtime/lib/liblzma.5.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Image-Clipboard/.build/droidally-runtime.KmgEuL/Runtime/lib/libdav1d.7.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Image-Clipboard/.build/droidally-runtime.KmgEuL/Runtime/lib/libdav1d.7.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Image-Clipboard/.build/droidally-runtime.KmgEuL/Runtime/lib/libmp3lame.0.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Image-Clipboard/.build/droidally-runtime.KmgEuL/Runtime/lib/libmp3lame.0.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Image-Clipboard/.build/droidally-runtime.KmgEuL/Runtime/lib/libmp3lame.0.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Image-Clipboard/.build/droidally-runtime.KmgEuL/Runtime/lib/libopus.0.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Image-Clipboard/.build/droidally-runtime.KmgEuL/Runtime/lib/libopus.0.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Image-Clipboard/.build/droidally-runtime.KmgEuL/Runtime/lib/libSvtAv1Enc.4.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Image-Clipboard/.build/droidally-runtime.KmgEuL/Runtime/lib/libSvtAv1Enc.4.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Image-Clipboard/.build/droidally-runtime.KmgEuL/Runtime/lib/libx264.165.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Image-Clipboard/.build/droidally-runtime.KmgEuL/Runtime/lib/libx264.165.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Image-Clipboard/.build/droidally-runtime.KmgEuL/Runtime/lib/libx265.217.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Image-Clipboard/.build/droidally-runtime.KmgEuL/Runtime/lib/libx265.217.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Image-Clipboard/.build/droidally-runtime.KmgEuL/Runtime/lib/libmpg123.0.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Image-Clipboard/.build/droidally-runtime.KmgEuL/Runtime/lib/libmpg123.0.dylib
+Collected runtime notices for 16 formulae. Corresponding-source review remains required before public redistribution.
+{"portable": true, "files": ["adb", "adb-libbrotlicommon.1.2.0.dylib", "adb-libbrotlidec.1.2.0.dylib", "adb-libbrotlienc.1.2.0.dylib", "adb-liblz4.1.10.0.dylib", "adb-libusb-1.0.0.dylib", "adb-libzstd.1.5.7.dylib"], "verified_signatures_and_load_closure": true}
+PASS package checks; report /Users/patrick/workspace/DroidAlly-Image-Clipboard/.build/droidally-package.VKLF21/player-libraries.json
+PASS package checks; report /Users/patrick/workspace/DroidAlly-Image-Clipboard/.build/droidally-package.VKLF21/player-verification.json
+PASS package checks; report /Users/patrick/workspace/DroidAlly-Image-Clipboard/.build/droidally-package.VKLF21/signature-verification.json
+created: /Users/patrick/workspace/DroidAlly-Image-Clipboard/.build/droidally-package.VKLF21/DroidAlly-0.2.0-arm64.dmg
+Packaged /Users/patrick/workspace/DroidAlly-Image-Clipboard/dist/DroidAlly.app (adhoc)

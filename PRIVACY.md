@@ -24,6 +24,12 @@ notification access permission and configured forwarding settings. Camera access
 on the Mac is for the QR pairing action you invoke. ADB debugging authorization
 is a separate Android permission.
 
+Pasting an image into a native Android window reads the Mac clipboard when you
+choose Paste. DroidAlly transmits the image over the selected device's ADB
+connection and stages it temporarily in the Android Companion's private cache.
+Android's clipboard grants the receiving app access to the image. The receiving
+app manages its own copy once it reads the image.
+
 ## External services
 
 Release lookup and download controls contact GitHub. GitHub receives ordinary

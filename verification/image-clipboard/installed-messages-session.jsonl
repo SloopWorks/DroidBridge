@@ -1,0 +1,4 @@
+{"backend":"native","device":"emulator-5580","package":"com.sloopworks.droidally.screen","session":"A3CFE2F4-2A02-429A-9D13-32F721727F5F","state":"starting","timestamp":"2026-12-04T06:44:07Z"}
+{"backend":"native","device":"emulator-5580","event":"native_resources","forward":"tcp:59053","package":"com.sloopworks.droidally.screen","scid":"75bd7fb5","session":"A3CFE2F4-2A02-429A-9D13-32F721727F5F","timestamp":"2026-12-04T06:44:07Z"}
+{"backend":"native","device":"emulator-5580","package":"com.sloopworks.droidally.screen","session":"A3CFE2F4-2A02-429A-9D13-32F721727F5F","state":"running","timestamp":"2026-12-04T06:44:08Z"}
+{"backend":"native","details":{},"device":"emulator-5580","event":"inline_phone_screen_presented","package":"com.sloopworks.droidally.screen","session":"A3CFE2F4-2A02-429A-9D13-32F721727F5F","timestamp":"2026-12-04T06:44:08Z"}

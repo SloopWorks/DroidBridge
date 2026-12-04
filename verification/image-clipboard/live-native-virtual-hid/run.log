@@ -1,0 +1,32 @@
+COMMAND: aapt2 link + javac + d8 + apksigner (image clipboard fixture)
+warning: [options] source value 8 is obsolete and will be removed in a future release
+warning: [options] target value 8 is obsolete and will be removed in a future release
+warning: [options] To suppress warnings about obsolete options, use -Xlint:-options.
+3 warnings
+Verifies
+Verified using v1 scheme (JAR signing): false
+Verified using v2 scheme (APK Signature Scheme v2): false
+Verified using v3 scheme (APK Signature Scheme v3): true
+Verified using v3.1 scheme (APK Signature Scheme v3.1): false
+Verified using v4 scheme (APK Signature Scheme v4): false
+Verified for SourceStamp: false
+Number of signers: 1
+Using Swift build products at /private/tmp/droidally-image-clipboard-verification-build/arm64-apple-macosx/debug
+COMMAND: swiftc shipping AppKit sources and AppDelegate + image clipboard verification entry point
+/private/tmp/droidally-image-clipboard.cfkGDW/VerifyImageClipboard.app: replacing existing signature
+COMMAND: /Users/patrick/Library/Android/sdk/platform-tools/adb -s emulator-5580 emu avd name
+DroidBridge_API35
+COMMAND: /Users/patrick/Library/Android/sdk/platform-tools/adb -s emulator-5580 install -r /Users/patrick/workspace/DroidAlly-Image-Clipboard/.build/image-clipboard-fixture/ImageClipboardFixture.apk
+Serving...
+All files should be loaded. Notifying the device.
+Performing Incremental Install
+Success
+Install command complete in 127 ms
+COMMAND: open -n -W /private/tmp/droidally-image-clipboard.cfkGDW/VerifyImageClipboard.app --args --companion-qa-root /private/tmp/droidally-image-clipboard.cfkGDW --serial emulator-5580
+HID click and Command–V sent to the exact foreground QA bundle
+COMMAND: adb -s emulator-5580 shell am force-stop com.sloopworks.droidally.imageclipboardfixture
+COMMAND: adb -s emulator-5580 shell pidof com.sloopworks.droidally.imageclipboardfixture
+COMMAND: adb -s emulator-5580 logcat -d --pid=9188 -s DroidAllyImageClipQA:I *:S
+AppKit key window ready for Android display 13 (activation policy 0)
+AppKit paste status: Pasting image into Android…
+PASS: normal AppKit Paste delivered exact fixture pixels and preserved plain-text paste on the native virtual Android display

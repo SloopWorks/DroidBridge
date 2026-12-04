@@ -1,0 +1,65 @@
++zsh:3> target=emulator-5580 
++zsh:4> adb -s emulator-5580 emu avd name
++zsh:4> sed -n 1p
++zsh:4> tr -d '\r'
++zsh:4> test DroidBridge_API35 '=' DroidBridge_API35
++zsh:5> adb -s emulator-5580 shell getprop ro.debuggable
+1
++zsh:6> adb -s emulator-5580 root
++zsh:7> adb -s emulator-5580 wait-for-device
++zsh:8> adb -s emulator-5580 shell id -u
++zsh:8> tr -d '\r'
++zsh:8> test 0 '=' 0
++zsh:9> adb -s emulator-5580 shell cmd phone cc get-value -s 0 enabledMMS
+enabledMMS                                                             BOOLEAN         false
++zsh:10> adb -s emulator-5580 shell cmd phone cc set-value -s 0 enabledMMS true
+Previous value: 
+enabledMMS                                                             BOOLEAN         false
+New value: 
+enabledMMS                                                             BOOLEAN         true
++zsh:11> adb -s emulator-5580 shell cmd phone cc get-value -s 0 enabledMMS
+enabledMMS                                                             BOOLEAN         true
++zsh:12> adb -s emulator-5580 unroot
++zsh:13> adb -s emulator-5580 wait-for-device
++zsh:14> adb -s emulator-5580 shell id -u
++zsh:14> tr -d '\r'
++zsh:14> test 2000 '=' 2000
++zsh:15> adb -s emulator-5580 install-multiple -r .build/google-messages-signed-fixture/base.apk .build/google-messages-signed-fixture/split_config.arm64_v8a.apk .build/google-messages-signed-fixture/split_config.en.apk .build/google-messages-signed-fixture/split_config.xxhdpi.apk
+Success
++zsh:16> adb -s emulator-5580 shell cmd role add-role-holder --user 0 android.app.role.SMS com.google.android.apps.messaging
++zsh:17> adb -s emulator-5580 shell am start -W -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -p com.google.android.apps.messaging
+Starting: Intent { act=android.intent.action.MAIN cat=[android.intent.category.LAUNCHER] pkg=com.google.android.apps.messaging }
+Status: ok
+LaunchState: WARM
+Activity: com.google.android.apps.messaging/.main.MainActivity
+TotalTime: 606
+WaitTime: 629
+Complete
++zsh:3> target=emulator-5580 
++zsh:4> adb -s emulator-5580 emu avd name
++zsh:4> tr -d '\r'
++zsh:4> sed -n 1p
++zsh:4> test DroidBridge_API35 '=' DroidBridge_API35
++zsh:5> adb -s emulator-5580 install -r '/Users/patrick/Applications/DroidAlly Image Clipboard Preview/DroidAlly.app/Contents/Resources/Companion/DroidAllyCompanion.apk'
+Performing Streamed Install
+Success
++zsh:6> adb -s emulator-5580 shell -T content call --user 0 --uri content://com.sloopworks.droidally.clipboard-command --method status
+Result: Bundle[{droidally_clipboard=ready}]
++zsh:7> adb -s emulator-5580 emu sms send 6505550100 'DroidAlly test conversation'
+OK
++zsh:8> android input tap 'text=/^DroidAlly test conversation$/' '--device=emulator-5580' '--wait=8000'
+{
+  "results": [
+    {
+      "action": "tap",
+      "status": "success",
+      "target": {
+        "class": "android.widget.TextView",
+        "resource-id": "com.google.android.apps.messaging:id/conversation_snippet",
+        "text": "DroidAlly test conversation",
+        "bounds": "[221,842][920,901]",
+        "center": "[570,871]"
+      }
+    }
+  ]
+}

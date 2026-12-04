@@ -1,0 +1,5 @@
++zsh:3> preview_scope=+zsh:3> cat .build/messages-preview-root
++zsh:3> preview_scope=/private/tmp/droidally-image-messages-preview.9EjeWM 
++zsh:4> find /private/tmp/droidally-image-messages-preview.9EjeWM/Logs -name 'session-*.log.jsonl' -maxdepth 1 -exec cat '{}' ';'
++zsh:5> swift -e 'import AppKit; guard let target = NSRunningApplication(processIdentifier: 64018), target.bundleURL?.path == "/Users/patrick/Applications/DroidAlly Image Clipboard Preview/DroidAlly.app", target.terminate() else { exit(1) }; print("Requested graceful quit from exact packaged QA preview")'
+Requested graceful quit from exact packaged QA preview

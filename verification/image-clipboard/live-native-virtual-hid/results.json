@@ -1,0 +1,14 @@
+[
+  {
+    "android_display" : 13,
+    "image_action" : "Command–V",
+    "image_pixels_sha256" : "0d1748314274079eb7b4e4095d6a96fbbc86308c67adc6f8bc8fd20457ed3c3e",
+    "image_size" : [
+      64,
+      48
+    ],
+    "plain_text_action" : "Edit → Paste",
+    "plain_text_sha256" : "4b2852bfee9d14431b4c426acf91b7205431bd9f31caf385644919141b097fab",
+    "surface" : "native-virtual-display"
+  }
+]

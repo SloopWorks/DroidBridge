@@ -36,6 +36,7 @@ public final class BridgeSession {
     private var transport: NativeTransport?
     private var frameMailbox: FrameMailbox?
     private var appDisplayTask: Task<Void, Never>?
+    private var ownedAppDisplay: Int32?
     var forwardedEndpoint: String? { forward }
     private var forward: String?
     private var remotePath: String?
@@ -251,6 +252,7 @@ public final class BridgeSession {
                 if owned == nil { try? await Task.sleep(for: .milliseconds(200)) }
             }
             guard let owned, self?.generation == token, self?.state == .running, !Task.isCancelled else { return }
+            self?.ownedAppDisplay = owned
             self?.appendEvent(["event": "app_display_bound", "display": owned])
             var watch = AppDisplayWatch()
             var initialSamples = 0
@@ -416,6 +418,48 @@ public final class BridgeSession {
     }
     public func resize(width: Int, height: Int) { guard state == .running, !descriptor.configuration.mirrorDeviceScreen else { return }; transport?.send(ScrcpyControl.resize(width:width,height:height)) }
     public func sendInput(_ event: AndroidInputEvent) { guard state == .running else { return }; transport?.send(ScrcpyControl.encode(event)) }
+
+    public func pasteImage(validateTarget: @MainActor () -> Bool, prepareImage: @MainActor () async throws -> Data) async throws {
+        guard state == .running, descriptor.configuration.backend == .native,
+              let display = descriptor.configuration.mirrorDeviceScreen ? 0 : ownedAppDisplay else {
+            throw ImageClipboardError.androidFocusChanged
+        }
+        let generationAtRequest = generation
+        let serial = descriptor.device.serial
+        func requireTarget() throws {
+            try Task.checkCancellation()
+            guard generation == generationAtRequest, state == .running, validateTarget() else { throw CancellationError() }
+        }
+        try requireTarget()
+        let focus = try await AndroidImageClipboard.focus(toolchain: toolchain, serial: serial, display: display)
+        guard descriptor.configuration.mirrorDeviceScreen || focus.package == descriptor.application.packageName else {
+            throw ImageClipboardError.androidFocusChanged
+        }
+        try requireTarget()
+        let png = try await prepareImage()
+        try requireTarget()
+        let lease = try await AndroidImageClipboardLease.acquire(serial: serial, user: focus.user)
+        defer { withExtendedLifetime(lease) {} }
+        try requireTarget()
+        let clipboard = try await AndroidImageClipboard.connect(toolchain: toolchain, serial: serial, user: focus.user)
+        try requireTarget()
+        func requireAndroidFocus() async throws {
+            let current = try await AndroidImageClipboard.focus(toolchain: toolchain, serial: serial, display: display)
+            try requireTarget()
+            guard current == focus else { throw ImageClipboardError.androidFocusChanged }
+        }
+        do {
+            try await clipboard.stage(png)
+            try await requireAndroidFocus()
+            try await clipboard.publish(png, validateTarget: requireTarget)
+        } catch {
+            await clipboard.discardUnpublished()
+            throw error
+        }
+        try await requireAndroidFocus()
+        try await clipboard.dispatchPaste(on: display)
+    }
+
     /// Defers application termination until supervised processes and exact
     /// ADB resources have completed cleanup, including an earlier window close.
     public func stopAndWait() async {
@@ -435,7 +479,7 @@ public final class BridgeSession {
         // a previously queued start must never resurrect a closed window.
         admissionOpen = false
         recoveryReason = nil
-        appDisplayTask?.cancel(); appDisplayTask = nil
+        appDisplayTask?.cancel(); appDisplayTask = nil; ownedAppDisplay = nil
         externalWindowTask?.cancel();externalWindowTask=nil;externalChildPID=nil
         guard state != .stopped || process != nil || forward != nil || remotePath != nil else { return }
         appendEvent(["event": "session_stop_requested", "reason": String(reason.prefix(128))])
