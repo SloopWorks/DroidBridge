@@ -6,8 +6,9 @@ QA_ROOT=$(mktemp -d /private/tmp/droidally-unified-desktop.XXXXXX)
 chmod 700 "$QA_ROOT"
 cleanup() { rm -rf "$QA_ROOT"; }
 trap cleanup EXIT
-EVIDENCE="$PWD/verification/unified-desktop/fixture"
+EVIDENCE="${DROIDALLY_GUI_EVIDENCE:-$PWD/verification/unified-desktop/fixture}"
 mkdir -p "$EVIDENCE"
+EVIDENCE=$(cd "$EVIDENCE" && pwd -P)
 rm -f "$EVIDENCE/results.json"
 exec > >(tee "$EVIDENCE/run.log") 2>&1
 printf '%s\n' 'COMMAND: swift build'

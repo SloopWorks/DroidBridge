@@ -1,0 +1,29 @@
++zsh:1> swift build
+[0/1] Planning build
+Building for debugging...
+[0/8] Write sources
+[1/8] Write swift-version--58304C5D6DBC2206.txt
+[3/11] Compiling DroidAlly PhoneMirrorController.swift
+[4/11] Compiling DroidAlly PhoneMirrorView.swift
+[5/11] Emitting module DroidAlly
+[6/11] Compiling DroidAlly NativeWindow.swift
+[7/11] Compiling DroidAlly LauncherUI.swift
+[8/11] Compiling DroidAlly CompanionLauncherIntegration.swift
+[9/11] Compiling DroidAlly Launcher.swift
+[10/24] Compiling DroidAlly main.swift
+[11/24] Compiling DroidAlly DesktopSettings.swift
+[12/24] Compiling DroidAlly AppLaunch.swift
+[13/24] Compiling DroidAlly SessionRecovery.swift
+[14/24] Compiling DroidAlly DesktopUsage.swift
+[15/24] Compiling DroidAlly PhoneDisplayControls.swift
+[16/24] Compiling DroidAlly AppLaunchSessions.swift
+[17/24] Compiling DroidAlly DeviceOnboardingUI.swift
+[18/24] Compiling DroidAlly CompanionDesktopAdapter.swift
+[19/24] Compiling DroidAlly ManagedAppNameRepair.swift
+[20/24] Compiling DroidAlly AudioControls.swift
+[21/24] Compiling DroidAlly CompanionWindow.swift
+[22/24] Compiling DroidAlly QuickAccess.swift
+[22/25] Write Objects.LinkFileList
+[23/25] Linking DroidAlly
+[24/25] Applying DroidAlly
+Build complete! (8.68s)

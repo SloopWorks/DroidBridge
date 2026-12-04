@@ -1,10 +1,12 @@
 import AppKit
 
 enum DesktopWorkspaceSection: String, CaseIterable {
-    case apps, sessions, handoff, notifications, devices, deviceSettings, diagnostics, delivery
-    static let primary: [Self] = [.apps, .sessions, .handoff, .notifications, .devices]
+    case phoneScreen, apps, sessions, handoff, notifications, devices, deviceSettings, diagnostics, delivery
+    static let shortcutOrder: [Self] = [.apps, .sessions, .handoff, .notifications, .devices, .phoneScreen]
+    static let primary: [Self] = [.phoneScreen, .apps, .sessions, .handoff, .notifications, .devices]
     var title: String {
         switch self {
+        case .phoneScreen: return "Phone Screen"
         case .apps: return "Apps"
         case .sessions: return "Sessions"
         case .handoff: return "Handoff"
@@ -17,6 +19,7 @@ enum DesktopWorkspaceSection: String, CaseIterable {
     }
     var symbol: String {
         switch self {
+        case .phoneScreen: return "iphone.gen3"
         case .apps: return "square.grid.2x2"
         case .sessions: return "macwindow.on.rectangle"
         case .handoff: return "arrow.left.arrow.right"
@@ -27,8 +30,9 @@ enum DesktopWorkspaceSection: String, CaseIterable {
         case .delivery: return "info.circle"
         }
     }
-    var companionPage: CompanionPage {
+    var companionPage: CompanionPage? {
         switch self {
+        case .phoneScreen: return nil
         case .apps: return .apps
         case .sessions: return .sessions
         case .handoff: return .handoff

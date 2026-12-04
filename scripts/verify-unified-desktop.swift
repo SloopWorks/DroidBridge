@@ -125,6 +125,7 @@ private final class UnifiedFixtureBroker: NSObject, NSXPCListenerDelegate, Compa
         let other = AndroidDevice(serial: "emulator-5582", model: "QA Other Phone")
         launcher.devices = [primary, other]; launcher.readySerials = [primary.serial, other.serial]
         launcher.devicePicker.removeAllItems(); launcher.devicePicker.addItems(withTitles: [primary.model, other.model]); launcher.devicePicker.selectItem(at: 0)
+        try require(launcher.launcherUI?.currentSection == .phoneScreen, "Phone Screen is not the initial workspace")
         launcher.showWorkspace(.apps); window.orderFrontRegardless(); try await adapter.refreshStatus()
         try await wait("primary catalog") { launcher.applications.count == 1000 && launcher.appsDeviceSerial == primary.serial }
         let primaryIntent = SessionDescriptor(device: primary, application: AndroidApplication(packageName: "com.sloopworks.droidally.fixture.restore0", name: "Restore primary"), configuration: SessionConfiguration(backend: .native))
@@ -178,12 +179,13 @@ private final class UnifiedFixtureBroker: NSObject, NSXPCListenerDelegate, Compa
         }
         // Use the real sidebar table selection path as well as the route API.
         let navigation = try unwrap(visible(content).compactMap { $0 as? NSTableView }.first { $0.accessibilityLabel() == "Workspace sections" }, "Workspace navigation table missing")
-        try require(navigation.numberOfRows >= 5, "Primary workspace destinations missing")
+        try require(navigation.numberOfRows == DesktopWorkspaceSection.primary.count, "Primary workspace destinations missing")
         for row in 0..<navigation.numberOfRows {
             navigation.scrollRowToVisible(row)
             try require(navigation.rect(ofRow: row).intersects(navigation.visibleRect), "Sidebar destination unreachable: \(row)")
         }
-        navigation.selectRowIndexes(IndexSet(integer: 4), byExtendingSelection: false)
+        let devicesRow = try unwrap(DesktopWorkspaceSection.primary.firstIndex(of: .devices), "Devices sidebar row missing")
+        navigation.selectRowIndexes(IndexSet(integer: devicesRow), byExtendingSelection: false)
         try require(launcher.launcherUI?.currentSection == .devices && launcher.window === window, "Sidebar selection did not route inside the existing host")
         let pair = try button("Pair Companion…", in: content)
         launcher.devicePicker.selectItem(at: -1)

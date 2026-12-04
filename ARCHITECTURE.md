@@ -1,6 +1,6 @@
 # DroidAlly as-built architecture
 
-DroidAlly is a Swift/AppKit application. Android executes every application on an authorized USB ADB device or emulator. App sessions create their own Android virtual display and task; explicit current-screen sessions mirror physical display 0 without launching an Android task. Device video remains on the local Android/Mac connection; no external service receives screen content or input.
+DroidAlly is a Swift/AppKit application. Android executes every application on an authorized ADB device or emulator. App sessions create their own Android virtual display and task. Phone Screen and explicit current-screen sessions mirror physical display 0 without launching an Android task. Device video and input stay on the local Android/Mac connection.
 
 ## Modules
 
@@ -51,6 +51,19 @@ Shipyard Deploy's separate `.dev` package. See
 `DroidAllyStreaming` owns `@MainActor BridgeSession`, state transitions, logs/metrics, startup fencing, scrcpy protocol serialization, socket transport, H.264 decoding, and recovery receipts. The public session operations are async `start()`, synchronous `resize(width:height:)`, `sendInput(_:)`, `stop()`, and async `stopAndWait()`. Frame/state/metric callbacks return to the main actor; socket and decoder work runs on background queues. A stopped session is terminal; restoration creates a new session.
 
 `LauncherUI` composes one native split-view management window: Apps, Sessions, Handoff, Notifications and Devices share a live ADB selection and one visible application catalog. `CompanionWindowController` supplies retained embedded task views without creating a second management NSWindow. It receives explicit host visibility, route and selected-transport context; close/navigation cancels or fences selection-bound work. Devices retains an explicit Saved Pairing selector for offline local trust management without retargeting live ADB actions. Local session cards and independent broker registrations share Sessions; exact local IDs are excluded from the independent list. Session presentation and restore intent are scoped to the selected device's authenticated aliases, with all-device recovery when no device is selected.
+
+Phone Screen is the main app's initial workspace. Its controller starts one
+native display-0 capture when the selected ADB transport is authorized and
+ready. It presents decoded frames in the shared AppKit video/input view before
+app catalog loading can delay presentation. Capture stops as soon as the route,
+window visibility, selected device or saved mirroring preference no longer
+admits it. The controller releases input and clears pixels immediately, fences
+callbacks by session identity and drains exact owned resources before
+replacement. A separate current-screen window from Quick Access or session
+restore takes precedence for the same serial until that window closes and
+releases its capture. On Android 15, display-0 mirroring uses scrcpy's private
+encoder surface. The app-window controllers own task displays and restore
+intent, and the device controllers own panel power and audio routing.
 
 `DesktopSettingsWindowController` owns a conventional Command-Comma Settings window for General, Integration and About; device audio/screen/profile controls remain contextual in Device Settings. Settings reuses controller-owned controls and existing shared preferences, with scoped QA defaults for backend, reconnect and remembered pane. No cloud account or licensing UI is invented. Diagnostics and manual release information are Help destinations.
 

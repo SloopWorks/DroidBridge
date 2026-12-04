@@ -11,7 +11,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         // before menu construction and the rest of AppKit launch completion.
         do { _ = try CompanionQAScope.parse(arguments: ProcessInfo.processInfo.arguments) }
         catch { return } // didFinishLaunching presents the existing error path.
-        guard Bundle.main.url(forResource: "launch", withExtension: "json") != nil || ProcessInfo.processInfo.arguments.contains("--wrapper") else { return }
+        guard LauncherController.isWrapperLaunch else { return }
         CompanionLaunchTrace.record("will_finish_launching")
         NSApp.setActivationPolicy(.regular)
         DesktopUsage.shared.start(isWrapper: true)
@@ -47,7 +47,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         }
         menu.addItem(edit)
         let viewItem=NSMenuItem(title:"View",action:nil,keyEquivalent:""),viewMenu=NSMenu(title:"View");viewItem.submenu=viewMenu
-        for (index,section) in DesktopWorkspaceSection.primary.enumerated() {let item=viewMenu.addItem(withTitle:section.title,action:#selector(navigateWorkspace(_:)),keyEquivalent:String(index+1));item.target=self;item.representedObject=section.rawValue}
+        for section in DesktopWorkspaceSection.primary where section != .phoneScreen || !LauncherController.isWrapperLaunch {
+            let shortcut = DesktopWorkspaceSection.shortcutOrder.firstIndex(of: section).map { String($0 + 1) } ?? ""
+            let item = viewMenu.addItem(withTitle: section.title, action: #selector(navigateWorkspace(_:)), keyEquivalent: shortcut)
+            item.target = self
+            item.representedObject = section.rawValue
+        }
         viewMenu.addItem(.separator());viewMenu.addItem(withTitle:"Toggle Sidebar",action:#selector(NSSplitViewController.toggleSidebar(_:)),keyEquivalent:"s").keyEquivalentModifierMask=[.command,.control];menu.addItem(viewItem)
         let phoneItem=NSMenuItem();phoneItem.title="Devices"
         let phoneMenu=NSMenu(title:"Devices")
@@ -169,6 +174,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool { launcher?.reopen(); return false }
     func applicationDidBecomeActive(_ notification: Notification) { DesktopUsage.shared.updateForeground() }
     func applicationDidResignActive(_ notification: Notification) { DesktopUsage.shared.updateForeground() }
+    func applicationDidHide(_ notification: Notification) { launcher?.phoneMirror?.suspend() }
+    func applicationDidUnhide(_ notification: Notification) { launcher?.syncPhoneMirror() }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
     var terminating = false
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {

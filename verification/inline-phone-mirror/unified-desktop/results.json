@@ -1,0 +1,3936 @@
+{
+  "action_receipts" : {
+    "delivery_metadata" : true,
+    "diagnostics" : true,
+    "handoff_selected_phone" : true,
+    "notifications_follow_exact_trust" : true,
+    "profiles_follow_selected_phone" : true,
+    "stop_exact_session" : true
+  },
+  "broker_operations" : [
+    "status",
+    "inbox_list",
+    "export_selection_get",
+    "catalog",
+    "catalog",
+    "catalog",
+    "catalog",
+    "catalog",
+    "catalog",
+    "catalog",
+    "catalog",
+    "catalog",
+    "catalog",
+    "catalog",
+    "catalog",
+    "catalog",
+    "catalog",
+    "catalog",
+    "catalog",
+    "inbox_list",
+    "inbox_list",
+    "share_send",
+    "host_command",
+    "command_status",
+    "profile_set",
+    "command_status",
+    "status",
+    "notification_preferences",
+    "status",
+    "status",
+    "status",
+    "status",
+    "status",
+    "status",
+    "export_selection_get",
+    "catalog",
+    "catalog",
+    "catalog",
+    "catalog",
+    "catalog",
+    "catalog",
+    "catalog",
+    "catalog",
+    "catalog",
+    "catalog",
+    "catalog",
+    "catalog",
+    "catalog",
+    "catalog",
+    "catalog",
+    "catalog",
+    "profile_set",
+    "command_status",
+    "status",
+    "notification_preferences",
+    "diagnostics",
+    "delivery",
+    "inbox_list"
+  ],
+  "focus_and_drafts_retained" : true,
+  "layout_cases" : [
+    {
+      "appearance" : "NSAppearanceNameAqua",
+      "controls" : [
+        {
+          "frame" : [
+            522,
+            733,
+            104,
+            24
+          ],
+          "label" : "Connection…"
+        },
+        {
+          "frame" : [
+            218,
+            632,
+            922,
+            28
+          ],
+          "label" : "Search Android apps"
+        },
+        {
+          "frame" : [
+            226,
+            638.5,
+            16.5,
+            15
+          ],
+          "label" : "Search"
+        },
+        {
+          "frame" : [
+            1119,
+            638,
+            15,
+            15
+          ],
+          "label" : "Close"
+        },
+        {
+          "frame" : [
+            245,
+            634,
+            868,
+            20
+          ],
+          "label" : "NSTextView"
+        },
+        {
+          "frame" : [
+            219,
+            192,
+            920,
+            399
+          ],
+          "label" : "Installed Android applications"
+        },
+        {
+          "frame" : [
+            450,
+            133,
+            101,
+            28
+          ],
+          "label" : "Launch App"
+        },
+        {
+          "frame" : [
+            563,
+            135,
+            187,
+            24
+          ],
+          "label" : "Create \/ Update Mac App…"
+        },
+        {
+          "frame" : [
+            218,
+            79,
+            72,
+            24
+          ],
+          "label" : "Favorite selected Android app"
+        },
+        {
+          "frame" : [
+            306,
+            83,
+            149,
+            16
+          ],
+          "label" : "Selected Android app available in Spotlight"
+        },
+        {
+          "frame" : [
+            20,
+            56,
+            149,
+            704
+          ],
+          "label" : "Workspace sections"
+        },
+        {
+          "frame" : [
+            20,
+            20,
+            166,
+            24
+          ],
+          "label" : "Settings…"
+        },
+        {
+          "frame" : [
+            741,
+            788,
+            314,
+            36
+          ],
+          "label" : "Android device"
+        }
+      ],
+      "section" : "apps",
+      "size" : [
+        1160,
+        780
+      ]
+    },
+    {
+      "appearance" : "NSAppearanceNameAqua",
+      "controls" : [
+        {
+          "frame" : [
+            522,
+            733,
+            104,
+            24
+          ],
+          "label" : "Connection…"
+        },
+        {
+          "frame" : [
+            956,
+            694,
+            184,
+            24
+          ],
+          "label" : "Restore Previous Sessions"
+        },
+        {
+          "frame" : [
+            254,
+            360,
+            833,
+            24
+          ],
+          "label" : "Refresh Sessions"
+        },
+        {
+          "frame" : [
+            493,
+            322,
+            53,
+            24
+          ],
+          "label" : "Stop"
+        },
+        {
+          "frame" : [
+            20,
+            56,
+            149,
+            704
+          ],
+          "label" : "Workspace sections"
+        },
+        {
+          "frame" : [
+            20,
+            20,
+            166,
+            24
+          ],
+          "label" : "Settings…"
+        },
+        {
+          "frame" : [
+            741,
+            788,
+            314,
+            36
+          ],
+          "label" : "Android device"
+        }
+      ],
+      "section" : "sessions",
+      "size" : [
+        1160,
+        780
+      ]
+    },
+    {
+      "appearance" : "NSAppearanceNameAqua",
+      "controls" : [
+        {
+          "frame" : [
+            522,
+            733,
+            104,
+            24
+          ],
+          "label" : "Connection…"
+        },
+        {
+          "frame" : [
+            255,
+            415,
+            814,
+            98
+          ],
+          "label" : "Text or web link to share with phone"
+        },
+        {
+          "frame" : [
+            254,
+            376,
+            84,
+            24
+          ],
+          "label" : "Send Text"
+        },
+        {
+          "frame" : [
+            346,
+            376,
+            115,
+            24
+          ],
+          "label" : "Send Web Link"
+        },
+        {
+          "frame" : [
+            469,
+            376,
+            118,
+            24
+          ],
+          "label" : "Send Clipboard"
+        },
+        {
+          "frame" : [
+            254,
+            338,
+            91,
+            24
+          ],
+          "label" : "Send File…"
+        },
+        {
+          "frame" : [
+            353,
+            338,
+            120,
+            24
+          ],
+          "label" : "Cancel Transfer"
+        },
+        {
+          "frame" : [
+            481,
+            338,
+            107,
+            24
+          ],
+          "label" : "Refresh Inbox"
+        },
+        {
+          "frame" : [
+            596,
+            338,
+            103,
+            24
+          ],
+          "label" : "Clear Inbox…"
+        },
+        {
+          "frame" : [
+            254,
+            270,
+            163,
+            24
+          ],
+          "label" : "Retry File Confirmation"
+        },
+        {
+          "frame" : [
+            425,
+            270,
+            130,
+            24
+          ],
+          "label" : "Reveal Saved File"
+        },
+        {
+          "frame" : [
+            254,
+            170,
+            56,
+            24
+          ],
+          "label" : "Copy"
+        },
+        {
+          "frame" : [
+            20,
+            56,
+            149,
+            704
+          ],
+          "label" : "Workspace sections"
+        },
+        {
+          "frame" : [
+            20,
+            20,
+            166,
+            24
+          ],
+          "label" : "Settings…"
+        },
+        {
+          "frame" : [
+            741,
+            788,
+            314,
+            36
+          ],
+          "label" : "Android device"
+        }
+      ],
+      "section" : "handoff",
+      "size" : [
+        1160,
+        780
+      ]
+    },
+    {
+      "appearance" : "NSAppearanceNameAqua",
+      "controls" : [
+        {
+          "frame" : [
+            522,
+            733,
+            104,
+            24
+          ],
+          "label" : "Connection…"
+        },
+        {
+          "frame" : [
+            254,
+            531,
+            833,
+            16
+          ],
+          "label" : "Mirror permitted phone notifications"
+        },
+        {
+          "frame" : [
+            254,
+            493,
+            833,
+            24
+          ],
+          "label" : "Check Mac Notification Permission"
+        },
+        {
+          "frame" : [
+            254,
+            411,
+            833,
+            24
+          ],
+          "label" : "Notification app filter search"
+        },
+        {
+          "frame" : [
+            260,
+            415.5,
+            16.5,
+            15
+          ],
+          "label" : "Search"
+        },
+        {
+          "frame" : [
+            254,
+            -33613,
+            816,
+            34010
+          ],
+          "label" : "Apps permitted to mirror notifications"
+        },
+        {
+          "frame" : [
+            278,
+            362,
+            768,
+            16
+          ],
+          "label" : "Allow notifications from Phone 0 Android App 0"
+        },
+        {
+          "frame" : [
+            278,
+            328,
+            768,
+            16
+          ],
+          "label" : "Allow notifications from Phone 0 Android App 1"
+        },
+        {
+          "frame" : [
+            278,
+            294,
+            768,
+            16
+          ],
+          "label" : "Allow notifications from Phone 0 Android App 10"
+        },
+        {
+          "frame" : [
+            278,
+            260,
+            768,
+            16
+          ],
+          "label" : "Allow notifications from Phone 0 Android App 100"
+        },
+        {
+          "frame" : [
+            278,
+            226,
+            768,
+            16
+          ],
+          "label" : "Allow notifications from Phone 0 Android App 101"
+        },
+        {
+          "frame" : [
+            254,
+            179,
+            833,
+            24
+          ],
+          "label" : "Advanced notification package allowlist"
+        },
+        {
+          "frame" : [
+            254,
+            141,
+            833,
+            24
+          ],
+          "label" : "Apply Notification Filters"
+        },
+        {
+          "frame" : [
+            254,
+            73,
+            833,
+            24
+          ],
+          "label" : "Refresh Notifications"
+        },
+        {
+          "frame" : [
+            254,
+            71,
+            132,
+            24
+          ],
+          "label" : "Dismiss on Phone"
+        },
+        {
+          "frame" : [
+            20,
+            56,
+            149,
+            704
+          ],
+          "label" : "Workspace sections"
+        },
+        {
+          "frame" : [
+            20,
+            20,
+            166,
+            24
+          ],
+          "label" : "Settings…"
+        },
+        {
+          "frame" : [
+            741,
+            788,
+            314,
+            36
+          ],
+          "label" : "Android device"
+        }
+      ],
+      "section" : "notifications",
+      "size" : [
+        1160,
+        780
+      ]
+    },
+    {
+      "appearance" : "NSAppearanceNameAqua",
+      "controls" : [
+        {
+          "frame" : [
+            522,
+            733,
+            104,
+            24
+          ],
+          "label" : "Connection…"
+        },
+        {
+          "frame" : [
+            347,
+            678,
+            412,
+            24
+          ],
+          "label" : "Saved phone pairing to manage"
+        },
+        {
+          "frame" : [
+            791,
+            678,
+            71,
+            24
+          ],
+          "label" : "Refresh"
+        },
+        {
+          "frame" : [
+            254,
+            470,
+            239,
+            24
+          ],
+          "label" : "Install \/ Update Android Companion"
+        },
+        {
+          "frame" : [
+            501,
+            470,
+            181,
+            24
+          ],
+          "label" : "Open Android Companion"
+        },
+        {
+          "frame" : [
+            254,
+            432,
+            148,
+            24
+          ],
+          "label" : "Connect Companion"
+        },
+        {
+          "frame" : [
+            410,
+            432,
+            130,
+            24
+          ],
+          "label" : "Pair Companion…"
+        },
+        {
+          "frame" : [
+            548,
+            432,
+            152,
+            24
+          ],
+          "label" : "Connect over Wi-Fi…"
+        },
+        {
+          "frame" : [
+            254,
+            394,
+            57,
+            24
+          ],
+          "label" : "Retry"
+        },
+        {
+          "frame" : [
+            319,
+            394,
+            165,
+            24
+          ],
+          "label" : "Disconnect Companion"
+        },
+        {
+          "frame" : [
+            254,
+            356,
+            833,
+            24
+          ],
+          "label" : "Forget Pairing on This Mac…"
+        },
+        {
+          "frame" : [
+            254,
+            288,
+            833,
+            24
+          ],
+          "label" : "Retry Mac Launch Registration"
+        },
+        {
+          "frame" : [
+            254,
+            203,
+            833,
+            24
+          ],
+          "label" : "Refresh Trusted Macs"
+        },
+        {
+          "frame" : [
+            20,
+            56,
+            149,
+            704
+          ],
+          "label" : "Workspace sections"
+        },
+        {
+          "frame" : [
+            20,
+            20,
+            166,
+            24
+          ],
+          "label" : "Settings…"
+        },
+        {
+          "frame" : [
+            741,
+            788,
+            314,
+            36
+          ],
+          "label" : "Android device"
+        }
+      ],
+      "section" : "devices",
+      "size" : [
+        1160,
+        780
+      ]
+    },
+    {
+      "appearance" : "NSAppearanceNameAqua",
+      "controls" : [
+        {
+          "frame" : [
+            522,
+            733,
+            104,
+            24
+          ],
+          "label" : "Connection…"
+        },
+        {
+          "frame" : [
+            254,
+            155,
+            833,
+            24
+          ],
+          "label" : "Companion performance profile"
+        },
+        {
+          "frame" : [
+            254,
+            117,
+            833,
+            24
+          ],
+          "label" : "Apply to New App Windows"
+        },
+        {
+          "frame" : [
+            254,
+            71,
+            833,
+            24
+          ],
+          "label" : "Refresh Battery, Thermal and Network Status"
+        },
+        {
+          "frame" : [
+            254,
+            596,
+            833,
+            24
+          ],
+          "label" : "Selected device audio output"
+        },
+        {
+          "frame" : [
+            254,
+            504,
+            833,
+            32
+          ],
+          "label" : "Keep phone screen off during Mac sessions"
+        },
+        {
+          "frame" : [
+            254,
+            470,
+            162,
+            24
+          ],
+          "label" : "Turn Phone Screen Off"
+        },
+        {
+          "frame" : [
+            424,
+            470,
+            160,
+            24
+          ],
+          "label" : "Turn Phone Screen On"
+        },
+        {
+          "frame" : [
+            254,
+            366,
+            833,
+            24
+          ],
+          "label" : "Add All Device Apps to Spotlight"
+        },
+        {
+          "frame" : [
+            254,
+            277,
+            66,
+            24
+          ],
+          "label" : "Cancel"
+        },
+        {
+          "frame" : [
+            328,
+            277,
+            79,
+            24
+          ],
+          "label" : "Results…"
+        },
+        {
+          "frame" : [
+            20,
+            56,
+            149,
+            704
+          ],
+          "label" : "Workspace sections"
+        },
+        {
+          "frame" : [
+            20,
+            20,
+            166,
+            24
+          ],
+          "label" : "Settings…"
+        },
+        {
+          "frame" : [
+            741,
+            788,
+            314,
+            36
+          ],
+          "label" : "Android device"
+        }
+      ],
+      "section" : "deviceSettings",
+      "size" : [
+        1160,
+        780
+      ]
+    },
+    {
+      "appearance" : "NSAppearanceNameAqua",
+      "controls" : [
+        {
+          "frame" : [
+            522,
+            733,
+            104,
+            24
+          ],
+          "label" : "Connection…"
+        },
+        {
+          "frame" : [
+            254,
+            523,
+            146,
+            24
+          ],
+          "label" : "Refresh Diagnostics"
+        },
+        {
+          "frame" : [
+            408,
+            523,
+            119,
+            24
+          ],
+          "label" : "Export Report…"
+        },
+        {
+          "frame" : [
+            254,
+            189,
+            816,
+            320
+          ],
+          "label" : "Redacted companion diagnostics"
+        },
+        {
+          "frame" : [
+            20,
+            56,
+            149,
+            704
+          ],
+          "label" : "Workspace sections"
+        },
+        {
+          "frame" : [
+            20,
+            20,
+            166,
+            24
+          ],
+          "label" : "Settings…"
+        },
+        {
+          "frame" : [
+            741,
+            788,
+            314,
+            36
+          ],
+          "label" : "Android device"
+        }
+      ],
+      "section" : "diagnostics",
+      "size" : [
+        1160,
+        780
+      ]
+    },
+    {
+      "appearance" : "NSAppearanceNameAqua",
+      "controls" : [
+        {
+          "frame" : [
+            522,
+            733,
+            104,
+            24
+          ],
+          "label" : "Connection…"
+        },
+        {
+          "frame" : [
+            254,
+            521,
+            135,
+            24
+          ],
+          "label" : "Official Releases…"
+        },
+        {
+          "frame" : [
+            397,
+            521,
+            167,
+            24
+          ],
+          "label" : "Refresh Release Details"
+        },
+        {
+          "frame" : [
+            254,
+            483,
+            146,
+            24
+          ],
+          "label" : "Download Installer…"
+        },
+        {
+          "frame" : [
+            408,
+            483,
+            148,
+            24
+          ],
+          "label" : "Copy Download Link"
+        },
+        {
+          "frame" : [
+            20,
+            56,
+            149,
+            704
+          ],
+          "label" : "Workspace sections"
+        },
+        {
+          "frame" : [
+            20,
+            20,
+            166,
+            24
+          ],
+          "label" : "Settings…"
+        },
+        {
+          "frame" : [
+            741,
+            788,
+            314,
+            36
+          ],
+          "label" : "Android device"
+        }
+      ],
+      "section" : "delivery",
+      "size" : [
+        1160,
+        780
+      ]
+    },
+    {
+      "appearance" : "NSAppearanceNameAqua",
+      "controls" : [
+        {
+          "frame" : [
+            522,
+            593,
+            104,
+            24
+          ],
+          "label" : "Connection…"
+        },
+        {
+          "frame" : [
+            218,
+            492,
+            682,
+            28
+          ],
+          "label" : "Search Android apps"
+        },
+        {
+          "frame" : [
+            226,
+            498.5,
+            16.5,
+            15
+          ],
+          "label" : "Search"
+        },
+        {
+          "frame" : [
+            879,
+            498,
+            15,
+            15
+          ],
+          "label" : "Close"
+        },
+        {
+          "frame" : [
+            245,
+            494,
+            628,
+            20
+          ],
+          "label" : "NSTextView"
+        },
+        {
+          "frame" : [
+            219,
+            192,
+            680,
+            259
+          ],
+          "label" : "Installed Android applications"
+        },
+        {
+          "frame" : [
+            450,
+            133,
+            101,
+            28
+          ],
+          "label" : "Launch App"
+        },
+        {
+          "frame" : [
+            563,
+            135,
+            187,
+            24
+          ],
+          "label" : "Create \/ Update Mac App…"
+        },
+        {
+          "frame" : [
+            218,
+            79,
+            72,
+            24
+          ],
+          "label" : "Favorite selected Android app"
+        },
+        {
+          "frame" : [
+            306,
+            83,
+            149,
+            16
+          ],
+          "label" : "Selected Android app available in Spotlight"
+        },
+        {
+          "frame" : [
+            20,
+            56,
+            149,
+            564
+          ],
+          "label" : "Workspace sections"
+        },
+        {
+          "frame" : [
+            20,
+            20,
+            166,
+            24
+          ],
+          "label" : "Settings…"
+        },
+        {
+          "frame" : [
+            501,
+            648,
+            314,
+            36
+          ],
+          "label" : "Android device"
+        }
+      ],
+      "section" : "apps",
+      "size" : [
+        920,
+        640
+      ]
+    },
+    {
+      "appearance" : "NSAppearanceNameAqua",
+      "controls" : [
+        {
+          "frame" : [
+            522,
+            593,
+            104,
+            24
+          ],
+          "label" : "Connection…"
+        },
+        {
+          "frame" : [
+            716,
+            554,
+            184,
+            24
+          ],
+          "label" : "Restore Previous Sessions"
+        },
+        {
+          "frame" : [
+            254,
+            205,
+            593,
+            24
+          ],
+          "label" : "Refresh Sessions"
+        },
+        {
+          "frame" : [
+            493,
+            167,
+            53,
+            24
+          ],
+          "label" : "Stop"
+        },
+        {
+          "frame" : [
+            20,
+            56,
+            149,
+            564
+          ],
+          "label" : "Workspace sections"
+        },
+        {
+          "frame" : [
+            20,
+            20,
+            166,
+            24
+          ],
+          "label" : "Settings…"
+        },
+        {
+          "frame" : [
+            501,
+            648,
+            314,
+            36
+          ],
+          "label" : "Android device"
+        }
+      ],
+      "section" : "sessions",
+      "size" : [
+        920,
+        640
+      ]
+    },
+    {
+      "appearance" : "NSAppearanceNameAqua",
+      "controls" : [
+        {
+          "frame" : [
+            522,
+            593,
+            104,
+            24
+          ],
+          "label" : "Connection…"
+        },
+        {
+          "frame" : [
+            255,
+            275,
+            574,
+            98
+          ],
+          "label" : "Text or web link to share with phone"
+        },
+        {
+          "frame" : [
+            254,
+            236,
+            84,
+            24
+          ],
+          "label" : "Send Text"
+        },
+        {
+          "frame" : [
+            346,
+            236,
+            115,
+            24
+          ],
+          "label" : "Send Web Link"
+        },
+        {
+          "frame" : [
+            469,
+            236,
+            118,
+            24
+          ],
+          "label" : "Send Clipboard"
+        },
+        {
+          "frame" : [
+            254,
+            198,
+            91,
+            24
+          ],
+          "label" : "Send File…"
+        },
+        {
+          "frame" : [
+            353,
+            198,
+            120,
+            24
+          ],
+          "label" : "Cancel Transfer"
+        },
+        {
+          "frame" : [
+            481,
+            198,
+            107,
+            24
+          ],
+          "label" : "Refresh Inbox"
+        },
+        {
+          "frame" : [
+            596,
+            198,
+            103,
+            24
+          ],
+          "label" : "Clear Inbox…"
+        },
+        {
+          "frame" : [
+            254,
+            114,
+            163,
+            24
+          ],
+          "label" : "Retry File Confirmation"
+        },
+        {
+          "frame" : [
+            425,
+            114,
+            130,
+            24
+          ],
+          "label" : "Reveal Saved File"
+        },
+        {
+          "frame" : [
+            254,
+            71,
+            56,
+            24
+          ],
+          "label" : "Copy"
+        },
+        {
+          "frame" : [
+            20,
+            56,
+            149,
+            564
+          ],
+          "label" : "Workspace sections"
+        },
+        {
+          "frame" : [
+            20,
+            20,
+            166,
+            24
+          ],
+          "label" : "Settings…"
+        },
+        {
+          "frame" : [
+            501,
+            648,
+            314,
+            36
+          ],
+          "label" : "Android device"
+        }
+      ],
+      "section" : "handoff",
+      "size" : [
+        920,
+        640
+      ]
+    },
+    {
+      "appearance" : "NSAppearanceNameAqua",
+      "controls" : [
+        {
+          "frame" : [
+            522,
+            593,
+            104,
+            24
+          ],
+          "label" : "Connection…"
+        },
+        {
+          "frame" : [
+            254,
+            376,
+            593,
+            16
+          ],
+          "label" : "Mirror permitted phone notifications"
+        },
+        {
+          "frame" : [
+            254,
+            338,
+            593,
+            24
+          ],
+          "label" : "Check Mac Notification Permission"
+        },
+        {
+          "frame" : [
+            254,
+            241,
+            593,
+            24
+          ],
+          "label" : "Notification app filter search"
+        },
+        {
+          "frame" : [
+            260,
+            245.5,
+            16.5,
+            15
+          ],
+          "label" : "Search"
+        },
+        {
+          "frame" : [
+            254,
+            -33783,
+            576,
+            34010
+          ],
+          "label" : "Apps permitted to mirror notifications"
+        },
+        {
+          "frame" : [
+            278,
+            192,
+            528,
+            16
+          ],
+          "label" : "Allow notifications from Phone 0 Android App 0"
+        },
+        {
+          "frame" : [
+            278,
+            158,
+            528,
+            16
+          ],
+          "label" : "Allow notifications from Phone 0 Android App 1"
+        },
+        {
+          "frame" : [
+            278,
+            124,
+            528,
+            16
+          ],
+          "label" : "Allow notifications from Phone 0 Android App 10"
+        },
+        {
+          "frame" : [
+            278,
+            90,
+            528,
+            16
+          ],
+          "label" : "Allow notifications from Phone 0 Android App 100"
+        },
+        {
+          "frame" : [
+            278,
+            56,
+            528,
+            16
+          ],
+          "label" : "Allow notifications from Phone 0 Android App 101"
+        },
+        {
+          "frame" : [
+            254,
+            71,
+            593,
+            24
+          ],
+          "label" : "Advanced notification package allowlist"
+        },
+        {
+          "frame" : [
+            254,
+            71,
+            593,
+            24
+          ],
+          "label" : "Apply Notification Filters"
+        },
+        {
+          "frame" : [
+            254,
+            71,
+            593,
+            24
+          ],
+          "label" : "Refresh Notifications"
+        },
+        {
+          "frame" : [
+            254,
+            71,
+            132,
+            24
+          ],
+          "label" : "Dismiss on Phone"
+        },
+        {
+          "frame" : [
+            20,
+            56,
+            149,
+            564
+          ],
+          "label" : "Workspace sections"
+        },
+        {
+          "frame" : [
+            20,
+            20,
+            166,
+            24
+          ],
+          "label" : "Settings…"
+        },
+        {
+          "frame" : [
+            501,
+            648,
+            314,
+            36
+          ],
+          "label" : "Android device"
+        }
+      ],
+      "section" : "notifications",
+      "size" : [
+        920,
+        640
+      ]
+    },
+    {
+      "appearance" : "NSAppearanceNameAqua",
+      "controls" : [
+        {
+          "frame" : [
+            522,
+            593,
+            104,
+            24
+          ],
+          "label" : "Connection…"
+        },
+        {
+          "frame" : [
+            347,
+            538,
+            412,
+            24
+          ],
+          "label" : "Saved phone pairing to manage"
+        },
+        {
+          "frame" : [
+            791,
+            538,
+            71,
+            24
+          ],
+          "label" : "Refresh"
+        },
+        {
+          "frame" : [
+            254,
+            315,
+            239,
+            24
+          ],
+          "label" : "Install \/ Update Android Companion"
+        },
+        {
+          "frame" : [
+            501,
+            315,
+            181,
+            24
+          ],
+          "label" : "Open Android Companion"
+        },
+        {
+          "frame" : [
+            254,
+            277,
+            148,
+            24
+          ],
+          "label" : "Connect Companion"
+        },
+        {
+          "frame" : [
+            410,
+            277,
+            130,
+            24
+          ],
+          "label" : "Pair Companion…"
+        },
+        {
+          "frame" : [
+            548,
+            277,
+            152,
+            24
+          ],
+          "label" : "Connect over Wi-Fi…"
+        },
+        {
+          "frame" : [
+            254,
+            239,
+            57,
+            24
+          ],
+          "label" : "Retry"
+        },
+        {
+          "frame" : [
+            319,
+            239,
+            165,
+            24
+          ],
+          "label" : "Disconnect Companion"
+        },
+        {
+          "frame" : [
+            254,
+            201,
+            593,
+            24
+          ],
+          "label" : "Forget Pairing on This Mac…"
+        },
+        {
+          "frame" : [
+            254,
+            133,
+            593,
+            24
+          ],
+          "label" : "Retry Mac Launch Registration"
+        },
+        {
+          "frame" : [
+            254,
+            71,
+            593,
+            24
+          ],
+          "label" : "Refresh Trusted Macs"
+        },
+        {
+          "frame" : [
+            20,
+            56,
+            149,
+            564
+          ],
+          "label" : "Workspace sections"
+        },
+        {
+          "frame" : [
+            20,
+            20,
+            166,
+            24
+          ],
+          "label" : "Settings…"
+        },
+        {
+          "frame" : [
+            501,
+            648,
+            314,
+            36
+          ],
+          "label" : "Android device"
+        }
+      ],
+      "section" : "devices",
+      "size" : [
+        920,
+        640
+      ]
+    },
+    {
+      "appearance" : "NSAppearanceNameAqua",
+      "controls" : [
+        {
+          "frame" : [
+            522,
+            593,
+            104,
+            24
+          ],
+          "label" : "Connection…"
+        },
+        {
+          "frame" : [
+            254,
+            71,
+            593,
+            24
+          ],
+          "label" : "Companion performance profile"
+        },
+        {
+          "frame" : [
+            254,
+            71,
+            593,
+            24
+          ],
+          "label" : "Apply to New App Windows"
+        },
+        {
+          "frame" : [
+            254,
+            71,
+            593,
+            24
+          ],
+          "label" : "Refresh Battery, Thermal and Network Status"
+        },
+        {
+          "frame" : [
+            254,
+            478,
+            593,
+            24
+          ],
+          "label" : "Selected device audio output"
+        },
+        {
+          "frame" : [
+            254,
+            386,
+            593,
+            32
+          ],
+          "label" : "Keep phone screen off during Mac sessions"
+        },
+        {
+          "frame" : [
+            254,
+            352,
+            162,
+            24
+          ],
+          "label" : "Turn Phone Screen Off"
+        },
+        {
+          "frame" : [
+            424,
+            352,
+            160,
+            24
+          ],
+          "label" : "Turn Phone Screen On"
+        },
+        {
+          "frame" : [
+            254,
+            248,
+            593,
+            24
+          ],
+          "label" : "Add All Device Apps to Spotlight"
+        },
+        {
+          "frame" : [
+            254,
+            159,
+            66,
+            24
+          ],
+          "label" : "Cancel"
+        },
+        {
+          "frame" : [
+            328,
+            159,
+            79,
+            24
+          ],
+          "label" : "Results…"
+        },
+        {
+          "frame" : [
+            20,
+            56,
+            149,
+            564
+          ],
+          "label" : "Workspace sections"
+        },
+        {
+          "frame" : [
+            20,
+            20,
+            166,
+            24
+          ],
+          "label" : "Settings…"
+        },
+        {
+          "frame" : [
+            501,
+            648,
+            314,
+            36
+          ],
+          "label" : "Android device"
+        }
+      ],
+      "section" : "deviceSettings",
+      "size" : [
+        920,
+        640
+      ]
+    },
+    {
+      "appearance" : "NSAppearanceNameAqua",
+      "controls" : [
+        {
+          "frame" : [
+            522,
+            593,
+            104,
+            24
+          ],
+          "label" : "Connection…"
+        },
+        {
+          "frame" : [
+            254,
+            383,
+            146,
+            24
+          ],
+          "label" : "Refresh Diagnostics"
+        },
+        {
+          "frame" : [
+            408,
+            383,
+            119,
+            24
+          ],
+          "label" : "Export Report…"
+        },
+        {
+          "frame" : [
+            254,
+            49,
+            576,
+            320
+          ],
+          "label" : "Redacted companion diagnostics"
+        },
+        {
+          "frame" : [
+            20,
+            56,
+            149,
+            564
+          ],
+          "label" : "Workspace sections"
+        },
+        {
+          "frame" : [
+            20,
+            20,
+            166,
+            24
+          ],
+          "label" : "Settings…"
+        },
+        {
+          "frame" : [
+            501,
+            648,
+            314,
+            36
+          ],
+          "label" : "Android device"
+        }
+      ],
+      "section" : "diagnostics",
+      "size" : [
+        920,
+        640
+      ]
+    },
+    {
+      "appearance" : "NSAppearanceNameAqua",
+      "controls" : [
+        {
+          "frame" : [
+            522,
+            593,
+            104,
+            24
+          ],
+          "label" : "Connection…"
+        },
+        {
+          "frame" : [
+            254,
+            381,
+            135,
+            24
+          ],
+          "label" : "Official Releases…"
+        },
+        {
+          "frame" : [
+            397,
+            381,
+            167,
+            24
+          ],
+          "label" : "Refresh Release Details"
+        },
+        {
+          "frame" : [
+            254,
+            343,
+            146,
+            24
+          ],
+          "label" : "Download Installer…"
+        },
+        {
+          "frame" : [
+            408,
+            343,
+            148,
+            24
+          ],
+          "label" : "Copy Download Link"
+        },
+        {
+          "frame" : [
+            20,
+            56,
+            149,
+            564
+          ],
+          "label" : "Workspace sections"
+        },
+        {
+          "frame" : [
+            20,
+            20,
+            166,
+            24
+          ],
+          "label" : "Settings…"
+        },
+        {
+          "frame" : [
+            501,
+            648,
+            314,
+            36
+          ],
+          "label" : "Android device"
+        }
+      ],
+      "section" : "delivery",
+      "size" : [
+        920,
+        640
+      ]
+    },
+    {
+      "appearance" : "NSAppearanceNameDarkAqua",
+      "controls" : [
+        {
+          "frame" : [
+            522,
+            733,
+            104,
+            24
+          ],
+          "label" : "Connection…"
+        },
+        {
+          "frame" : [
+            218,
+            632,
+            922,
+            28
+          ],
+          "label" : "Search Android apps"
+        },
+        {
+          "frame" : [
+            226,
+            638.5,
+            16.5,
+            15
+          ],
+          "label" : "Search"
+        },
+        {
+          "frame" : [
+            1119,
+            638,
+            15,
+            15
+          ],
+          "label" : "Close"
+        },
+        {
+          "frame" : [
+            245,
+            634,
+            868,
+            20
+          ],
+          "label" : "NSTextView"
+        },
+        {
+          "frame" : [
+            219,
+            192,
+            920,
+            399
+          ],
+          "label" : "Installed Android applications"
+        },
+        {
+          "frame" : [
+            450,
+            133,
+            101,
+            28
+          ],
+          "label" : "Launch App"
+        },
+        {
+          "frame" : [
+            563,
+            135,
+            187,
+            24
+          ],
+          "label" : "Create \/ Update Mac App…"
+        },
+        {
+          "frame" : [
+            218,
+            79,
+            72,
+            24
+          ],
+          "label" : "Favorite selected Android app"
+        },
+        {
+          "frame" : [
+            306,
+            83,
+            149,
+            16
+          ],
+          "label" : "Selected Android app available in Spotlight"
+        },
+        {
+          "frame" : [
+            20,
+            56,
+            149,
+            704
+          ],
+          "label" : "Workspace sections"
+        },
+        {
+          "frame" : [
+            20,
+            20,
+            166,
+            24
+          ],
+          "label" : "Settings…"
+        },
+        {
+          "frame" : [
+            741,
+            788,
+            314,
+            36
+          ],
+          "label" : "Android device"
+        }
+      ],
+      "section" : "apps",
+      "size" : [
+        1160,
+        780
+      ]
+    },
+    {
+      "appearance" : "NSAppearanceNameDarkAqua",
+      "controls" : [
+        {
+          "frame" : [
+            522,
+            733,
+            104,
+            24
+          ],
+          "label" : "Connection…"
+        },
+        {
+          "frame" : [
+            956,
+            694,
+            184,
+            24
+          ],
+          "label" : "Restore Previous Sessions"
+        },
+        {
+          "frame" : [
+            254,
+            360,
+            833,
+            24
+          ],
+          "label" : "Refresh Sessions"
+        },
+        {
+          "frame" : [
+            493,
+            322,
+            53,
+            24
+          ],
+          "label" : "Stop"
+        },
+        {
+          "frame" : [
+            20,
+            56,
+            149,
+            704
+          ],
+          "label" : "Workspace sections"
+        },
+        {
+          "frame" : [
+            20,
+            20,
+            166,
+            24
+          ],
+          "label" : "Settings…"
+        },
+        {
+          "frame" : [
+            741,
+            788,
+            314,
+            36
+          ],
+          "label" : "Android device"
+        }
+      ],
+      "section" : "sessions",
+      "size" : [
+        1160,
+        780
+      ]
+    },
+    {
+      "appearance" : "NSAppearanceNameDarkAqua",
+      "controls" : [
+        {
+          "frame" : [
+            522,
+            733,
+            104,
+            24
+          ],
+          "label" : "Connection…"
+        },
+        {
+          "frame" : [
+            255,
+            415,
+            814,
+            98
+          ],
+          "label" : "Text or web link to share with phone"
+        },
+        {
+          "frame" : [
+            254,
+            376,
+            84,
+            24
+          ],
+          "label" : "Send Text"
+        },
+        {
+          "frame" : [
+            346,
+            376,
+            115,
+            24
+          ],
+          "label" : "Send Web Link"
+        },
+        {
+          "frame" : [
+            469,
+            376,
+            118,
+            24
+          ],
+          "label" : "Send Clipboard"
+        },
+        {
+          "frame" : [
+            254,
+            338,
+            91,
+            24
+          ],
+          "label" : "Send File…"
+        },
+        {
+          "frame" : [
+            353,
+            338,
+            120,
+            24
+          ],
+          "label" : "Cancel Transfer"
+        },
+        {
+          "frame" : [
+            481,
+            338,
+            107,
+            24
+          ],
+          "label" : "Refresh Inbox"
+        },
+        {
+          "frame" : [
+            596,
+            338,
+            103,
+            24
+          ],
+          "label" : "Clear Inbox…"
+        },
+        {
+          "frame" : [
+            254,
+            270,
+            163,
+            24
+          ],
+          "label" : "Retry File Confirmation"
+        },
+        {
+          "frame" : [
+            425,
+            270,
+            130,
+            24
+          ],
+          "label" : "Reveal Saved File"
+        },
+        {
+          "frame" : [
+            254,
+            170,
+            56,
+            24
+          ],
+          "label" : "Copy"
+        },
+        {
+          "frame" : [
+            20,
+            56,
+            149,
+            704
+          ],
+          "label" : "Workspace sections"
+        },
+        {
+          "frame" : [
+            20,
+            20,
+            166,
+            24
+          ],
+          "label" : "Settings…"
+        },
+        {
+          "frame" : [
+            741,
+            788,
+            314,
+            36
+          ],
+          "label" : "Android device"
+        }
+      ],
+      "section" : "handoff",
+      "size" : [
+        1160,
+        780
+      ]
+    },
+    {
+      "appearance" : "NSAppearanceNameDarkAqua",
+      "controls" : [
+        {
+          "frame" : [
+            522,
+            733,
+            104,
+            24
+          ],
+          "label" : "Connection…"
+        },
+        {
+          "frame" : [
+            254,
+            531,
+            833,
+            16
+          ],
+          "label" : "Mirror permitted phone notifications"
+        },
+        {
+          "frame" : [
+            254,
+            493,
+            833,
+            24
+          ],
+          "label" : "Check Mac Notification Permission"
+        },
+        {
+          "frame" : [
+            254,
+            411,
+            833,
+            24
+          ],
+          "label" : "Notification app filter search"
+        },
+        {
+          "frame" : [
+            260,
+            415.5,
+            16.5,
+            15
+          ],
+          "label" : "Search"
+        },
+        {
+          "frame" : [
+            254,
+            -33613,
+            816,
+            34010
+          ],
+          "label" : "Apps permitted to mirror notifications"
+        },
+        {
+          "frame" : [
+            278,
+            362,
+            768,
+            16
+          ],
+          "label" : "Allow notifications from Phone 0 Android App 0"
+        },
+        {
+          "frame" : [
+            278,
+            328,
+            768,
+            16
+          ],
+          "label" : "Allow notifications from Phone 0 Android App 1"
+        },
+        {
+          "frame" : [
+            278,
+            294,
+            768,
+            16
+          ],
+          "label" : "Allow notifications from Phone 0 Android App 10"
+        },
+        {
+          "frame" : [
+            278,
+            260,
+            768,
+            16
+          ],
+          "label" : "Allow notifications from Phone 0 Android App 100"
+        },
+        {
+          "frame" : [
+            278,
+            226,
+            768,
+            16
+          ],
+          "label" : "Allow notifications from Phone 0 Android App 101"
+        },
+        {
+          "frame" : [
+            254,
+            179,
+            833,
+            24
+          ],
+          "label" : "Advanced notification package allowlist"
+        },
+        {
+          "frame" : [
+            254,
+            141,
+            833,
+            24
+          ],
+          "label" : "Apply Notification Filters"
+        },
+        {
+          "frame" : [
+            254,
+            73,
+            833,
+            24
+          ],
+          "label" : "Refresh Notifications"
+        },
+        {
+          "frame" : [
+            254,
+            71,
+            132,
+            24
+          ],
+          "label" : "Dismiss on Phone"
+        },
+        {
+          "frame" : [
+            20,
+            56,
+            149,
+            704
+          ],
+          "label" : "Workspace sections"
+        },
+        {
+          "frame" : [
+            20,
+            20,
+            166,
+            24
+          ],
+          "label" : "Settings…"
+        },
+        {
+          "frame" : [
+            741,
+            788,
+            314,
+            36
+          ],
+          "label" : "Android device"
+        }
+      ],
+      "section" : "notifications",
+      "size" : [
+        1160,
+        780
+      ]
+    },
+    {
+      "appearance" : "NSAppearanceNameDarkAqua",
+      "controls" : [
+        {
+          "frame" : [
+            522,
+            733,
+            104,
+            24
+          ],
+          "label" : "Connection…"
+        },
+        {
+          "frame" : [
+            347,
+            678,
+            412,
+            24
+          ],
+          "label" : "Saved phone pairing to manage"
+        },
+        {
+          "frame" : [
+            791,
+            678,
+            71,
+            24
+          ],
+          "label" : "Refresh"
+        },
+        {
+          "frame" : [
+            254,
+            470,
+            239,
+            24
+          ],
+          "label" : "Install \/ Update Android Companion"
+        },
+        {
+          "frame" : [
+            501,
+            470,
+            181,
+            24
+          ],
+          "label" : "Open Android Companion"
+        },
+        {
+          "frame" : [
+            254,
+            432,
+            148,
+            24
+          ],
+          "label" : "Connect Companion"
+        },
+        {
+          "frame" : [
+            410,
+            432,
+            130,
+            24
+          ],
+          "label" : "Pair Companion…"
+        },
+        {
+          "frame" : [
+            548,
+            432,
+            152,
+            24
+          ],
+          "label" : "Connect over Wi-Fi…"
+        },
+        {
+          "frame" : [
+            254,
+            394,
+            57,
+            24
+          ],
+          "label" : "Retry"
+        },
+        {
+          "frame" : [
+            319,
+            394,
+            165,
+            24
+          ],
+          "label" : "Disconnect Companion"
+        },
+        {
+          "frame" : [
+            254,
+            356,
+            833,
+            24
+          ],
+          "label" : "Forget Pairing on This Mac…"
+        },
+        {
+          "frame" : [
+            254,
+            288,
+            833,
+            24
+          ],
+          "label" : "Retry Mac Launch Registration"
+        },
+        {
+          "frame" : [
+            254,
+            203,
+            833,
+            24
+          ],
+          "label" : "Refresh Trusted Macs"
+        },
+        {
+          "frame" : [
+            20,
+            56,
+            149,
+            704
+          ],
+          "label" : "Workspace sections"
+        },
+        {
+          "frame" : [
+            20,
+            20,
+            166,
+            24
+          ],
+          "label" : "Settings…"
+        },
+        {
+          "frame" : [
+            741,
+            788,
+            314,
+            36
+          ],
+          "label" : "Android device"
+        }
+      ],
+      "section" : "devices",
+      "size" : [
+        1160,
+        780
+      ]
+    },
+    {
+      "appearance" : "NSAppearanceNameDarkAqua",
+      "controls" : [
+        {
+          "frame" : [
+            522,
+            733,
+            104,
+            24
+          ],
+          "label" : "Connection…"
+        },
+        {
+          "frame" : [
+            254,
+            155,
+            833,
+            24
+          ],
+          "label" : "Companion performance profile"
+        },
+        {
+          "frame" : [
+            254,
+            117,
+            833,
+            24
+          ],
+          "label" : "Apply to New App Windows"
+        },
+        {
+          "frame" : [
+            254,
+            71,
+            833,
+            24
+          ],
+          "label" : "Refresh Battery, Thermal and Network Status"
+        },
+        {
+          "frame" : [
+            254,
+            596,
+            833,
+            24
+          ],
+          "label" : "Selected device audio output"
+        },
+        {
+          "frame" : [
+            254,
+            504,
+            833,
+            32
+          ],
+          "label" : "Keep phone screen off during Mac sessions"
+        },
+        {
+          "frame" : [
+            254,
+            470,
+            162,
+            24
+          ],
+          "label" : "Turn Phone Screen Off"
+        },
+        {
+          "frame" : [
+            424,
+            470,
+            160,
+            24
+          ],
+          "label" : "Turn Phone Screen On"
+        },
+        {
+          "frame" : [
+            254,
+            366,
+            833,
+            24
+          ],
+          "label" : "Add All Device Apps to Spotlight"
+        },
+        {
+          "frame" : [
+            254,
+            277,
+            66,
+            24
+          ],
+          "label" : "Cancel"
+        },
+        {
+          "frame" : [
+            328,
+            277,
+            79,
+            24
+          ],
+          "label" : "Results…"
+        },
+        {
+          "frame" : [
+            20,
+            56,
+            149,
+            704
+          ],
+          "label" : "Workspace sections"
+        },
+        {
+          "frame" : [
+            20,
+            20,
+            166,
+            24
+          ],
+          "label" : "Settings…"
+        },
+        {
+          "frame" : [
+            741,
+            788,
+            314,
+            36
+          ],
+          "label" : "Android device"
+        }
+      ],
+      "section" : "deviceSettings",
+      "size" : [
+        1160,
+        780
+      ]
+    },
+    {
+      "appearance" : "NSAppearanceNameDarkAqua",
+      "controls" : [
+        {
+          "frame" : [
+            522,
+            733,
+            104,
+            24
+          ],
+          "label" : "Connection…"
+        },
+        {
+          "frame" : [
+            254,
+            523,
+            146,
+            24
+          ],
+          "label" : "Refresh Diagnostics"
+        },
+        {
+          "frame" : [
+            408,
+            523,
+            119,
+            24
+          ],
+          "label" : "Export Report…"
+        },
+        {
+          "frame" : [
+            254,
+            189,
+            816,
+            320
+          ],
+          "label" : "Redacted companion diagnostics"
+        },
+        {
+          "frame" : [
+            20,
+            56,
+            149,
+            704
+          ],
+          "label" : "Workspace sections"
+        },
+        {
+          "frame" : [
+            20,
+            20,
+            166,
+            24
+          ],
+          "label" : "Settings…"
+        },
+        {
+          "frame" : [
+            741,
+            788,
+            314,
+            36
+          ],
+          "label" : "Android device"
+        }
+      ],
+      "section" : "diagnostics",
+      "size" : [
+        1160,
+        780
+      ]
+    },
+    {
+      "appearance" : "NSAppearanceNameDarkAqua",
+      "controls" : [
+        {
+          "frame" : [
+            522,
+            733,
+            104,
+            24
+          ],
+          "label" : "Connection…"
+        },
+        {
+          "frame" : [
+            254,
+            521,
+            135,
+            24
+          ],
+          "label" : "Official Releases…"
+        },
+        {
+          "frame" : [
+            397,
+            521,
+            167,
+            24
+          ],
+          "label" : "Refresh Release Details"
+        },
+        {
+          "frame" : [
+            254,
+            483,
+            146,
+            24
+          ],
+          "label" : "Download Installer…"
+        },
+        {
+          "frame" : [
+            408,
+            483,
+            148,
+            24
+          ],
+          "label" : "Copy Download Link"
+        },
+        {
+          "frame" : [
+            20,
+            56,
+            149,
+            704
+          ],
+          "label" : "Workspace sections"
+        },
+        {
+          "frame" : [
+            20,
+            20,
+            166,
+            24
+          ],
+          "label" : "Settings…"
+        },
+        {
+          "frame" : [
+            741,
+            788,
+            314,
+            36
+          ],
+          "label" : "Android device"
+        }
+      ],
+      "section" : "delivery",
+      "size" : [
+        1160,
+        780
+      ]
+    },
+    {
+      "appearance" : "NSAppearanceNameDarkAqua",
+      "controls" : [
+        {
+          "frame" : [
+            522,
+            593,
+            104,
+            24
+          ],
+          "label" : "Connection…"
+        },
+        {
+          "frame" : [
+            218,
+            492,
+            682,
+            28
+          ],
+          "label" : "Search Android apps"
+        },
+        {
+          "frame" : [
+            226,
+            498.5,
+            16.5,
+            15
+          ],
+          "label" : "Search"
+        },
+        {
+          "frame" : [
+            879,
+            498,
+            15,
+            15
+          ],
+          "label" : "Close"
+        },
+        {
+          "frame" : [
+            245,
+            494,
+            628,
+            20
+          ],
+          "label" : "NSTextView"
+        },
+        {
+          "frame" : [
+            219,
+            192,
+            680,
+            259
+          ],
+          "label" : "Installed Android applications"
+        },
+        {
+          "frame" : [
+            450,
+            133,
+            101,
+            28
+          ],
+          "label" : "Launch App"
+        },
+        {
+          "frame" : [
+            563,
+            135,
+            187,
+            24
+          ],
+          "label" : "Create \/ Update Mac App…"
+        },
+        {
+          "frame" : [
+            218,
+            79,
+            72,
+            24
+          ],
+          "label" : "Favorite selected Android app"
+        },
+        {
+          "frame" : [
+            306,
+            83,
+            149,
+            16
+          ],
+          "label" : "Selected Android app available in Spotlight"
+        },
+        {
+          "frame" : [
+            20,
+            56,
+            149,
+            564
+          ],
+          "label" : "Workspace sections"
+        },
+        {
+          "frame" : [
+            20,
+            20,
+            166,
+            24
+          ],
+          "label" : "Settings…"
+        },
+        {
+          "frame" : [
+            501,
+            648,
+            314,
+            36
+          ],
+          "label" : "Android device"
+        }
+      ],
+      "section" : "apps",
+      "size" : [
+        920,
+        640
+      ]
+    },
+    {
+      "appearance" : "NSAppearanceNameDarkAqua",
+      "controls" : [
+        {
+          "frame" : [
+            522,
+            593,
+            104,
+            24
+          ],
+          "label" : "Connection…"
+        },
+        {
+          "frame" : [
+            716,
+            554,
+            184,
+            24
+          ],
+          "label" : "Restore Previous Sessions"
+        },
+        {
+          "frame" : [
+            254,
+            205,
+            593,
+            24
+          ],
+          "label" : "Refresh Sessions"
+        },
+        {
+          "frame" : [
+            493,
+            167,
+            53,
+            24
+          ],
+          "label" : "Stop"
+        },
+        {
+          "frame" : [
+            20,
+            56,
+            149,
+            564
+          ],
+          "label" : "Workspace sections"
+        },
+        {
+          "frame" : [
+            20,
+            20,
+            166,
+            24
+          ],
+          "label" : "Settings…"
+        },
+        {
+          "frame" : [
+            501,
+            648,
+            314,
+            36
+          ],
+          "label" : "Android device"
+        }
+      ],
+      "section" : "sessions",
+      "size" : [
+        920,
+        640
+      ]
+    },
+    {
+      "appearance" : "NSAppearanceNameDarkAqua",
+      "controls" : [
+        {
+          "frame" : [
+            522,
+            593,
+            104,
+            24
+          ],
+          "label" : "Connection…"
+        },
+        {
+          "frame" : [
+            255,
+            275,
+            574,
+            98
+          ],
+          "label" : "Text or web link to share with phone"
+        },
+        {
+          "frame" : [
+            254,
+            236,
+            84,
+            24
+          ],
+          "label" : "Send Text"
+        },
+        {
+          "frame" : [
+            346,
+            236,
+            115,
+            24
+          ],
+          "label" : "Send Web Link"
+        },
+        {
+          "frame" : [
+            469,
+            236,
+            118,
+            24
+          ],
+          "label" : "Send Clipboard"
+        },
+        {
+          "frame" : [
+            254,
+            198,
+            91,
+            24
+          ],
+          "label" : "Send File…"
+        },
+        {
+          "frame" : [
+            353,
+            198,
+            120,
+            24
+          ],
+          "label" : "Cancel Transfer"
+        },
+        {
+          "frame" : [
+            481,
+            198,
+            107,
+            24
+          ],
+          "label" : "Refresh Inbox"
+        },
+        {
+          "frame" : [
+            596,
+            198,
+            103,
+            24
+          ],
+          "label" : "Clear Inbox…"
+        },
+        {
+          "frame" : [
+            254,
+            114,
+            163,
+            24
+          ],
+          "label" : "Retry File Confirmation"
+        },
+        {
+          "frame" : [
+            425,
+            114,
+            130,
+            24
+          ],
+          "label" : "Reveal Saved File"
+        },
+        {
+          "frame" : [
+            254,
+            71,
+            56,
+            24
+          ],
+          "label" : "Copy"
+        },
+        {
+          "frame" : [
+            20,
+            56,
+            149,
+            564
+          ],
+          "label" : "Workspace sections"
+        },
+        {
+          "frame" : [
+            20,
+            20,
+            166,
+            24
+          ],
+          "label" : "Settings…"
+        },
+        {
+          "frame" : [
+            501,
+            648,
+            314,
+            36
+          ],
+          "label" : "Android device"
+        }
+      ],
+      "section" : "handoff",
+      "size" : [
+        920,
+        640
+      ]
+    },
+    {
+      "appearance" : "NSAppearanceNameDarkAqua",
+      "controls" : [
+        {
+          "frame" : [
+            522,
+            593,
+            104,
+            24
+          ],
+          "label" : "Connection…"
+        },
+        {
+          "frame" : [
+            254,
+            376,
+            593,
+            16
+          ],
+          "label" : "Mirror permitted phone notifications"
+        },
+        {
+          "frame" : [
+            254,
+            338,
+            593,
+            24
+          ],
+          "label" : "Check Mac Notification Permission"
+        },
+        {
+          "frame" : [
+            254,
+            241,
+            593,
+            24
+          ],
+          "label" : "Notification app filter search"
+        },
+        {
+          "frame" : [
+            260,
+            245.5,
+            16.5,
+            15
+          ],
+          "label" : "Search"
+        },
+        {
+          "frame" : [
+            254,
+            -33783,
+            576,
+            34010
+          ],
+          "label" : "Apps permitted to mirror notifications"
+        },
+        {
+          "frame" : [
+            278,
+            192,
+            528,
+            16
+          ],
+          "label" : "Allow notifications from Phone 0 Android App 0"
+        },
+        {
+          "frame" : [
+            278,
+            158,
+            528,
+            16
+          ],
+          "label" : "Allow notifications from Phone 0 Android App 1"
+        },
+        {
+          "frame" : [
+            278,
+            124,
+            528,
+            16
+          ],
+          "label" : "Allow notifications from Phone 0 Android App 10"
+        },
+        {
+          "frame" : [
+            278,
+            90,
+            528,
+            16
+          ],
+          "label" : "Allow notifications from Phone 0 Android App 100"
+        },
+        {
+          "frame" : [
+            278,
+            56,
+            528,
+            16
+          ],
+          "label" : "Allow notifications from Phone 0 Android App 101"
+        },
+        {
+          "frame" : [
+            254,
+            71,
+            593,
+            24
+          ],
+          "label" : "Advanced notification package allowlist"
+        },
+        {
+          "frame" : [
+            254,
+            71,
+            593,
+            24
+          ],
+          "label" : "Apply Notification Filters"
+        },
+        {
+          "frame" : [
+            254,
+            71,
+            593,
+            24
+          ],
+          "label" : "Refresh Notifications"
+        },
+        {
+          "frame" : [
+            254,
+            71,
+            132,
+            24
+          ],
+          "label" : "Dismiss on Phone"
+        },
+        {
+          "frame" : [
+            20,
+            56,
+            149,
+            564
+          ],
+          "label" : "Workspace sections"
+        },
+        {
+          "frame" : [
+            20,
+            20,
+            166,
+            24
+          ],
+          "label" : "Settings…"
+        },
+        {
+          "frame" : [
+            501,
+            648,
+            314,
+            36
+          ],
+          "label" : "Android device"
+        }
+      ],
+      "section" : "notifications",
+      "size" : [
+        920,
+        640
+      ]
+    },
+    {
+      "appearance" : "NSAppearanceNameDarkAqua",
+      "controls" : [
+        {
+          "frame" : [
+            522,
+            593,
+            104,
+            24
+          ],
+          "label" : "Connection…"
+        },
+        {
+          "frame" : [
+            347,
+            538,
+            412,
+            24
+          ],
+          "label" : "Saved phone pairing to manage"
+        },
+        {
+          "frame" : [
+            791,
+            538,
+            71,
+            24
+          ],
+          "label" : "Refresh"
+        },
+        {
+          "frame" : [
+            254,
+            315,
+            239,
+            24
+          ],
+          "label" : "Install \/ Update Android Companion"
+        },
+        {
+          "frame" : [
+            501,
+            315,
+            181,
+            24
+          ],
+          "label" : "Open Android Companion"
+        },
+        {
+          "frame" : [
+            254,
+            277,
+            148,
+            24
+          ],
+          "label" : "Connect Companion"
+        },
+        {
+          "frame" : [
+            410,
+            277,
+            130,
+            24
+          ],
+          "label" : "Pair Companion…"
+        },
+        {
+          "frame" : [
+            548,
+            277,
+            152,
+            24
+          ],
+          "label" : "Connect over Wi-Fi…"
+        },
+        {
+          "frame" : [
+            254,
+            239,
+            57,
+            24
+          ],
+          "label" : "Retry"
+        },
+        {
+          "frame" : [
+            319,
+            239,
+            165,
+            24
+          ],
+          "label" : "Disconnect Companion"
+        },
+        {
+          "frame" : [
+            254,
+            201,
+            593,
+            24
+          ],
+          "label" : "Forget Pairing on This Mac…"
+        },
+        {
+          "frame" : [
+            254,
+            133,
+            593,
+            24
+          ],
+          "label" : "Retry Mac Launch Registration"
+        },
+        {
+          "frame" : [
+            254,
+            71,
+            593,
+            24
+          ],
+          "label" : "Refresh Trusted Macs"
+        },
+        {
+          "frame" : [
+            20,
+            56,
+            149,
+            564
+          ],
+          "label" : "Workspace sections"
+        },
+        {
+          "frame" : [
+            20,
+            20,
+            166,
+            24
+          ],
+          "label" : "Settings…"
+        },
+        {
+          "frame" : [
+            501,
+            648,
+            314,
+            36
+          ],
+          "label" : "Android device"
+        }
+      ],
+      "section" : "devices",
+      "size" : [
+        920,
+        640
+      ]
+    },
+    {
+      "appearance" : "NSAppearanceNameDarkAqua",
+      "controls" : [
+        {
+          "frame" : [
+            522,
+            593,
+            104,
+            24
+          ],
+          "label" : "Connection…"
+        },
+        {
+          "frame" : [
+            254,
+            71,
+            593,
+            24
+          ],
+          "label" : "Companion performance profile"
+        },
+        {
+          "frame" : [
+            254,
+            71,
+            593,
+            24
+          ],
+          "label" : "Apply to New App Windows"
+        },
+        {
+          "frame" : [
+            254,
+            71,
+            593,
+            24
+          ],
+          "label" : "Refresh Battery, Thermal and Network Status"
+        },
+        {
+          "frame" : [
+            254,
+            478,
+            593,
+            24
+          ],
+          "label" : "Selected device audio output"
+        },
+        {
+          "frame" : [
+            254,
+            386,
+            593,
+            32
+          ],
+          "label" : "Keep phone screen off during Mac sessions"
+        },
+        {
+          "frame" : [
+            254,
+            352,
+            162,
+            24
+          ],
+          "label" : "Turn Phone Screen Off"
+        },
+        {
+          "frame" : [
+            424,
+            352,
+            160,
+            24
+          ],
+          "label" : "Turn Phone Screen On"
+        },
+        {
+          "frame" : [
+            254,
+            248,
+            593,
+            24
+          ],
+          "label" : "Add All Device Apps to Spotlight"
+        },
+        {
+          "frame" : [
+            254,
+            159,
+            66,
+            24
+          ],
+          "label" : "Cancel"
+        },
+        {
+          "frame" : [
+            328,
+            159,
+            79,
+            24
+          ],
+          "label" : "Results…"
+        },
+        {
+          "frame" : [
+            20,
+            56,
+            149,
+            564
+          ],
+          "label" : "Workspace sections"
+        },
+        {
+          "frame" : [
+            20,
+            20,
+            166,
+            24
+          ],
+          "label" : "Settings…"
+        },
+        {
+          "frame" : [
+            501,
+            648,
+            314,
+            36
+          ],
+          "label" : "Android device"
+        }
+      ],
+      "section" : "deviceSettings",
+      "size" : [
+        920,
+        640
+      ]
+    },
+    {
+      "appearance" : "NSAppearanceNameDarkAqua",
+      "controls" : [
+        {
+          "frame" : [
+            522,
+            593,
+            104,
+            24
+          ],
+          "label" : "Connection…"
+        },
+        {
+          "frame" : [
+            254,
+            383,
+            146,
+            24
+          ],
+          "label" : "Refresh Diagnostics"
+        },
+        {
+          "frame" : [
+            408,
+            383,
+            119,
+            24
+          ],
+          "label" : "Export Report…"
+        },
+        {
+          "frame" : [
+            254,
+            49,
+            576,
+            320
+          ],
+          "label" : "Redacted companion diagnostics"
+        },
+        {
+          "frame" : [
+            20,
+            56,
+            149,
+            564
+          ],
+          "label" : "Workspace sections"
+        },
+        {
+          "frame" : [
+            20,
+            20,
+            166,
+            24
+          ],
+          "label" : "Settings…"
+        },
+        {
+          "frame" : [
+            501,
+            648,
+            314,
+            36
+          ],
+          "label" : "Android device"
+        }
+      ],
+      "section" : "diagnostics",
+      "size" : [
+        920,
+        640
+      ]
+    },
+    {
+      "appearance" : "NSAppearanceNameDarkAqua",
+      "controls" : [
+        {
+          "frame" : [
+            522,
+            593,
+            104,
+            24
+          ],
+          "label" : "Connection…"
+        },
+        {
+          "frame" : [
+            254,
+            381,
+            135,
+            24
+          ],
+          "label" : "Official Releases…"
+        },
+        {
+          "frame" : [
+            397,
+            381,
+            167,
+            24
+          ],
+          "label" : "Refresh Release Details"
+        },
+        {
+          "frame" : [
+            254,
+            343,
+            146,
+            24
+          ],
+          "label" : "Download Installer…"
+        },
+        {
+          "frame" : [
+            408,
+            343,
+            148,
+            24
+          ],
+          "label" : "Copy Download Link"
+        },
+        {
+          "frame" : [
+            20,
+            56,
+            149,
+            564
+          ],
+          "label" : "Workspace sections"
+        },
+        {
+          "frame" : [
+            20,
+            20,
+            166,
+            24
+          ],
+          "label" : "Settings…"
+        },
+        {
+          "frame" : [
+            501,
+            648,
+            314,
+            36
+          ],
+          "label" : "Android device"
+        }
+      ],
+      "section" : "delivery",
+      "size" : [
+        920,
+        640
+      ]
+    }
+  ],
+  "passed" : true,
+  "private_storage" : true,
+  "routes" : [
+    "apps",
+    "sessions",
+    "handoff",
+    "notifications",
+    "devices",
+    "deviceSettings",
+    "diagnostics",
+    "delivery"
+  ],
+  "scope" : "Shipping AppKit controls + anonymous NSXPC fixture only; no physical-input, Android-video, OS-notification, Spotlight, signing or installer acceptance",
+  "settings_windows" : 1,
+  "workspace_host_windows" : 1
+}

@@ -1,0 +1,36 @@
++zsh:1> preview_dir='' 
++zsh:1> preview_dir='/Users/patrick/Applications/DroidAlly Inline Mirror Preview' 
++zsh:1> mkdir '/Users/patrick/Applications/DroidAlly Inline Mirror Preview'
++zsh:1> ditto dist/DroidAlly.app '/Users/patrick/Applications/DroidAlly Inline Mirror Preview/DroidAlly.app'
++zsh:1> codesign --verify --deep --strict '--verbose=2' '/Users/patrick/Applications/DroidAlly Inline Mirror Preview/DroidAlly.app'
+/Users/patrick/Applications/DroidAlly Inline Mirror Preview/DroidAlly.app: valid on disk
+/Users/patrick/Applications/DroidAlly Inline Mirror Preview/DroidAlly.app: satisfies its Designated Requirement
++zsh:1> shasum -a 256 dist/DroidAlly.app/Contents/MacOS/DroidAlly '/Users/patrick/Applications/DroidAlly Inline Mirror Preview/DroidAlly.app/Contents/MacOS/DroidAlly'
+322bc29b8e9c3abd580a4d8bbfff558dd3bc2b057d90a1ca0803a6d891a3ba1e  dist/DroidAlly.app/Contents/MacOS/DroidAlly
+322bc29b8e9c3abd580a4d8bbfff558dd3bc2b057d90a1ca0803a6d891a3ba1e  /Users/patrick/Applications/DroidAlly Inline Mirror Preview/DroidAlly.app/Contents/MacOS/DroidAlly
++zsh:1> cd dist
++zsh:1> shasum -a 256 -c SHA256SUMS
+DroidAlly-0.2.0-arm64.dmg: OK
+DroidAlly-0.2.0-arm64.zip: OK
++zsh:7> ditto dist/DroidAlly.app '/Users/patrick/Applications/DroidAlly Inline Mirror Preview/DroidAlly.app'
++zsh:8> cmp dist/DroidAlly.app/Contents/MacOS/DroidAlly '/Users/patrick/Applications/DroidAlly Inline Mirror Preview/DroidAlly.app/Contents/MacOS/DroidAlly'
++zsh:9> codesign --verify --deep --strict '--verbose=2' '/Users/patrick/Applications/DroidAlly Inline Mirror Preview/DroidAlly.app'
+/Users/patrick/Applications/DroidAlly Inline Mirror Preview/DroidAlly.app: valid on disk
+/Users/patrick/Applications/DroidAlly Inline Mirror Preview/DroidAlly.app: satisfies its Designated Requirement
++zsh:10> cd dist
++zsh:10> shasum -a 256 -c SHA256SUMS
+DroidAlly-0.2.0-arm64.dmg: OK
+DroidAlly-0.2.0-arm64.zip: OK
++zsh:11> /usr/bin/open -n -a '/Users/patrick/Applications/DroidAlly Inline Mirror Preview/DroidAlly.app' --stdout /Users/patrick/workspace/DroidAlly-Inline-Mirror/verification/inline-phone-mirror/installed-app-stdout.log --stderr /Users/patrick/workspace/DroidAlly-Inline-Mirror/verification/inline-phone-mirror/installed-app-stderr.log --args --companion-qa-root /private/tmp/droidally-inline-preview.KeNP1W --serial emulator-5580
++zsh:9> ps -p 99202 -o 'command='
++zsh:9> rg -F '/Users/patrick/Applications/DroidAlly Inline Mirror Preview/DroidAlly.app/Contents/MacOS/DroidAlly'
++zsh:10> ditto dist/DroidAlly.app '/Users/patrick/Applications/DroidAlly Inline Mirror Preview/DroidAlly.app'
++zsh:11> cmp dist/DroidAlly.app/Contents/MacOS/DroidAlly '/Users/patrick/Applications/DroidAlly Inline Mirror Preview/DroidAlly.app/Contents/MacOS/DroidAlly'
++zsh:12> codesign --verify --deep --strict '--verbose=2' '/Users/patrick/Applications/DroidAlly Inline Mirror Preview/DroidAlly.app'
+/Users/patrick/Applications/DroidAlly Inline Mirror Preview/DroidAlly.app: valid on disk
+/Users/patrick/Applications/DroidAlly Inline Mirror Preview/DroidAlly.app: satisfies its Designated Requirement
++zsh:13> cd dist
++zsh:13> shasum -a 256 -c SHA256SUMS
+DroidAlly-0.2.0-arm64.dmg: OK
+DroidAlly-0.2.0-arm64.zip: OK
++zsh:14> /usr/bin/open -n -a '/Users/patrick/Applications/DroidAlly Inline Mirror Preview/DroidAlly.app' --stdout /Users/patrick/workspace/DroidAlly-Inline-Mirror/verification/inline-phone-mirror/installed-app-stdout.log --stderr /Users/patrick/workspace/DroidAlly-Inline-Mirror/verification/inline-phone-mirror/installed-app-stderr.log --args --companion-qa-root /private/tmp/droidally-inline-preview-final.bLKUcq --serial emulator-5580

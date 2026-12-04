@@ -21,6 +21,7 @@ final class LauncherController: NSWindowController, NSWindowDelegate, NSTableVie
     lazy var sessionList = NSStackView()
     lazy var status = LauncherStatusField(wrappingLabelWithString: "Looking for Android devices…")
     var launcherUI: LauncherUI?
+    private(set) var phoneMirror: PhoneMirrorController?
     var settingsWindowController: DesktopSettingsWindowController?
     lazy var reconnect: NSButton = {
         let button = NSButton(checkboxWithTitle: "Reconnect interrupted sessions automatically", target: nil, action: nil)
@@ -116,7 +117,8 @@ final class LauncherController: NSWindowController, NSWindowDelegate, NSTableVie
         }
         return controller
     }()
-    var isWrapper: Bool { Bundle.main.url(forResource: "launch", withExtension: "json") != nil || ProcessInfo.processInfo.arguments.contains("--wrapper") }
+    static var isWrapperLaunch: Bool { Bundle.main.url(forResource: "launch", withExtension: "json") != nil || ProcessInfo.processInfo.arguments.contains("--wrapper") }
+    var isWrapper: Bool { Self.isWrapperLaunch }
     var launchPreview: NativeWindowController?
     var wrapperLaunchCancelled = false
     func launchOptions() -> [String:String] {
@@ -188,7 +190,7 @@ final class LauncherController: NSWindowController, NSWindowDelegate, NSTableVie
     }
     init(audioControls providedAudioControls: AudioControls? = nil) {
         CompanionLaunchTrace.record("launcher_init_begin")
-        let wrapper = Bundle.main.url(forResource: "launch", withExtension: "json") != nil || ProcessInfo.processInfo.arguments.contains("--wrapper")
+        let wrapper = Self.isWrapperLaunch
         super.init(window: wrapper ? nil : Self.makeLauncherWindow())
         if let providedAudioControls {
             audioControls = providedAudioControls
@@ -220,12 +222,15 @@ final class LauncherController: NSWindowController, NSWindowDelegate, NSTableVie
         super.showWindow(sender)
         updateLauncherPresentation()
         companion.catalogVisibilityChanged()
+        syncPhoneMirror()
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) unavailable") }
     func button(_ title: String, _ action: Selector) -> NSButton { let button = NSButton(title: title, target: self, action: action); button.bezelStyle = .rounded; return button }
     func buildUI() {
-        launcherUI=LauncherUI(controller:self)
-        launcherUI?.build()
+        let ui = LauncherUI(controller: self)
+        launcherUI = ui
+        if !isWrapper { phoneMirror = PhoneMirrorController(toolchain: toolchain, view: ui.phoneMirrorView) }
+        ui.build()
         status.onChange={ [weak self] in self?.updateLauncherPresentation() }
         updateSessions()
     }
@@ -257,8 +262,28 @@ final class LauncherController: NSWindowController, NSWindowDelegate, NSTableVie
     }
     func showWorkspace(_ section:DesktopWorkspaceSection) {showWindow(nil);launcherUI?.show(section);window?.makeKeyAndOrderFront(nil);NSApp.activate(ignoringOtherApps:true)}
     @objc func showDeviceSettings() {showWorkspace(.deviceSettings)}
-    func windowWillClose(_ notification:Notification) {launcherUI?.hostWindowClosed()}
-    func windowDidDeminiaturize(_ notification:Notification) {updateLauncherPresentation();companion.catalogVisibilityChanged()}
+    func windowWillClose(_ notification: Notification) {
+        phoneMirror?.suspend()
+        launcherUI?.hostWindowClosed()
+    }
+    func windowWillMiniaturize(_ notification: Notification) { phoneMirror?.suspend() }
+    func windowDidMiniaturize(_ notification: Notification) { phoneMirror?.suspend() }
+    func windowDidDeminiaturize(_ notification:Notification) {updateLauncherPresentation();companion.catalogVisibilityChanged();syncPhoneMirror()}
+    func windowDidResignKey(_ notification: Notification) { launcherUI?.phoneMirrorView.video.endEmbeddedInteraction() }
+    func syncPhoneMirror(poll: Bool = false) {
+        guard let phoneMirror else { return }
+        let device = selectedDevice
+        let serial = device?.serial
+        let separateMirror = [sessions.values, retiring.values].joined().contains {
+            $0.descriptor.configuration.mirrorDeviceScreen && $0.descriptor.device.serial == serial
+        }
+        phoneMirror.update(
+            device: device, ready: serial.map(readySerials.contains) ?? false,
+            visible: !quitting && launcherUI?.currentSection == .phoneScreen
+                && window?.isVisible == true && window?.isMiniaturized == false && !NSApp.isHidden,
+            separateWindowOwnsScreen: separateMirror, reconnect: reconnect.state == .on, poll: poll
+        )
+    }
     func numberOfRows(in tableView: NSTableView) -> Int { filtered.count }
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
         guard filtered.indices.contains(row) else {return nil}
@@ -350,7 +375,6 @@ final class LauncherController: NSWindowController, NSWindowDelegate, NSTableVie
             onboardingButton.isEnabled=sharedPreferences.bulkWrapperOnboardingEnabled && !onboardingPending && !onboarding.isRunning && managedNameRepair?.isRunning != true
             if !sharedPreferences.bulkWrapperOnboardingEnabled && onboarding.isRunning { onboarding.cancel() }
         }
-        let selected = selectedDevice?.serial
         refreshTask = Task {
             defer { refreshing = false; refreshTask = nil;updateLauncherPresentation() }
             do {
@@ -371,6 +395,7 @@ final class LauncherController: NSWindowController, NSWindowDelegate, NSTableVie
                     }
                 }
                 let changed = found != devices
+                let selected = selectedDevice?.serial
                 devices = found
                 if launcherUIReady && (changed || devicePicker.numberOfItems == 0 || wirelessSelection != nil) {
                     let requested = wirelessSelection
@@ -381,6 +406,8 @@ final class LauncherController: NSWindowController, NSWindowDelegate, NSTableVie
                     else if let index = DeviceSelection.index(in: devices, currentSerial: selected, preferredSerial: preferredSerial) { devicePicker.selectItem(at: index) }
                     else { devicePicker.selectItem(at: -1) }
                 }
+                readySerials.formIntersection(connected)
+                syncPhoneMirror()
                 discardStaleIconRequests()
                 var probeSerials = Set(sessions.values.filter { sessionStates[$0.descriptor.id] == "disconnected" }.map { $0.descriptor.device.serial })
                 if let serial = selectedDevice?.serial { probeSerials.insert(serial) }
@@ -390,7 +417,11 @@ final class LauncherController: NSWindowController, NSWindowDelegate, NSTableVie
                 for device in found where probeSerials.contains(device.serial) && device.state == "device" {
                     if await DeviceReadiness.isReady(device: device, toolchain: toolchain) { ready.insert(device.serial) }
                 }
+                // A picker change can independently establish readiness for a
+                // device that wasn't included when this poll began probing.
+                ready.formUnion(readySerials.subtracting(probeSerials).intersection(connected))
                 readySerials = ready
+                syncPhoneMirror(poll: true)
                 quickAccess.observe(devices: found, ready: ready)
                 companion.catalogVisibilityChanged()
                 pollAudioControls()
@@ -427,6 +458,7 @@ final class LauncherController: NSWindowController, NSWindowDelegate, NSTableVie
         }
     }
     @objc func deviceChanged() {
+        syncPhoneMirror()
         deviceSelectionTask?.cancel();pollPhoneDisplayControls();pollAudioControls();discardStaleIconRequests()
         appsDeviceSerial=nil;appsLoadToken=UUID();loadingAppsSerial=nil;appsError=nil;applications=[];filterApps()
         companion.catalogVisibilityChanged()
@@ -448,13 +480,14 @@ final class LauncherController: NSWindowController, NSWindowDelegate, NSTableVie
         let ready=readinessChecked ? readySerials.contains(device.serial) : await DeviceReadiness.isReady(device:device,toolchain:toolchain)
         guard selectedDevice?.serial==device.serial,appsLoadToken==token,!quitting,!Task.isCancelled else {return}
         if ready {readySerials.insert(device.serial)} else {readySerials.remove(device.serial)}
+        syncPhoneMirror()
         guard ready else {applications=[];appsDeviceSerial=nil;filterApps();status.stringValue="Waiting for Android to finish booting on \(device.model)…";return}
         status.stringValue="Reading apps from \(device.model)…"
         do {
             let found=try await discovery.applications(device:device)
             guard selectedDevice?.serial==device.serial,appsLoadToken==token,!quitting,!Task.isCancelled else {return}
             applications=found;appsDeviceSerial=device.serial;filterApps()
-            status.stringValue="\(applications.count) apps ready. Double-click an app to open it."
+            status.stringValue="\(applications.count) apps available in Apps."
         } catch {
             guard selectedDevice?.serial==device.serial,appsLoadToken==token,!quitting,!Task.isCancelled else {return}
             appsError=(device.serial,error.localizedDescription);applications=[];appsDeviceSerial=nil;filterApps();status.stringValue=error.localizedDescription
@@ -506,6 +539,7 @@ final class LauncherController: NSWindowController, NSWindowDelegate, NSTableVie
         let descriptor = SessionDescriptor(device: device, application: app, configuration: initialConfiguration)
         let session = BridgeSession(descriptor: descriptor, toolchain: toolchain)
         sessions[descriptor.id] = session; sessionStates[descriptor.id] = "starting"
+        if configuration.mirrorDeviceScreen { syncPhoneMirror() }
         reconnectRetries[descriptor.id] = recoveryBudget
         if let restoring {pending.removeAll {$0.id==restoring}}
         // Transfer an existing native window only after admission. Closing that
@@ -567,6 +601,7 @@ final class LauncherController: NSWindowController, NSWindowDelegate, NSTableVie
             self.updateSessions()
         }
         updateSessions(); save()
+        if configuration.mirrorDeviceScreen { await phoneMirror?.waitForDrain() }
         do { try await session.start(); status.stringValue = "\(app.name) is running with \(configuration.backend == .native ? "native AppKit" : "scrcpy")." }
         catch { if sessions[descriptor.id] != nil, sessionStates[descriptor.id] != "disconnected" { sessionStates[descriptor.id] = "failed"; if session.state != .failed || sessionErrors[descriptor.id] == nil { presentFailure(session, message: error.localizedDescription) }; updateSessions() } }
         return session
@@ -691,7 +726,11 @@ final class LauncherController: NSWindowController, NSWindowDelegate, NSTableVie
         if let host = hosts.removeValue(forKey: id) { host.onClose = nil; host.close() }
         if let session {
             session.stop(reason: reason); retiring[id] = session
-            Task { [weak self] in await session.stopAndWait(); self?.retiring.removeValue(forKey: id) }
+            Task { [weak self] in
+                await session.stopAndWait()
+                self?.retiring.removeValue(forKey: id)
+                if session.descriptor.configuration.mirrorDeviceScreen { self?.syncPhoneMirror() }
+            }
         }
         sessionStates.removeValue(forKey: id); updateSessions();pollAudioControls(); if !quitting { save() }
         if isWrapper && sessions.isEmpty && !quitting { scheduleWrapperTermination() }
@@ -822,6 +861,7 @@ final class LauncherController: NSWindowController, NSWindowDelegate, NSTableVie
     }
     func shutdownAndWait() async {
         quitting = true
+        phoneMirror?.suspend()
         quickAccess.stop()
         wirelessReconnectTask?.cancel()
         appLaunchTask?.cancel(); appSessionTimer?.invalidate(); appSessionPollTask?.cancel()
@@ -857,6 +897,7 @@ final class LauncherController: NSWindowController, NSWindowDelegate, NSTableVie
         for task in Array(deviceSelectionTasks.values) {await task.value}
         deviceSelectionTasks.removeAll();deviceSelectionTask=nil
         if let task = restoreTask {await task.value}
+        await phoneMirror?.stopAndWait()
         let owned = Array(sessions.values) + Array(retiring.values)
         for session in owned { session.stop(reason: "application_quit") }
         for session in owned { await session.stopAndWait() }

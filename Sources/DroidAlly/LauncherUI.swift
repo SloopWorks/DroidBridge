@@ -16,12 +16,17 @@ import DroidAllyStreaming
     let empty=NSStackView(), emptyTitle=NSTextField(labelWithString:""),emptyDetail=NSTextField(wrappingLabelWithString:"")
     let emptyAction=NSButton(title:"Refresh Devices",target:nil,action:nil)
     let root=LauncherBackground()
+    let phoneMirrorView = PhoneMirrorView()
     let appLaunchSpinner = NSProgressIndicator()
     let appLaunchLabel = NSTextField(wrappingLabelWithString: "")
     let appLaunchCancel = NSButton(title: "Cancel", target: nil, action: nil)
     let appLaunchDismiss = NSButton(title: "Dismiss", target: nil, action: nil)
     let appLaunchBanner = NSStackView()
-    init(controller:LauncherController) {self.controller=controller;super.init()}
+    init(controller:LauncherController) {
+        self.controller=controller
+        sidebarSections = DesktopWorkspaceSection.primary.filter { $0 != .phoneScreen || !controller.isWrapper }
+        super.init()
+    }
     static func label(_ text:String,size:CGFloat=12,weight:NSFont.Weight = .regular,secondary:Bool=false)->NSTextField {
         let label=NSTextField(wrappingLabelWithString:text);label.font = .systemFont(ofSize:size,weight:weight)
         label.textColor=secondary ? .secondaryLabelColor : .labelColor
@@ -68,8 +73,8 @@ import DroidAllyStreaming
     private var selectingNavigation = false
     private var presentedFavorites = Set<String>()
     private var localSessionsHeight: NSLayoutConstraint?
-    private(set) var currentSection: DesktopWorkspaceSection = .apps
-    private let sidebarSections = DesktopWorkspaceSection.primary
+    private(set) var currentSection: DesktopWorkspaceSection = .phoneScreen
+    private let sidebarSections: [DesktopWorkspaceSection]
 
     func build() {
         guard let c=controller,let window=c.window else {return}
@@ -106,7 +111,7 @@ import DroidAllyStreaming
         let sidebar=NSViewController();let sidebarBackground=NSVisualEffectView();sidebarBackground.material = .sidebar;sidebarBackground.blendingMode = .behindWindow;sidebarBackground.state = .followsWindowActiveState;sidebar.view=sidebarBackground
         navigationTable.addTableColumn(NSTableColumn(identifier:.init("section")));navigationTable.headerView=nil;navigationTable.style = .sourceList;navigationTable.rowHeight=36;navigationTable.delegate=self;navigationTable.dataSource=self;navigationTable.setAccessibilityLabel("Workspace sections")
         navigationTable.target=self;navigationTable.action=#selector(selectNavigationRow)
-        sidebarScroll.documentView=navigationTable;sidebarScroll.hasVerticalScroller=true;sidebarScroll.drawsBackground=false;sidebarScroll.borderType = .noBorder
+        sidebarScroll.documentView=navigationTable;sidebarScroll.hasVerticalScroller=true;sidebarScroll.autohidesScrollers=true;sidebarScroll.drawsBackground=false;sidebarScroll.borderType = .noBorder
         let settings=ClosureButton(title:"Settings…") { [weak c] in c?.showLauncherSettings() };settings.image=NSImage(systemSymbolName:"gearshape",accessibilityDescription:nil);settings.imagePosition = .imageLeading
         let sidebarStack=Self.column([sidebarScroll,settings],spacing:12);Self.pin(sidebarStack,in:sidebarBackground,inset:12)
         let detail=NSViewController();detail.view=root
@@ -129,6 +134,12 @@ import DroidAllyStreaming
         for view in [appLaunchSpinner,appLaunchLabel,appLaunchCancel,appLaunchDismiss] {appLaunchBanner.addArrangedSubview(view)}
         appLaunchLabel.setContentHuggingPriority(.defaultLow,for:.horizontal)
         let body=Self.column([sharedContext,appLaunchBanner,detailHost,footer],spacing:10);Self.pin(body,in:root,inset:20)
+        phoneMirrorView.onBrowseApps = { [weak c] in c?.showWorkspace(.apps) }
+        phoneMirrorView.onConnect = { [weak c] in c?.showWorkspace(.devices) }
+        phoneMirrorView.video.onLeaveEmbeddedFocus = { [weak self] in
+            guard let self, let window = self.controller?.window else { return }
+            if !window.makeFirstResponder(self.navigationTable) { window.makeFirstResponder(nil) }
+        }
         detailHost.setContentHuggingPriority(.defaultLow,for:.vertical);detailHost.heightAnchor.constraint(greaterThanOrEqualToConstant:300).isActive=true
         let sideItem=NSSplitViewItem(sidebarWithViewController:sidebar);sideItem.minimumThickness=190;sideItem.maximumThickness=250;sideItem.canCollapse=true
         splitController.addSplitViewItem(sideItem);splitController.addSplitViewItem(NSSplitViewItem(viewController:detail))
@@ -179,29 +190,35 @@ import DroidAllyStreaming
         let localHeight=sessionsScroll.heightAnchor.constraint(equalToConstant:60);localHeight.priority = .defaultHigh;localHeight.isActive=true;localSessionsHeight=localHeight
         let sessionsBody=Self.column([sessionHeader,Self.label("App windows for the selected device",secondary:true),sessionsScroll,Self.label("Independent Android app launchers",size:15,weight:.semibold),independentSessionsHost],spacing:10)
         independentSessionsHost.heightAnchor.constraint(greaterThanOrEqualToConstant:180).isActive=true;Self.pin(sessionsBody,in:sessionsPage)
-        navigationTable.reloadData();navigationTable.selectRowIndexes(IndexSet(integer:0),byExtendingSelection:false)
-        show(.apps)
+        navigationTable.reloadData()
+        show(c.isWrapper ? .apps : .phoneScreen)
         refresh()
     }
     func show(_ section:DesktopWorkspaceSection) {
-        guard let c=controller else {return}
+        guard let c=controller, section != .phoneScreen || !c.isWrapper else {return}
+        guard section != currentSection || detailHost.subviews.isEmpty else {return}
+        if currentSection == .phoneScreen { c.phoneMirror?.suspend() }
         currentSection=section
         let selected=sidebarSections.firstIndex(of:section == .deviceSettings ? .devices : section)
         if let selected,navigationTable.selectedRow != selected {selectingNavigation=true;navigationTable.selectRowIndexes(IndexSet(integer:selected),byExtendingSelection:false);selectingNavigation=false}
         else if selected == nil {selectingNavigation=true;navigationTable.deselectAll(nil);selectingNavigation=false}
         detailHost.subviews.forEach {$0.removeFromSuperview()}
         switch section {
+        case .phoneScreen: Self.pin(phoneMirrorView,in:detailHost)
         case .apps: Self.pin(appsPage,in:detailHost)
         case .sessions:
             let panel=prepareCompanion();let view=panel.embeddedView(for:.sessions);view.removeFromSuperview();Self.pin(view,in:independentSessionsHost);Self.pin(sessionsPage,in:detailHost)
         default:
-            let panel=prepareCompanion();let view=panel.embeddedView(for:section.companionPage);view.removeFromSuperview();Self.pin(view,in:detailHost)
+            if let page=section.companionPage {
+                let panel=prepareCompanion();let view=panel.embeddedView(for:page);view.removeFromSuperview();Self.pin(view,in:detailHost)
+            }
         }
         c.window?.title=section.title
         updateEmbeddedContext()
         if section == .apps {c.window?.makeFirstResponder(c.search)}
         else {c.window?.makeFirstResponder(navigationTable)}
         c.companion.catalogVisibilityChanged()
+        c.syncPhoneMirror()
     }
     private func prepareCompanion()->CompanionWindowController {
         let panel=controller!.companion.ensureEmbeddedController()

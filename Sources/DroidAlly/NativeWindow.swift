@@ -6,7 +6,29 @@ import DroidAllyStreaming
 /// A video view with one aspect-fit transform shared by drawing and all pointer events.
 @MainActor
 final class AndroidVideoView: NSView {
-    var frameImage: CGImage? { didSet { updateLoading(); needsDisplay = true } }
+    var frameImage: CGImage? {
+        didSet {
+            if isEmbedded && (oldValue?.width != frameImage?.width || oldValue?.height != frameImage?.height) {
+                endEmbeddedTouch()
+                noteFocusRingMaskChanged()
+            }
+            updateLoading()
+            needsDisplay = true
+        }
+    }
+    var isEmbedded = false {
+        didSet {
+            if isEmbedded {
+                focusRingType = .exterior
+                setAccessibilityLabel("Android phone screen")
+                setAccessibilityHelp("Click to control Android. Press Tab to return to DroidAlly controls.")
+            }
+            updateLoading()
+        }
+    }
+    private var embeddedTouch: (Int, Int, Int, Int)?
+    private var embeddedKeys = Set<UInt32>()
+    var onLeaveEmbeddedFocus: (() -> Void)?
     var applicationName = "Android app" { didSet {updateLoading()} }
     var applicationIcon: NSImage?
     let progress = NSProgressIndicator()
@@ -42,14 +64,18 @@ final class AndroidVideoView: NSView {
         retryButton.frame = revealVideoButton.frame
     }
     func updateLoading() {
+        if isEmbedded {
+            progress.stopAnimation(nil)
+            return
+        }
         if frameImage == nil && statusMessage == nil { progress.startAnimation(nil) }
         else { progress.stopAnimation(nil) }
         setAccessibilityLabel(statusMessage ?? (frameImage == nil ? "Loading \(applicationName)" : applicationName))
     }
     var loadingMessage = "Connecting to Android…" { didSet { updateLoading();needsDisplay = true } }
     var input: ((AndroidInputEvent) -> Void)?
-    override var acceptsFirstResponder: Bool { true }
-    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override var acceptsFirstResponder: Bool { !isEmbedded || acceptsAndroidInput }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { !isEmbedded }
     override var isFlipped: Bool { true }
     var statusMessage: String? { didSet { updateLoading(); needsDisplay = true } }
     var acceptsAndroidInput: Bool {frameImage != nil && statusMessage == nil}
@@ -60,6 +86,7 @@ final class AndroidVideoView: NSView {
     }
     override func draw(_ dirtyRect: NSRect) {
         guard let frameImage, statusMessage == nil else {
+            if isEmbedded { return }
             NSColor.windowBackgroundColor.setFill(); bounds.fill()
             let compact=bounds.height<360
             let extent:CGFloat=compact ? 48 : 96
@@ -72,8 +99,35 @@ final class AndroidVideoView: NSView {
             ((statusMessage ?? loadingMessage) as NSString).draw(in: NSRect(x: 24, y: messageY, width: max(0,bounds.width - 48), height: messageHeight), withAttributes: [.foregroundColor: NSColor.secondaryLabelColor, .font: NSFont.systemFont(ofSize: compact ? 11 : 13), .paragraphStyle: paragraph])
             return
         }
-        NSColor.black.setFill(); bounds.fill()
-        NSImage(cgImage: frameImage, size: NSSize(width: frameImage.width, height: frameImage.height)).draw(in: videoRect, from: .zero, operation: .copy, fraction: 1, respectFlipped: true, hints: [.interpolation: NSImageInterpolation.high])
+        let rect = videoRect
+        NSColor.black.setFill(); (isEmbedded ? rect : bounds).fill()
+        NSImage(cgImage: frameImage, size: NSSize(width: frameImage.width, height: frameImage.height)).draw(in: rect, from: .zero, operation: .copy, fraction: 1, respectFlipped: true, hints: [.interpolation: NSImageInterpolation.high])
+    }
+    override var focusRingMaskBounds: NSRect { isEmbedded && acceptsAndroidInput ? videoRect : super.focusRingMaskBounds }
+    override func drawFocusRingMask() {
+        if isEmbedded && acceptsAndroidInput { videoRect.fill() }
+        else { super.drawFocusRingMask() }
+    }
+    override func resignFirstResponder() -> Bool {
+        if isEmbedded { endEmbeddedInteraction() }
+        return super.resignFirstResponder()
+    }
+    private func endEmbeddedTouch() {
+        if let (x, y, width, height) = embeddedTouch {
+            input?(.touch(action: 1, x: x, y: y, width: width, height: height))
+        }
+        embeddedTouch = nil
+        dragging = false
+    }
+    func endEmbeddedInteraction() {
+        endEmbeddedTouch()
+        for code in embeddedKeys { key(code, action: 1) }
+        embeddedKeys.removeAll()
+    }
+    func clearEmbeddedFrame() {
+        endEmbeddedInteraction()
+        if window?.firstResponder === self { window?.makeFirstResponder(nil) }
+        frameImage = nil
     }
     func point(_ event: NSEvent, clamp: Bool = false) -> (Int, Int, Int, Int)? {
         guard let image = frameImage, statusMessage == nil else { return nil }
@@ -83,13 +137,26 @@ final class AndroidVideoView: NSView {
     }
     func touch(_ event: NSEvent, action: UInt8) {
         guard let (x,y,w,h) = point(event, clamp: action != 0) else { return }
+        if isEmbedded { embeddedTouch = action == 1 ? nil : (x, y, w, h) }
         input?(.touch(action: action, x: x, y: y, width: w, height: h))
     }
-    override func mouseDown(with event: NSEvent) { guard point(event) != nil else { return }; dragging = true; window?.makeFirstResponder(self); touch(event, action: 0) }
+    override func mouseDown(with event: NSEvent) {
+        guard point(event) != nil else { return }
+        if isEmbedded {
+            guard let window, window.isKeyWindow, window.makeFirstResponder(self) else { return }
+        } else { window?.makeFirstResponder(self) }
+        dragging = true
+        touch(event, action: 0)
+    }
     override func mouseDragged(with event: NSEvent) { if dragging { touch(event, action: 2) } }
     override func mouseUp(with event: NSEvent) { if dragging { touch(event, action: 1); dragging = false } }
-    override func rightMouseDown(with event: NSEvent) { if acceptsAndroidInput {input?(.back)} }
+    override func rightMouseDown(with event: NSEvent) {
+        guard acceptsAndroidInput else { return }
+        if isEmbedded, window?.isKeyWindow != true || point(event) == nil { return }
+        input?(.back)
+    }
     override func scrollWheel(with event: NSEvent) {
+        if isEmbedded, window?.isKeyWindow != true { return }
         guard let (x,y,w,h) = point(event) else { return }
         input?(.scroll(x: x, y: y, width: w, height: h, horizontal: Double(event.scrollingDeltaX) / 30, vertical: Double(event.scrollingDeltaY) / 30))
     }
@@ -114,6 +181,12 @@ final class AndroidVideoView: NSView {
     func key(_ code: UInt32, action: UInt8 = 0, meta: UInt32 = 0) { guard acceptsAndroidInput else {return};input?(.key(action: action, keycode: code, metastate: meta)) }
     override func keyDown(with event: NSEvent) {
         guard acceptsAndroidInput else {return}
+        if isEmbedded, event.keyCode == 48 {
+            if event.modifierFlags.contains(.shift) { window?.selectPreviousKeyView(self) }
+            else { window?.selectNextKeyView(self) }
+            if window?.firstResponder === self { onLeaveEmbeddedFocus?() }
+            return
+        }
         if event.modifierFlags.contains(.command) {
             switch event.charactersIgnoringModifiers?.lowercased() {
             case "v": if let text = NSPasteboard.general.string(forType: .string) { input?(.clipboard(text, paste: true)) }
@@ -122,10 +195,15 @@ final class AndroidVideoView: NSView {
             case "x": key(52, meta: 0x1000); key(52, action: 1, meta: 0x1000)
             default: super.keyDown(with: event)
             }
-        } else if let code = androidKey(event) { key(code, meta: event.modifierFlags.contains(.shift) ? 1 : 0) }
+        } else if let code = androidKey(event) {
+            if isEmbedded { embeddedKeys.insert(code) }
+            key(code, meta: event.modifierFlags.contains(.shift) ? 1 : 0)
+        }
         else if let chars = event.characters, !chars.isEmpty { input?(.text(chars)) }
     }
-    override func keyUp(with event: NSEvent) { if let code = androidKey(event) { key(code, action: 1) } }
+    override func keyUp(with event: NSEvent) {
+        if let code = androidKey(event), !isEmbedded || embeddedKeys.remove(code) != nil { key(code, action: 1) }
+    }
     @objc func copy(_ sender: Any?) { key(31, meta: 0x1000); key(31, action: 1, meta: 0x1000) }
     @objc func cut(_ sender: Any?) { key(52, meta: 0x1000); key(52, action: 1, meta: 0x1000) }
     @objc func paste(_ sender: Any?) { guard acceptsAndroidInput else {return};if let text = NSPasteboard.general.string(forType: .string) { input?(.clipboard(text, paste: true)) } }

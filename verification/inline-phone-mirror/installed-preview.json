@@ -1,0 +1,17 @@
+{
+  "bundle": "/Users/patrick/Applications/DroidAlly Inline Mirror Preview/DroidAlly.app",
+  "device": "emulator-5580",
+  "decoder_event": {
+    "backend": "native",
+    "details": {},
+    "device": "emulator-5580",
+    "event": "inline_phone_screen_presented",
+    "package": "com.sloopworks.droidally.screen",
+    "session": "3EF6192F-EC2A-4AA5-897D-0A56C9ED79DA",
+    "timestamp": "2026-12-03T18:07:10Z"
+  },
+  "foreground": true,
+  "pid": 2543,
+  "window": 20332,
+  "screenshot": "installed-phone-screen.png"
+}

@@ -1,0 +1,15 @@
++zsh:1> sdk_adb=/Users/patrick/Library/Android/sdk/platform-tools/adb 
++zsh:1> owned_avd=+zsh:1> /Users/patrick/Library/Android/sdk/platform-tools/adb -s emulator-5580 emu avd name
++zsh:1> owned_avd=+zsh:1> sed -n 1p
++zsh:1> owned_avd=+zsh:1> tr -d '\r'
++zsh:1> owned_avd=DroidBridge_API35 
++zsh:1> test DroidBridge_API35 '=' DroidBridge_API35
++zsh:1> /Users/patrick/Library/Android/sdk/platform-tools/adb -s emulator-5580 shell am start -S -W --display 0 -n dev.droidally.testapp126/.MainActivity
+Stopping: dev.droidally.testapp126
+Starting: Intent { cmp=dev.droidally.testapp126/.MainActivity }
+Status: ok
+LaunchState: COLD
+Activity: dev.droidally.testapp126/.MainActivity
+TotalTime: 252
+WaitTime: 254
+Complete

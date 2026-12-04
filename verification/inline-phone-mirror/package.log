@@ -1,0 +1,500 @@
++zsh:1> env 'DROIDALLY_SIGNING_MODE=adhoc' 'DROIDALLY_COMPANION_APK=/Users/patrick/workspace/DroidAlly/AndroidCompanion/app/build/outputs/apk/release/app-release.apk' 'ADB_PATH=/Users/patrick/workspace/DroidAlly/.build/adb-runtime/adb' scripts/package.sh
+Package Python: /Library/Frameworks/Python.framework/Versions/3.14/bin/python3 3.14.5
+Cloning into '/Users/patrick/workspace/DroidAlly-Inline-Mirror/Vendor/scrcpy'...
+warning: refs/tags/v5.0.1 a0c27ff382c411af1301dcc1cd8205c9aeb81996 is not a commit!
+Note: switching to 'a60891aea193d92e7e5c3942700eca63f9d19a5f'.
+
+You are in 'detached HEAD' state. You can look around, make experimental
+changes and commit them, and you can discard any commits you make in this
+state without impacting any branches by switching back to a branch.
+
+If you want to create a new branch to retain commits you create, you may
+do so (now or later) by using -c with the switch command. Example:
+
+  git switch -c <new-branch-name>
+
+Or undo this operation with:
+
+  git switch -
+
+Turn off this advice by setting config variable advice.detachedHead to false
+
+patching file 'app/src/audio_player.c'
+patching file 'app/src/scrcpy.c'
+patching file 'app/src/adb/adb_tunnel.c'
+patching file 'app/src/adb/adb.c'
+patching file 'app/src/server.c'
+The Meson build system
+Version: 1.12.1
+Source dir: /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/audio-client/source
+Build dir: /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/audio-client/build
+Build type: native build
+Project name: scrcpy
+Project version: 5.0.1
+C compiler for the host machine: cc (clang 17.0.0 "Apple clang version 17.0.0 (clang-1700.6.3.2)")
+C linker for the host machine: cc ld64 1230.1
+Host machine cpu family: aarch64
+Host machine cpu: aarch64
+Found pkg-config: YES (/opt/homebrew/bin/pkg-config) 3.0.9
+Run-time dependency libavformat found: YES 63.1.102
+Run-time dependency libavcodec found: YES 63.1.102
+Run-time dependency libavutil found: YES 61.1.102
+Run-time dependency libswresample found: YES 7.1.102
+Run-time dependency sdl3 found: YES 3.4.18
+Checking for function "strdup" : YES 
+Checking for function "asprintf" : YES 
+Checking for function "vasprintf" : YES 
+Checking for function "nrand48" : YES 
+Checking for function "jrand48" : YES 
+Checking for function "reallocarray" : NO 
+Header "sys/socket.h" has symbol "SOCK_CLOEXEC" : NO 
+Configuring config.h using configuration
+Build targets in project: 1
+
+scrcpy 5.0.1
+
+  User defined options
+    buildtype     : release
+    compile_server: false
+    usb           : false
+
+Found ninja-1.13.2 at /opt/homebrew/bin/ninja
+ninja: Entering directory `/Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/audio-client/build'
+[1/75] Compiling C object app/scrcpy.p/src_clock.c.o
+[2/75] Compiling C object app/scrcpy.p/src_disconnect.c.o
+[3/75] Compiling C object app/scrcpy.p/src_adb_adb_device.c.o
+[4/75] Compiling C object app/scrcpy.p/src_adb_adb_tunnel.c.o
+[5/75] Compiling C object app/scrcpy.p/src_compat.c.o
+[6/75] Compiling C object app/scrcpy.p/src_device_msg.c.o
+[7/75] Compiling C object app/scrcpy.p/src_controller.c.o
+[8/75] Compiling C object app/scrcpy.p/src_audio_player.c.o
+[9/75] Compiling C object app/scrcpy.p/src_control_msg.c.o
+[10/75] Compiling C object app/scrcpy.p/src_adb_adb.c.o
+[11/75] Compiling C object app/scrcpy.p/src_audio_regulator.c.o
+[12/75] Compiling C object app/scrcpy.p/src_demuxer.c.o
+[13/75] Compiling C object app/scrcpy.p/src_main.c.o
+[14/75] Compiling C object app/scrcpy.p/src_adb_adb_parser.c.o
+[15/75] Compiling C object app/scrcpy.p/src_decoder.c.o
+[16/75] Compiling C object app/scrcpy.p/src_events.c.o
+[17/75] Compiling C object app/scrcpy.p/src_fps_counter.c.o
+[18/75] Compiling C object app/scrcpy.p/src_file_pusher.c.o
+[19/75] Compiling C object app/scrcpy.p/src_frame_buffer.c.o
+[20/75] Compiling C object app/scrcpy.p/src_hwdec.c.o
+[21/75] Compiling C object app/scrcpy.p/src_options.c.o
+[22/75] Compiling C object app/scrcpy.p/src_packet_merger.c.o
+[23/75] Compiling C object app/scrcpy.p/src_mouse_capture.c.o
+[24/75] Compiling C object app/scrcpy.p/src_icon.c.o
+[25/75] Compiling C object app/scrcpy.p/src_egl.c.o
+[26/75] Compiling C object app/scrcpy.p/src_keyboard_sdk.c.o
+[27/75] Compiling C object app/scrcpy.p/src_mouse_sdk.c.o
+[28/75] Compiling C object app/scrcpy.p/src_opengl.c.o
+[29/75] Compiling C object app/scrcpy.p/src_receiver.c.o
+[30/75] Compiling C object app/scrcpy.p/src_sdl_hints.c.o
+[31/75] Compiling C object app/scrcpy.p/src_version.c.o
+[32/75] Compiling C object app/scrcpy.p/src_hid_hid_gamepad.c.o
+[33/75] Compiling C object app/scrcpy.p/src_hid_hid_keyboard.c.o
+[34/75] Compiling C object app/scrcpy.p/src_video_regulator.c.o
+[35/75] Compiling C object app/scrcpy.p/src_hid_hid_mouse.c.o
+[36/75] Compiling C object app/scrcpy.p/src_cli.c.o
+[37/75] Compiling C object app/scrcpy.p/src_texture.c.o
+[38/75] Compiling C object app/scrcpy.p/src_server.c.o
+../source/app/src/server.c:616:75: warning: '_Static_assert' with no message is a C23 extension [-Wc23-extensions]
+  616 |     static_assert(sizeof(info->device_name) == SC_DEVICE_NAME_FIELD_LENGTH);
+      |                                                                           ^
+      |                                                                           , ""
+1 warning generated.
+[39/75] Compiling C object app/scrcpy.p/src_interop_interop.c.o
+[40/75] Compiling C object app/scrcpy.p/src_recorder.c.o
+[41/75] Compiling C object app/scrcpy.p/src_input_manager.c.o
+[42/75] Compiling C object app/scrcpy.p/src_screen.c.o
+[43/75] Compiling C object app/scrcpy.p/src_trait_packet_source.c.o
+[44/75] Compiling C object app/scrcpy.p/src_trait_frame_source.c.o
+[45/75] Compiling C object app/scrcpy.p/src_interop_interop_software.c.o
+[46/75] Compiling C object app/scrcpy.p/src_util_acksync.c.o
+[47/75] Compiling C object app/scrcpy.p/src_util_average.c.o
+[48/75] Compiling C object app/scrcpy.p/src_util_audiobuf.c.o
+[49/75] Compiling C object app/scrcpy.p/src_uhid_keyboard_uhid.c.o
+[50/75] Compiling C object app/scrcpy.p/src_uhid_mouse_uhid.c.o
+[51/75] Compiling C object app/scrcpy.p/src_uhid_gamepad_uhid.c.o
+[52/75] Compiling C object app/scrcpy.p/src_util_env.c.o
+[53/75] Compiling C object app/scrcpy.p/src_util_intmap.c.o
+[54/75] Compiling C object app/scrcpy.p/src_uhid_uhid_output.c.o
+[55/75] Compiling C object app/scrcpy.p/src_util_file.c.o
+[56/75] Compiling C object app/scrcpy.p/src_scrcpy.c.o
+[57/75] Compiling C object app/scrcpy.p/src_util_intr.c.o
+[58/75] Compiling C object app/scrcpy.p/src_util_memory.c.o
+[59/75] Compiling C object app/scrcpy.p/src_util_process_intr.c.o
+[60/75] Compiling C object app/scrcpy.p/src_util_log.c.o
+[61/75] Compiling C object app/scrcpy.p/src_util_process.c.o
+[62/75] Compiling C object app/scrcpy.p/src_util_net_intr.c.o
+[63/75] Compiling C object app/scrcpy.p/src_util_rand.c.o
+[64/75] Compiling C object app/scrcpy.p/src_util_net.c.o
+[65/75] Compiling C object app/scrcpy.p/src_util_thread.c.o
+[66/75] Compiling C object app/scrcpy.p/src_util_term.c.o
+[67/75] Compiling C object app/scrcpy.p/src_util_tick.c.o
+[68/75] Compiling C object app/scrcpy.p/src_util_timeout.c.o
+[69/75] Compiling C object app/scrcpy.p/src_util_sdl.c.o
+[70/75] Compiling C object app/scrcpy.p/src_util_strbuf.c.o
+[71/75] Compiling C object app/scrcpy.p/src_util_str.c.o
+[72/75] Compiling C object app/scrcpy.p/src_sys_unix_process.c.o
+[73/75] Compiling C object app/scrcpy.p/src_sys_unix_file.c.o
+[74/75] Compiling C object app/scrcpy.p/src_interop_interop_videotoolbox.c.o
+[75/75] Linking target app/scrcpy
+INFO: autodetecting backend as ninja
+INFO: calculating backend command to run: /opt/homebrew/bin/ninja -C /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/audio-client/build
+scrcpy 5.0.1 <https://github.com/Genymobile/scrcpy>
+
+Dependencies (compiled / linked):
+ - SDL: 3.4.18 / 3.4.18
+ - libavcodec: 63.1.102 / 63.1.102
+ - libavformat: 63.1.102 / 63.1.102
+ - libavutil: 61.1.102 / 61.1.102
+Pinned source a60891aea193d92e7e5c3942700eca63f9d19a5f; audio readiness patch 992a7eb323547f1d77b87ed8e6b9c638826a4e026b2ec397ebb66a86a8a1759e
+Another instance of SwiftPM (PID: 84261) is already running using '/Users/patrick/workspace/DroidAlly-Inline-Mirror/.build', waiting until that process has finished execution...Building for production...
+[0/16] Write sources
+[6/16] Write swift-version--58304C5D6DBC2206.txt
+[7/18] Compiling DroidAllySupervisor main.c
+[8/18] Write Objects.LinkFileList
+[9/18] Linking DroidAllySupervisor
+[11/18] Compiling AnonymousUsage UsageMeter.swift
+[12/18] Compiling DroidAllyCore ADBPortableRuntime.swift
+/Users/patrick/workspace/DroidAlly-Inline-Mirror/Sources/DroidAllyCore/CompanionCredentialStore.swift:27:46: warning: 'SecKeychainSetUserInteractionAllowed' was deprecated in macOS 10.10: SecKeychain is deprecated [#DeprecatedDeclaration]
+25 |     // This public legacy API denies interaction for this broker process without
+26 |     // widening any item's ACL. Refuse work if that policy cannot be established.
+27 |     private static let noInteractionStatus = SecKeychainSetUserInteractionAllowed(false)
+   |                                              `- warning: 'SecKeychainSetUserInteractionAllowed' was deprecated in macOS 10.10: SecKeychain is deprecated [#DeprecatedDeclaration]
+28 |     private static var service: String { "com.sloopworks.droidally.companion.v1" + (CompanionQAScope.current?.keychainServiceSuffix ?? "") }
+29 |     private static func query(_ deviceID: String) throws -> [String: Any] {
+
+/Users/patrick/workspace/DroidAlly-Inline-Mirror/Sources/DroidAllyCore/CompanionPendingCredentialStore.swift:13:44: warning: 'SecKeychainSetUserInteractionAllowed' was deprecated in macOS 10.10: SecKeychain is deprecated [#DeprecatedDeclaration]
+11 |         public init(record: CompanionCredentialRecord, expires: Date) { self.record = record; self.expires = expires }
+12 |     }
+13 |     private static let interactionStatus = SecKeychainSetUserInteractionAllowed(false)
+   |                                            `- warning: 'SecKeychainSetUserInteractionAllowed' was deprecated in macOS 10.10: SecKeychain is deprecated [#DeprecatedDeclaration]
+14 |     private static var service: String { "com.sloopworks.droidally.companion.pending.v1" + (CompanionQAScope.current?.keychainServiceSuffix ?? "") }
+15 |     private static func query(_ id: UUID) throws -> [String: Any] {
+
+[#DeprecatedDeclaration]: <https://docs.swift.org/compiler/documentation/diagnostics/deprecated-declaration>
+[13/21] Compiling DroidAllyCompanionBroker main.swift
+[13/21] Write Objects.LinkFileList
+[14/21] Linking DroidAllyCompanionBroker
+[16/21] Compiling DroidAllyAvailability main.swift
+[16/21] Write Objects.LinkFileList
+[17/21] Linking DroidAllyAvailability
+[19/21] Compiling DroidAllyStreaming AppDisplayWatch.swift
+[20/22] Compiling DroidAlly AppLaunch.swift
+[20/22] Write Objects.LinkFileList
+[21/22] Linking DroidAlly
+Build complete! (64.08s)
+warning: [options] bootstrap class path not set in conjunction with -source 8
+warning: [options] source value 8 is obsolete and will be removed in a future release
+warning: [options] target value 8 is obsolete and will be removed in a future release
+warning: [options] To suppress warnings about obsolete options, use -Xlint:-options.
+Note: /Users/patrick/workspace/DroidAlly-Inline-Mirror/android/icon-helper/com/sloopworks/droidally/icons/IconHelper.java uses or overrides a deprecated API.
+Note: Recompile with -Xlint:deprecation for details.
+4 warnings
+/Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/icon-helper/icon-helper.jar
+Copied exact companion APK notices.
+{"portable": true, "files": ["adb", "adb-libbrotlicommon.1.2.0.dylib", "adb-libbrotlidec.1.2.0.dylib", "adb-libbrotlienc.1.2.0.dylib", "adb-liblz4.1.10.0.dylib", "adb-libusb-1.0.0.dylib", "adb-libzstd.1.5.7.dylib"], "verified_signatures_and_load_closure": true}
+{"portable": true, "files": ["adb", "adb-libbrotlicommon.1.2.0.dylib", "adb-libbrotlidec.1.2.0.dylib", "adb-libbrotlienc.1.2.0.dylib", "adb-liblz4.1.10.0.dylib", "adb-libusb-1.0.0.dylib", "adb-libzstd.1.5.7.dylib"], "verified_signatures_and_load_closure": true}
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/droidally-runtime.KXW6vF/Runtime/bin/scrcpy
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/droidally-runtime.KXW6vF/Runtime/bin/scrcpy
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/droidally-runtime.KXW6vF/Runtime/bin/scrcpy
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/droidally-runtime.KXW6vF/Runtime/bin/scrcpy
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/droidally-runtime.KXW6vF/Runtime/bin/scrcpy
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/droidally-runtime.KXW6vF/Runtime/bin/scrcpy
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/droidally-runtime.KXW6vF/Runtime/lib/libavformat.63.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/droidally-runtime.KXW6vF/Runtime/lib/libavformat.63.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/droidally-runtime.KXW6vF/Runtime/lib/libavformat.63.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/droidally-runtime.KXW6vF/Runtime/lib/libavformat.63.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/droidally-runtime.KXW6vF/Runtime/lib/libavformat.63.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/droidally-runtime.KXW6vF/Runtime/lib/libavformat.63.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/droidally-runtime.KXW6vF/Runtime/lib/libavformat.63.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/droidally-runtime.KXW6vF/Runtime/lib/libavformat.63.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/droidally-runtime.KXW6vF/Runtime/lib/libavformat.63.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/droidally-runtime.KXW6vF/Runtime/lib/libavformat.63.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/droidally-runtime.KXW6vF/Runtime/lib/libavformat.63.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/droidally-runtime.KXW6vF/Runtime/lib/libavformat.63.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/droidally-runtime.KXW6vF/Runtime/lib/libavformat.63.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/droidally-runtime.KXW6vF/Runtime/lib/libavformat.63.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/droidally-runtime.KXW6vF/Runtime/lib/libavformat.63.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/droidally-runtime.KXW6vF/Runtime/lib/libavcodec.63.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/droidally-runtime.KXW6vF/Runtime/lib/libavcodec.63.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/droidally-runtime.KXW6vF/Runtime/lib/libavcodec.63.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/droidally-runtime.KXW6vF/Runtime/lib/libavcodec.63.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/droidally-runtime.KXW6vF/Runtime/lib/libavcodec.63.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/droidally-runtime.KXW6vF/Runtime/lib/libavcodec.63.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/droidally-runtime.KXW6vF/Runtime/lib/libavcodec.63.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/droidally-runtime.KXW6vF/Runtime/lib/libavcodec.63.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/droidally-runtime.KXW6vF/Runtime/lib/libavcodec.63.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/droidally-runtime.KXW6vF/Runtime/lib/libavcodec.63.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/droidally-runtime.KXW6vF/Runtime/lib/libavcodec.63.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/droidally-runtime.KXW6vF/Runtime/lib/libavcodec.63.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/droidally-runtime.KXW6vF/Runtime/lib/libavcodec.63.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/droidally-runtime.KXW6vF/Runtime/lib/libavcodec.63.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/droidally-runtime.KXW6vF/Runtime/lib/libavutil.61.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/droidally-runtime.KXW6vF/Runtime/lib/libavutil.61.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/droidally-runtime.KXW6vF/Runtime/lib/libavutil.61.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/droidally-runtime.KXW6vF/Runtime/lib/libavutil.61.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/droidally-runtime.KXW6vF/Runtime/lib/libswresample.7.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/droidally-runtime.KXW6vF/Runtime/lib/libswresample.7.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/droidally-runtime.KXW6vF/Runtime/lib/libswresample.7.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/droidally-runtime.KXW6vF/Runtime/lib/libswresample.7.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/droidally-runtime.KXW6vF/Runtime/lib/libswresample.7.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/droidally-runtime.KXW6vF/Runtime/lib/libSDL3.0.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/droidally-runtime.KXW6vF/Runtime/lib/libSDL3.0.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/droidally-runtime.KXW6vF/Runtime/lib/libusb-1.0.0.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/droidally-runtime.KXW6vF/Runtime/lib/libusb-1.0.0.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/droidally-runtime.KXW6vF/Runtime/lib/libssl.4.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/droidally-runtime.KXW6vF/Runtime/lib/libssl.4.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/droidally-runtime.KXW6vF/Runtime/lib/libssl.4.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/droidally-runtime.KXW6vF/Runtime/lib/libcrypto.4.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/droidally-runtime.KXW6vF/Runtime/lib/libcrypto.4.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/droidally-runtime.KXW6vF/Runtime/lib/libvpx.12.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/droidally-runtime.KXW6vF/Runtime/lib/libvpx.12.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/droidally-runtime.KXW6vF/Runtime/lib/liblzma.5.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/droidally-runtime.KXW6vF/Runtime/lib/liblzma.5.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/droidally-runtime.KXW6vF/Runtime/lib/libdav1d.7.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/droidally-runtime.KXW6vF/Runtime/lib/libdav1d.7.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/droidally-runtime.KXW6vF/Runtime/lib/libmp3lame.0.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/droidally-runtime.KXW6vF/Runtime/lib/libmp3lame.0.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/droidally-runtime.KXW6vF/Runtime/lib/libmp3lame.0.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/droidally-runtime.KXW6vF/Runtime/lib/libopus.0.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/droidally-runtime.KXW6vF/Runtime/lib/libopus.0.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/droidally-runtime.KXW6vF/Runtime/lib/libSvtAv1Enc.4.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/droidally-runtime.KXW6vF/Runtime/lib/libSvtAv1Enc.4.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/droidally-runtime.KXW6vF/Runtime/lib/libx264.165.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/droidally-runtime.KXW6vF/Runtime/lib/libx264.165.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/droidally-runtime.KXW6vF/Runtime/lib/libx265.217.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/droidally-runtime.KXW6vF/Runtime/lib/libx265.217.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/droidally-runtime.KXW6vF/Runtime/lib/libmpg123.0.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/droidally-runtime.KXW6vF/Runtime/lib/libmpg123.0.dylib
+Collected runtime notices for 16 formulae. Corresponding-source review remains required before public redistribution.
+{"portable": true, "files": ["adb", "adb-libbrotlicommon.1.2.0.dylib", "adb-libbrotlidec.1.2.0.dylib", "adb-libbrotlienc.1.2.0.dylib", "adb-liblz4.1.10.0.dylib", "adb-libusb-1.0.0.dylib", "adb-libzstd.1.5.7.dylib"], "verified_signatures_and_load_closure": true}
+PASS package checks; report /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/droidally-package.twinsi/player-libraries.json
+PASS package checks; report /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/droidally-package.twinsi/player-verification.json
+PASS package checks; report /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/droidally-package.twinsi/signature-verification.json
+created: /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/droidally-package.twinsi/DroidAlly-0.2.0-arm64.dmg
+Packaged /Users/patrick/workspace/DroidAlly-Inline-Mirror/dist/DroidAlly.app (adhoc)
++zsh:1> env 'DROIDALLY_SIGNING_MODE=adhoc' 'DROIDALLY_COMPANION_APK=/Users/patrick/workspace/DroidAlly/AndroidCompanion/app/build/outputs/apk/release/app-release.apk' 'ADB_PATH=/Users/patrick/workspace/DroidAlly/.build/adb-runtime/adb' scripts/package.sh
+Package Python: /Library/Frameworks/Python.framework/Versions/3.14/bin/python3 3.14.5
+ninja: Entering directory `/Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/audio-client/build'
+ninja: no work to do.
+INFO: autodetecting backend as ninja
+INFO: calculating backend command to run: /opt/homebrew/bin/ninja -C /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/audio-client/build
+scrcpy 5.0.1 <https://github.com/Genymobile/scrcpy>
+
+Dependencies (compiled / linked):
+ - SDL: 3.4.18 / 3.4.18
+ - libavcodec: 63.1.102 / 63.1.102
+ - libavformat: 63.1.102 / 63.1.102
+ - libavutil: 61.1.102 / 61.1.102
+Pinned source a60891aea193d92e7e5c3942700eca63f9d19a5f; audio readiness patch 992a7eb323547f1d77b87ed8e6b9c638826a4e026b2ec397ebb66a86a8a1759e
+[0/1] Planning build
+Building for production...
+[0/5] Write sources
+[1/5] Write swift-version--58304C5D6DBC2206.txt
+[3/4] Compiling DroidAlly AppLaunch.swift
+Build complete! (16.21s)
+warning: [options] bootstrap class path not set in conjunction with -source 8
+warning: [options] source value 8 is obsolete and will be removed in a future release
+warning: [options] target value 8 is obsolete and will be removed in a future release
+warning: [options] To suppress warnings about obsolete options, use -Xlint:-options.
+Note: /Users/patrick/workspace/DroidAlly-Inline-Mirror/android/icon-helper/com/sloopworks/droidally/icons/IconHelper.java uses or overrides a deprecated API.
+Note: Recompile with -Xlint:deprecation for details.
+4 warnings
+/Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/icon-helper/icon-helper.jar
+Copied exact companion APK notices.
+{"portable": true, "files": ["adb", "adb-libbrotlicommon.1.2.0.dylib", "adb-libbrotlidec.1.2.0.dylib", "adb-libbrotlienc.1.2.0.dylib", "adb-liblz4.1.10.0.dylib", "adb-libusb-1.0.0.dylib", "adb-libzstd.1.5.7.dylib"], "verified_signatures_and_load_closure": true}
+{"portable": true, "files": ["adb", "adb-libbrotlicommon.1.2.0.dylib", "adb-libbrotlidec.1.2.0.dylib", "adb-libbrotlienc.1.2.0.dylib", "adb-liblz4.1.10.0.dylib", "adb-libusb-1.0.0.dylib", "adb-libzstd.1.5.7.dylib"], "verified_signatures_and_load_closure": true}
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/droidally-runtime.2mbSp2/Runtime/bin/scrcpy
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/droidally-runtime.2mbSp2/Runtime/bin/scrcpy
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/droidally-runtime.2mbSp2/Runtime/bin/scrcpy
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/droidally-runtime.2mbSp2/Runtime/bin/scrcpy
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/droidally-runtime.2mbSp2/Runtime/bin/scrcpy
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/droidally-runtime.2mbSp2/Runtime/bin/scrcpy
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/droidally-runtime.2mbSp2/Runtime/lib/libavformat.63.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/droidally-runtime.2mbSp2/Runtime/lib/libavformat.63.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/droidally-runtime.2mbSp2/Runtime/lib/libavformat.63.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/droidally-runtime.2mbSp2/Runtime/lib/libavformat.63.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/droidally-runtime.2mbSp2/Runtime/lib/libavformat.63.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/droidally-runtime.2mbSp2/Runtime/lib/libavformat.63.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/droidally-runtime.2mbSp2/Runtime/lib/libavformat.63.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/droidally-runtime.2mbSp2/Runtime/lib/libavformat.63.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/droidally-runtime.2mbSp2/Runtime/lib/libavformat.63.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/droidally-runtime.2mbSp2/Runtime/lib/libavformat.63.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/droidally-runtime.2mbSp2/Runtime/lib/libavformat.63.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/droidally-runtime.2mbSp2/Runtime/lib/libavformat.63.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/droidally-runtime.2mbSp2/Runtime/lib/libavformat.63.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/droidally-runtime.2mbSp2/Runtime/lib/libavformat.63.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/droidally-runtime.2mbSp2/Runtime/lib/libavformat.63.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/droidally-runtime.2mbSp2/Runtime/lib/libavcodec.63.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/droidally-runtime.2mbSp2/Runtime/lib/libavcodec.63.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/droidally-runtime.2mbSp2/Runtime/lib/libavcodec.63.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/droidally-runtime.2mbSp2/Runtime/lib/libavcodec.63.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/droidally-runtime.2mbSp2/Runtime/lib/libavcodec.63.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/droidally-runtime.2mbSp2/Runtime/lib/libavcodec.63.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/droidally-runtime.2mbSp2/Runtime/lib/libavcodec.63.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/droidally-runtime.2mbSp2/Runtime/lib/libavcodec.63.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/droidally-runtime.2mbSp2/Runtime/lib/libavcodec.63.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/droidally-runtime.2mbSp2/Runtime/lib/libavcodec.63.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/droidally-runtime.2mbSp2/Runtime/lib/libavcodec.63.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/droidally-runtime.2mbSp2/Runtime/lib/libavcodec.63.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/droidally-runtime.2mbSp2/Runtime/lib/libavcodec.63.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/droidally-runtime.2mbSp2/Runtime/lib/libavcodec.63.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/droidally-runtime.2mbSp2/Runtime/lib/libavutil.61.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/droidally-runtime.2mbSp2/Runtime/lib/libavutil.61.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/droidally-runtime.2mbSp2/Runtime/lib/libavutil.61.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/droidally-runtime.2mbSp2/Runtime/lib/libavutil.61.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/droidally-runtime.2mbSp2/Runtime/lib/libswresample.7.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/droidally-runtime.2mbSp2/Runtime/lib/libswresample.7.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/droidally-runtime.2mbSp2/Runtime/lib/libswresample.7.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/droidally-runtime.2mbSp2/Runtime/lib/libswresample.7.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/droidally-runtime.2mbSp2/Runtime/lib/libswresample.7.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/droidally-runtime.2mbSp2/Runtime/lib/libSDL3.0.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/droidally-runtime.2mbSp2/Runtime/lib/libSDL3.0.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/droidally-runtime.2mbSp2/Runtime/lib/libusb-1.0.0.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/droidally-runtime.2mbSp2/Runtime/lib/libusb-1.0.0.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/droidally-runtime.2mbSp2/Runtime/lib/libssl.4.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/droidally-runtime.2mbSp2/Runtime/lib/libssl.4.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/droidally-runtime.2mbSp2/Runtime/lib/libssl.4.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/droidally-runtime.2mbSp2/Runtime/lib/libcrypto.4.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/droidally-runtime.2mbSp2/Runtime/lib/libcrypto.4.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/droidally-runtime.2mbSp2/Runtime/lib/libvpx.12.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/droidally-runtime.2mbSp2/Runtime/lib/libvpx.12.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/droidally-runtime.2mbSp2/Runtime/lib/liblzma.5.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/droidally-runtime.2mbSp2/Runtime/lib/liblzma.5.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/droidally-runtime.2mbSp2/Runtime/lib/libdav1d.7.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/droidally-runtime.2mbSp2/Runtime/lib/libdav1d.7.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/droidally-runtime.2mbSp2/Runtime/lib/libmp3lame.0.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/droidally-runtime.2mbSp2/Runtime/lib/libmp3lame.0.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/droidally-runtime.2mbSp2/Runtime/lib/libmp3lame.0.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/droidally-runtime.2mbSp2/Runtime/lib/libopus.0.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/droidally-runtime.2mbSp2/Runtime/lib/libopus.0.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/droidally-runtime.2mbSp2/Runtime/lib/libSvtAv1Enc.4.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/droidally-runtime.2mbSp2/Runtime/lib/libSvtAv1Enc.4.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/droidally-runtime.2mbSp2/Runtime/lib/libx264.165.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/droidally-runtime.2mbSp2/Runtime/lib/libx264.165.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/droidally-runtime.2mbSp2/Runtime/lib/libx265.217.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/droidally-runtime.2mbSp2/Runtime/lib/libx265.217.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/droidally-runtime.2mbSp2/Runtime/lib/libmpg123.0.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/droidally-runtime.2mbSp2/Runtime/lib/libmpg123.0.dylib
+Collected runtime notices for 16 formulae. Corresponding-source review remains required before public redistribution.
+{"portable": true, "files": ["adb", "adb-libbrotlicommon.1.2.0.dylib", "adb-libbrotlidec.1.2.0.dylib", "adb-libbrotlienc.1.2.0.dylib", "adb-liblz4.1.10.0.dylib", "adb-libusb-1.0.0.dylib", "adb-libzstd.1.5.7.dylib"], "verified_signatures_and_load_closure": true}
+PASS package checks; report /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/droidally-package.BAC6Y4/player-libraries.json
+PASS package checks; report /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/droidally-package.BAC6Y4/player-verification.json
+PASS package checks; report /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/droidally-package.BAC6Y4/signature-verification.json
+created: /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/droidally-package.BAC6Y4/DroidAlly-0.2.0-arm64.dmg
+Packaged /Users/patrick/workspace/DroidAlly-Inline-Mirror/dist/DroidAlly.app (adhoc)
++zsh:1> env 'DROIDALLY_SIGNING_MODE=adhoc' 'DROIDALLY_COMPANION_APK=/Users/patrick/workspace/DroidAlly/AndroidCompanion/app/build/outputs/apk/release/app-release.apk' 'ADB_PATH=/Users/patrick/workspace/DroidAlly/.build/adb-runtime/adb' scripts/package.sh
+Package Python: /Library/Frameworks/Python.framework/Versions/3.14/bin/python3 3.14.5
+ninja: Entering directory `/Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/audio-client/build'
+ninja: no work to do.
+INFO: autodetecting backend as ninja
+INFO: calculating backend command to run: /opt/homebrew/bin/ninja -C /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/audio-client/build
+scrcpy 5.0.1 <https://github.com/Genymobile/scrcpy>
+
+Dependencies (compiled / linked):
+ - SDL: 3.4.18 / 3.4.18
+ - libavcodec: 63.1.102 / 63.1.102
+ - libavformat: 63.1.102 / 63.1.102
+ - libavutil: 61.1.102 / 61.1.102
+Pinned source a60891aea193d92e7e5c3942700eca63f9d19a5f; audio readiness patch 992a7eb323547f1d77b87ed8e6b9c638826a4e026b2ec397ebb66a86a8a1759e
+[0/1] Planning build
+Building for production...
+[0/5] Write sources
+[1/5] Write swift-version--58304C5D6DBC2206.txt
+[3/4] Compiling DroidAlly AppLaunch.swift
+[3/5] Write Objects.LinkFileList
+[4/5] Linking DroidAlly
+Build complete! (17.00s)
+warning: [options] bootstrap class path not set in conjunction with -source 8
+warning: [options] source value 8 is obsolete and will be removed in a future release
+warning: [options] target value 8 is obsolete and will be removed in a future release
+warning: [options] To suppress warnings about obsolete options, use -Xlint:-options.
+Note: /Users/patrick/workspace/DroidAlly-Inline-Mirror/android/icon-helper/com/sloopworks/droidally/icons/IconHelper.java uses or overrides a deprecated API.
+Note: Recompile with -Xlint:deprecation for details.
+4 warnings
+/Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/icon-helper/icon-helper.jar
+Copied exact companion APK notices.
+{"portable": true, "files": ["adb", "adb-libbrotlicommon.1.2.0.dylib", "adb-libbrotlidec.1.2.0.dylib", "adb-libbrotlienc.1.2.0.dylib", "adb-liblz4.1.10.0.dylib", "adb-libusb-1.0.0.dylib", "adb-libzstd.1.5.7.dylib"], "verified_signatures_and_load_closure": true}
+{"portable": true, "files": ["adb", "adb-libbrotlicommon.1.2.0.dylib", "adb-libbrotlidec.1.2.0.dylib", "adb-libbrotlienc.1.2.0.dylib", "adb-liblz4.1.10.0.dylib", "adb-libusb-1.0.0.dylib", "adb-libzstd.1.5.7.dylib"], "verified_signatures_and_load_closure": true}
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/droidally-runtime.ALJC0l/Runtime/bin/scrcpy
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/droidally-runtime.ALJC0l/Runtime/bin/scrcpy
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/droidally-runtime.ALJC0l/Runtime/bin/scrcpy
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/droidally-runtime.ALJC0l/Runtime/bin/scrcpy
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/droidally-runtime.ALJC0l/Runtime/bin/scrcpy
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/droidally-runtime.ALJC0l/Runtime/bin/scrcpy
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/droidally-runtime.ALJC0l/Runtime/lib/libavformat.63.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/droidally-runtime.ALJC0l/Runtime/lib/libavformat.63.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/droidally-runtime.ALJC0l/Runtime/lib/libavformat.63.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/droidally-runtime.ALJC0l/Runtime/lib/libavformat.63.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/droidally-runtime.ALJC0l/Runtime/lib/libavformat.63.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/droidally-runtime.ALJC0l/Runtime/lib/libavformat.63.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/droidally-runtime.ALJC0l/Runtime/lib/libavformat.63.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/droidally-runtime.ALJC0l/Runtime/lib/libavformat.63.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/droidally-runtime.ALJC0l/Runtime/lib/libavformat.63.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/droidally-runtime.ALJC0l/Runtime/lib/libavformat.63.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/droidally-runtime.ALJC0l/Runtime/lib/libavformat.63.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/droidally-runtime.ALJC0l/Runtime/lib/libavformat.63.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/droidally-runtime.ALJC0l/Runtime/lib/libavformat.63.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/droidally-runtime.ALJC0l/Runtime/lib/libavformat.63.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/droidally-runtime.ALJC0l/Runtime/lib/libavformat.63.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/droidally-runtime.ALJC0l/Runtime/lib/libavcodec.63.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/droidally-runtime.ALJC0l/Runtime/lib/libavcodec.63.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/droidally-runtime.ALJC0l/Runtime/lib/libavcodec.63.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/droidally-runtime.ALJC0l/Runtime/lib/libavcodec.63.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/droidally-runtime.ALJC0l/Runtime/lib/libavcodec.63.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/droidally-runtime.ALJC0l/Runtime/lib/libavcodec.63.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/droidally-runtime.ALJC0l/Runtime/lib/libavcodec.63.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/droidally-runtime.ALJC0l/Runtime/lib/libavcodec.63.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/droidally-runtime.ALJC0l/Runtime/lib/libavcodec.63.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/droidally-runtime.ALJC0l/Runtime/lib/libavcodec.63.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/droidally-runtime.ALJC0l/Runtime/lib/libavcodec.63.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/droidally-runtime.ALJC0l/Runtime/lib/libavcodec.63.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/droidally-runtime.ALJC0l/Runtime/lib/libavcodec.63.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/droidally-runtime.ALJC0l/Runtime/lib/libavcodec.63.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/droidally-runtime.ALJC0l/Runtime/lib/libavutil.61.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/droidally-runtime.ALJC0l/Runtime/lib/libavutil.61.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/droidally-runtime.ALJC0l/Runtime/lib/libavutil.61.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/droidally-runtime.ALJC0l/Runtime/lib/libavutil.61.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/droidally-runtime.ALJC0l/Runtime/lib/libswresample.7.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/droidally-runtime.ALJC0l/Runtime/lib/libswresample.7.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/droidally-runtime.ALJC0l/Runtime/lib/libswresample.7.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/droidally-runtime.ALJC0l/Runtime/lib/libswresample.7.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/droidally-runtime.ALJC0l/Runtime/lib/libswresample.7.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/droidally-runtime.ALJC0l/Runtime/lib/libSDL3.0.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/droidally-runtime.ALJC0l/Runtime/lib/libSDL3.0.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/droidally-runtime.ALJC0l/Runtime/lib/libusb-1.0.0.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/droidally-runtime.ALJC0l/Runtime/lib/libusb-1.0.0.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/droidally-runtime.ALJC0l/Runtime/lib/libssl.4.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/droidally-runtime.ALJC0l/Runtime/lib/libssl.4.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/droidally-runtime.ALJC0l/Runtime/lib/libssl.4.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/droidally-runtime.ALJC0l/Runtime/lib/libcrypto.4.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/droidally-runtime.ALJC0l/Runtime/lib/libcrypto.4.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/droidally-runtime.ALJC0l/Runtime/lib/libvpx.12.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/droidally-runtime.ALJC0l/Runtime/lib/libvpx.12.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/droidally-runtime.ALJC0l/Runtime/lib/liblzma.5.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/droidally-runtime.ALJC0l/Runtime/lib/liblzma.5.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/droidally-runtime.ALJC0l/Runtime/lib/libdav1d.7.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/droidally-runtime.ALJC0l/Runtime/lib/libdav1d.7.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/droidally-runtime.ALJC0l/Runtime/lib/libmp3lame.0.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/droidally-runtime.ALJC0l/Runtime/lib/libmp3lame.0.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/droidally-runtime.ALJC0l/Runtime/lib/libmp3lame.0.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/droidally-runtime.ALJC0l/Runtime/lib/libopus.0.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/droidally-runtime.ALJC0l/Runtime/lib/libopus.0.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/droidally-runtime.ALJC0l/Runtime/lib/libSvtAv1Enc.4.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/droidally-runtime.ALJC0l/Runtime/lib/libSvtAv1Enc.4.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/droidally-runtime.ALJC0l/Runtime/lib/libx264.165.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/droidally-runtime.ALJC0l/Runtime/lib/libx264.165.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/droidally-runtime.ALJC0l/Runtime/lib/libx265.217.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/droidally-runtime.ALJC0l/Runtime/lib/libx265.217.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/droidally-runtime.ALJC0l/Runtime/lib/libmpg123.0.dylib
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/droidally-runtime.ALJC0l/Runtime/lib/libmpg123.0.dylib
+Collected runtime notices for 16 formulae. Corresponding-source review remains required before public redistribution.
+{"portable": true, "files": ["adb", "adb-libbrotlicommon.1.2.0.dylib", "adb-libbrotlidec.1.2.0.dylib", "adb-libbrotlienc.1.2.0.dylib", "adb-liblz4.1.10.0.dylib", "adb-libusb-1.0.0.dylib", "adb-libzstd.1.5.7.dylib"], "verified_signatures_and_load_closure": true}
+PASS package checks; report /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/droidally-package.cQCZqX/player-libraries.json
+PASS package checks; report /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/droidally-package.cQCZqX/player-verification.json
+PASS package checks; report /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/droidally-package.cQCZqX/signature-verification.json
+created: /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/droidally-package.cQCZqX/DroidAlly-0.2.0-arm64.dmg
+Packaged /Users/patrick/workspace/DroidAlly-Inline-Mirror/dist/DroidAlly.app (adhoc)

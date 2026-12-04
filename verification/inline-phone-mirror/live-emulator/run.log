@@ -1,0 +1,46 @@
+COMMAND: /Users/patrick/Library/Android/sdk/platform-tools/adb -s emulator-5580 emu avd name
+DroidBridge_API35
+Reuse existing Swift build products: /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/arm64-apple-macosx/debug
+COMMAND: swiftc shipping AppKit sources + live inline phone mirror fixture
+/private/tmp/droidally-inline-phone.3Pd5qi/VerifyInlinePhoneMirror.app: replacing existing signature
+COMMAND: DROIDALLY_TEST_PACKAGE=dev.droidally.testapp126 DROIDALLY_TEST_SERIAL=emulator-5580 scripts/android-build-testapp.sh
+warning: [options] bootstrap class path not set in conjunction with -source 8
+warning: [options] source value 8 is obsolete and will be removed in a future release
+warning: [options] target value 8 is obsolete and will be removed in a future release
+warning: [options] To suppress warnings about obsolete options, use -Xlint:-options.
+Note: /Users/patrick/workspace/DroidAlly-Inline-Mirror/.build/inline-phone-mirror-android/source/MainActivity.java uses or overrides a deprecated API.
+Note: Recompile with -Xlint:deprecation for details.
+4 warnings
+Serving...
+All files should be loaded. Notifying the device.
+Performing Incremental Install
+Success
+Install command complete in 79 ms
+COMMAND: open -n -W /private/tmp/droidally-inline-phone.3Pd5qi/VerifyInlinePhoneMirror.app --args --companion-qa-root /private/tmp/droidally-inline-phone.3Pd5qi --serial emulator-5580
+COMMAND: /Users/patrick/Library/Android/sdk/platform-tools/adb -s emulator-5580 shell input keyevent KEYCODE_WAKEUP
+COMMAND: /Users/patrick/Library/Android/sdk/platform-tools/adb -s emulator-5580 shell wm dismiss-keyguard
+COMMAND: /Users/patrick/Library/Android/sdk/platform-tools/adb -s emulator-5580 shell am start -S -W --display 0 -n dev.droidally.testapp126/.MainActivity
+COMMAND: /Users/patrick/Library/Android/sdk/platform-tools/adb -s emulator-5580 forward --list
+COMMAND: /Users/patrick/Library/Android/sdk/platform-tools/adb -s emulator-5580 shell dumpsys display
+COMMAND: /Users/patrick/Library/Android/sdk/platform-tools/adb -s emulator-5580 shell wm size
+COMMAND: /Users/patrick/Library/Android/sdk/platform-tools/adb -s emulator-5580 shell getprop ro.build.version.sdk
+COMMAND: /Users/patrick/Library/Android/sdk/platform-tools/adb -s emulator-5580 forward --list
+COMMAND: /Users/patrick/Library/Android/sdk/platform-tools/adb -s emulator-5580 shell dumpsys display
+COMMAND: /Users/patrick/.local/bin/android layout --device=emulator-5580 --flat --no-idle
+COMMAND: /Users/patrick/Library/Android/sdk/platform-tools/adb -s emulator-5580 shell pidof dev.droidally.testapp126
+COMMAND: /Users/patrick/Library/Android/sdk/platform-tools/adb -s emulator-5580 logcat -d --pid=3534 -s DroidAllyProbe:I *:S
+COMMAND: /Users/patrick/Library/Android/sdk/platform-tools/adb -s emulator-5580 logcat -d --pid=3534 -s DroidAllyProbe:I *:S
+COMMAND: /Users/patrick/Library/Android/sdk/platform-tools/adb -s emulator-5580 logcat -d --pid=3534 -s DroidAllyProbe:I *:S
+COMMAND: /Users/patrick/Library/Android/sdk/platform-tools/adb -s emulator-5580 shell wm size
+COMMAND: /Users/patrick/Library/Android/sdk/platform-tools/adb -s emulator-5580 forward --list
+COMMAND: /Users/patrick/Library/Android/sdk/platform-tools/adb -s emulator-5580 shell dumpsys display
+COMMAND: /Users/patrick/Library/Android/sdk/platform-tools/adb -s emulator-5580 forward --list
+COMMAND: /Users/patrick/Library/Android/sdk/platform-tools/adb -s emulator-5580 shell dumpsys display
+COMMAND: /Users/patrick/Library/Android/sdk/platform-tools/adb -s emulator-5580 shell dumpsys display
+COMMAND: /Users/patrick/Library/Android/sdk/platform-tools/adb -s emulator-5580 forward --list
+COMMAND: /Users/patrick/Library/Android/sdk/platform-tools/adb -s emulator-5580 forward --list
+COMMAND: /Users/patrick/Library/Android/sdk/platform-tools/adb -s emulator-5580 forward --list
+COMMAND: /Users/patrick/Library/Android/sdk/platform-tools/adb -s emulator-5580 forward --list
+COMMAND: /Users/patrick/Library/Android/sdk/platform-tools/adb -s emulator-5580 forward --list
+COMMAND: /Users/patrick/Library/Android/sdk/platform-tools/adb -s emulator-5580 shell dumpsys display
+PASS: automatic inline display-0 video, AppKit touch and keyboard input, independent app session, navigation, persisted off, exact cleanup

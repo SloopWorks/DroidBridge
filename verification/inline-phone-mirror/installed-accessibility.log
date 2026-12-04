@@ -1,0 +1,35 @@
++zsh:1> /private/tmp/droidally-inline-preview-control 99202
+Mirror switch 1 actions (
+    AXPress
+)
+Status Connected and mirroring
+Mirror switch 1 actions (
+    AXPress
+)
+Status Connected and mirroring
+ADB forward count for emulator-5580: 1
+COMMAND: /private/tmp/droidally-inline-preview-control 99202 toggle
+Mirror switch 1 actions (
+    AXPress
+)
+Status Connected and mirroring
+AXPress 0
+Mirror switch 0 actions (
+    AXPress
+)
+Status Mirroring off
+ADB forward count for emulator-5580: 0
+COMMAND: /usr/sbin/screencapture -o -x -l 20319 verification/inline-phone-mirror/installed-mirroring-off.png
+COMMAND: /private/tmp/droidally-inline-preview-control 99202 toggle
+Mirror switch 0 actions (
+    AXPress
+)
+Status Mirroring off
+AXPress 0
+Mirror switch 1 actions (
+    AXPress
+)
+Status Connected and mirroring
+ADB forward count for emulator-5580: 1
++zsh:3> swift -e 'import AppKit; guard let app = NSRunningApplication(processIdentifier: 99202), app.bundleURL?.path == "/Users/patrick/Applications/DroidAlly Inline Mirror Preview/DroidAlly.app", app.terminate() else { exit(1) }; print("Requested graceful quit for exact preview PID 99202")'
+Requested graceful quit for exact preview PID 99202
