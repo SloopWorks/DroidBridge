@@ -79,11 +79,15 @@ uses an inert twin and excludes the collectors/inspector. Run
 `./verify-release-diagnostics.py app/build/outputs/apk/release/app-release.apk`
 to check the packaged DEX boundary.
 
-For isolated source verification when private Maven read credentials are not
-available:
+When private Maven reads are unavailable, follow the
+[source build prerequisites](../docs/companion/SLOOPWORKS_INTEGRATION.md#source-build-and-distribution).
+Set `SLOOPWORKS_WORKSPACE` to the directory containing `debugdrawer/` and
+`sloopworksinstrumentationplatform/`. Run from `AndroidCompanion/`, adding
+`--swip-root` to the preparation command if SWIP is checked out elsewhere.
 
-```
-./prepare-sloopworks.py --workspace /Users/patrick/workspace
+```sh
+./prepare-sloopworks.py \
+  --workspace "${SLOOPWORKS_WORKSPACE:?Set the sibling checkout root}" &&
 ./build.sh -PsloopworksLocalMaven="$PWD/build/sloopworks-maven" :app:assembleDevelopment
 ```
 
