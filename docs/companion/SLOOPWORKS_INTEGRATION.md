@@ -11,9 +11,9 @@ transport, discovers untrusted Macs, or carries screen/file/clipboard content.
    `schemas/droidally/companion_action_finished.v1.yaml`, and generated
    `schema-droidally` Kotlin/TypeScript. Generate with `pnpm swip schema gen`.
 2. DroidAlly consumes an exact copy of that generated Kotlin contract in its
-   debug source set. `prepare-sloopworks.py --check-generated` checks agreement.
+   debug source set. To compare without building, run only `prepare-sloopworks.py`
+   with `--check-generated` and the [workspace arguments](#source-build-and-distribution).
    This is a consumer snapshot of generated code, not a second schema authority.
-   Use `--swip-root` when the generated contract is in a separate SWIP checkout.
 3. `CompanionDiagnostics` wires the generated product factory to SWIP core
    0.1.12, SWIP debug 0.1.1, and DebugDrawer/core+SWIP adapter 0.1.1. The debug
    Activity hosts the real Compose drawer; the production UI uses Material
@@ -54,13 +54,23 @@ Unknown elapsed data is omitted by not recording; it must not become zero.
 
 ## Source build and distribution
 
-Private package reads returned HTTP401 with this machine's configured read
-credential on 2026-10-30. The verified workaround builds actual sibling sources
-into an ignored, isolated Maven repository; it never substitutes an implementation
-stub or claims package publication:
+On 2026-10-30, private package reads returned HTTP 401. The verified workaround
+builds SWIP and DebugDrawer from source into an ignored, isolated Maven repository.
 
-```
-./AndroidCompanion/prepare-sloopworks.py --workspace /Users/patrick/workspace
+On a new machine, make Python 3 and Git available and export `JAVA_HOME` for
+JDK 17 and `ANDROID_HOME` for an Android SDK with platform 37. Development builds
+also need the Shipyard Deploy Gradle plugin in Maven Local. If missing, follow
+the `shipyard-deploy/gradle-plugin` instructions for `publishToMavenLocal`.
+
+Set the shell variable `SLOOPWORKS_WORKSPACE` to the directory containing
+`debugdrawer/` and `sloopworksinstrumentationplatform/`. For a different SWIP
+location, add `--swip-root` to the preparation command and pass the checkout
+root containing `sdk-kmp/`, for example `--swip-root "$SLOOPWORKS_WORKSPACE/swip"`.
+Run both commands from the DroidAlly repository root.
+
+```sh
+./AndroidCompanion/prepare-sloopworks.py \
+  --workspace "${SLOOPWORKS_WORKSPACE:?Set the sibling checkout root}" &&
 ./AndroidCompanion/build.sh \
   -PsloopworksLocalMaven="$PWD/AndroidCompanion/build/sloopworks-maven" \
   :app:assembleDebug :app:assembleDevelopment :app:assembleRelease
@@ -68,10 +78,10 @@ stub or claims package publication:
 
 Without that explicit property, pins resolve against the configured GitHub
 Packages repositories. Local source artifacts and receipt are below
-`AndroidCompanion/build/`; their hashes and source revisions distinguish them from
-published versions. The plugin currently resolves from a content-filtered local
-Maven coordinate; bootstrap it from `shipyard-deploy/gradle-plugin` with that
-repository's documented `publishToMavenLocal` when absent.
+`AndroidCompanion/build/`. Their hashes and source revisions distinguish them from
+published versions. Assembly alone does not authorize distribution. Follow the
+[companion signing instructions](../../AndroidCompanion/README.md) and never
+distribute an unsigned release.
 
 `shipyard-deploy doctor --json` selects an already authenticated development
 control plane, `https://shipyard-deploy-dev.patjackson52.workers.dev`. Repository
@@ -84,7 +94,7 @@ commit and APK SHA separate.
 | Requirement | Authoritative evidence |
 |---|---|
 | Closed event fields and no private text | SWIP schema check and schema-droidally tests |
-| Exact generated consumer contract | `prepare-sloopworks.py --check-generated` |
+| Exact generated consumer contract | [Source preparation](#source-build-and-distribution) with `--check-generated` |
 | Actual library integration | Source staging logs, resolved graph and Android compilation |
 | No collectors in release | releaseRuntimeClasspath and APK DEX/manifest inspection |
 | Explicit consent and clear | Debug instrumentation test + runtime diagnostics Activity |
