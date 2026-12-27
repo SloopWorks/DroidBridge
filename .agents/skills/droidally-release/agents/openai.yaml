@@ -1,0 +1,4 @@
+interface:
+  display_name: "DroidAlly release"
+  short_description: "Check a Mac release and its bundled Android Companion"
+  default_prompt: "Use $droidally-release to review the candidate and identify missing evidence or approvals."

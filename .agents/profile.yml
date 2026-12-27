@@ -1,0 +1,64 @@
+repo:
+  kind: app
+  brand: droidally
+  stack: [swift, appkit, swift-package-manager, kotlin, java, android-gradle]
+
+paths:
+  agent_doc: AGENTS.md
+  adr_index: docs/decisions/
+  designs: docs/
+  specs: docs/
+  plans: docs/
+  backlog_now: KNOWN_ISSUES.md
+  backlog_next: none
+  review_contract: AGENTS.md
+  client_module: Sources/DroidAllyCore
+  streaming_module: Sources/DroidAllyStreaming
+  ui_module: Sources/DroidAlly
+  api_module: AndroidCompanion/app
+  worker_module: none
+  swip_manifest: AndroidCompanion/app/src/debug/java/works/sloop/swip/schema/droidally/Init.kt
+  swip_privacy: docs/companion/SLOOPWORKS_INTEGRATION.md#privacy-and-lifecycle
+  release_runbook: docs/DROIDALLY_RELEASE_RUNBOOK.md
+
+verify:
+  full: 'swift build && swift test'
+  kmp: none
+  api: none
+  ui_snapshot: none
+  lint: none
+  agent_pack: python3 .agents/check_pack.py
+
+# SWIP and DebugDrawer apply to Companion development diagnostics only.
+# AndroidCompanion/.shipyard-deploy.yaml configures development distribution.
+factory:
+  swip: true
+  debug_drawer: true
+  design_system: none
+  shipyard_project: none
+  product_atlas: none
+  deploy: shipyard-deploy
+
+# Native acceptance requires AppKit and device evidence under AGENTS.md.
+gates:
+  design_before_build: true
+  ui_change_requires_snapshot: false
+  review_rounds: [adversarial-reviewer, simplification-reviewer]
+  privacy_review_when: [auth, routes, telemetry, identifiers, migrations, published-privacy-text]
+  human_gate_when: [money, auth-model, production-deploy, store-release, public-upload]
+
+pack:
+  roles:
+    - brief-shaper
+    - viability-skeptic
+    - research-verifier
+    - design-director
+    - plan-author
+    - adversarial-reviewer
+    - privacy-security-reviewer
+    - simplification-reviewer
+    - ci-doctor
+    - doc-drift-auditor
+    - release-shepherd
+    - swip-instrumenter
+  capabilities: [integration]
