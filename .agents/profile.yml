@@ -10,7 +10,7 @@ paths:
   specs: docs/
   plans: docs/
   backlog_now: KNOWN_ISSUES.md
-  backlog_next: none
+  backlog_next: KNOWN_ISSUES.md
   review_contract: AGENTS.md
   client_module: Sources/DroidAllyCore
   streaming_module: Sources/DroidAllyStreaming
@@ -22,7 +22,7 @@ paths:
   release_runbook: docs/DROIDALLY_RELEASE_RUNBOOK.md
 
 verify:
-  full: 'swift build && swift test'
+  full: "unset DROIDALLY_TEST_SERIAL DROIDALLY_INTEGRATION DROIDALLY_QA_LIFECYCLE DROIDALLY_TEST_ICONS DROIDALLY_EVIDENCE && swift build && swift test"
   kmp: none
   api: none
   ui_snapshot: none

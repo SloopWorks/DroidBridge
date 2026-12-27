@@ -14,9 +14,10 @@ results. Keep the main-channel ceiling at NOTIFY.
 <!-- shipyard-deploy:begin -->
 ## Shipyard Deploy
 
-This repository publishes development builds of `com.sloopworks.droidally.dev` (Gradle variant `development`)
-to the Shipyard Deploy project `droidally`. Configuration lives in `.shipyard-deploy.yaml`;
-read it rather than hard-coding a project or a channel name.
+Configured target for `com.sloopworks.droidally.dev` (Gradle variant `development`) in project `droidally`.
+Read `.shipyard-deploy.yaml` for routing. These files do not confirm registration,
+publication, device enrollment or installation. Confirm the matching project,
+package and channel in a verified registration receipt before publishing.
 
 Which channel a build goes to is decided by the current git branch
 (`{branch_slug}` is the branch lowercased, non-alphanumerics collapsed to
@@ -33,14 +34,14 @@ shipyard-deploy doctor --json                 # is the environment usable at all
 shipyard-deploy status --json                 # what is published, where, from which branch
 shipyard-deploy channels list --json          # where this branch would publish
 shipyard-deploy publish <apk> --dry-run       # resolve the plan without uploading
-shipyard-deploy publish <apk>                 # publish; the channel is created if missing
+shipyard-deploy publish <apk>                 # only with explicit approval for this publish
 ```
 
 That is the whole list. `login`, `logout`, `rollback`, `enroll-code`,
 `devices`, `channels create` and `resume` belong to a human.
 
 Build the APK first with `./gradlew :app:assembleDevelopment`.
-Every command takes `--json` and returns a single object; exit code 0 means it worked.
+Use `--json` and read the result. A successful plan does not upload a build.
 
 ### Do not
 

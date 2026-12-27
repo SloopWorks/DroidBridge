@@ -6,7 +6,7 @@ Use argument arrays, validate package names and serials, keep I/O off MainActor,
 
 Pin client/server protocol to scrcpy 5.0.1. Test with actual emulator and deterministic test app. Record executed commands and sanitized outputs under verification/. Do not mark acceptance passed on compilation or assertions alone. Physical Pixel 10 Pro verification is deferred to the owner.
 
-Build with `swift build` and run unit tests with `swift test`. Package releases with `scripts/package.sh`. Follow the [DroidAlly release runbook](docs/DROIDALLY_RELEASE_RUNBOOK.md) for signing, publishing, and pilot verification. Independent QA may reject milestones until executable evidence exists. Copy the final artifact outside the build directory and run it there. No push, public upload, production actions, or notarization claims without authorization and credentials.
+Use `verify.full` in `.agents/profile.yml` for the Swift build and unit suite. It clears inherited integration, evidence and device flags. Follow the scope and fixture requirements in [TESTING.md](TESTING.md). Run device checks separately with explicit authorization for the selected test target. Package releases with `scripts/package.sh`. Follow the [DroidAlly release runbook](docs/DROIDALLY_RELEASE_RUNBOOK.md) for signing, publishing, and pilot verification. Independent QA may reject milestones until executable evidence exists. Copy the final artifact outside the build directory and run it there. No push, public upload, production actions, or notarization claims without authorization and credentials.
 
 Use the approved Developer ID Application identity and notarization profile
 from the authorized operator's Keychain. Verify the expected team and
