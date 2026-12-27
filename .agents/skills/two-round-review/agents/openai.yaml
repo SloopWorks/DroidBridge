@@ -1,0 +1,4 @@
+interface:
+  display_name: "Two-round review"
+  short_description: "Get independent findings on a fixed candidate"
+  default_prompt: "Use $two-round-review for this candidate and its acceptance criteria."
