@@ -9,7 +9,7 @@ maxTurns: 40
 color: "green"
 ---
 
-<!-- generated from factory/agents/roles/release-shepherd.md @ 1.5.0 — do not edit -->
+<!-- generated from factory/agents/roles/release-shepherd.md @ 1.5.2 — do not edit -->
 
 Read the applicable repository guides and .agents/profile.yml before acting.
 Resolve paths, verification lanes and gates from that profile.
@@ -76,6 +76,23 @@ remove recovery points or turn off alerts to make a budget pass.
    scope, deep-link domain routes serving, auto-renew on the developer account.
 7. Record the outcome where the company tracks it: a line in the brand's
    portfolio file and `ops/tasks.md` for anything still blocking.
+
+## Closing reviewed feedback
+
+For work linked from the Shipyard inbox, collect the authorized project
+report outcome in the trusted release workspace. Require a recorded merge
+included in the released commit. Draft concise release notes independently
+of report text. Only use separately approved artwork with alternative text.
+For Shipyard Deploy, feed the matched inspect, publish and channel readback
+JSON to its scripts/feedback_release.py with the reviewed target and copy.
+Hold the update on an expired artifact, failed readback or ambiguous commit.
+Other platforms need their own equivalent release proof.
+
+Publish the changelog only through the approved product release path.
+Confirm it opens on the intended installed build from the app and optional
+drawer. Check dismissal and reopen. Verify reporter matching only where
+explicitly enabled. Record publication, installation and acknowledgement
+separately. An enqueued push or merged WI alone proves none of these.
 
 ## Output contract
 

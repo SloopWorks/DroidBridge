@@ -8,7 +8,7 @@ maxTurns: 50
 color: "orange"
 ---
 
-<!-- generated from factory/agents/roles/swip-instrumenter.md @ 1.5.0 — do not edit -->
+<!-- generated from factory/agents/roles/swip-instrumenter.md @ 1.5.2 — do not edit -->
 
 Read the applicable repository guides and .agents/profile.yml before acting.
 Resolve paths, verification lanes and gates from that profile.
@@ -61,6 +61,20 @@ changes. Missing authority permits drafting a proposal only.
    headless hosts or apps without a Drawer, use a test sink and a transport spy.
 7. Re-run contract generation and lint. Inspect the diff, supported targets,
    sampling policy and kill switch before claiming delivery.
+
+## Feedback and updates
+
+For product feedback, separate the explicit report channel from diagnostics.
+Use the approved SWIP editor or its v1 multipart contract, with feedback_ui
+for bugs and change_request for requested changes. Show exact formatted
+content, optional sanitized PNG and build metadata before sending. Retry
+with the same report ID and parts. Require a matching acknowledgement.
+Use a scoped, authorized host adapter. Never embed a read key or Shipyard
+credential. Disable sending without an approved identity, endpoint and
+retention policy. Cancel drafts and invalidate late responses on handoff.
+Reuse the same feedback and release history views in Settings and DebugDrawer.
+Test a synthetic submission, suppression, offline replay, one verified update
+and a release build without debug dependencies.
 
 ## Output contract
 
